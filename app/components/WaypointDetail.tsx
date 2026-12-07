@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import type { Waypoint } from '@/app/lib/types';
 import { WAYPOINT_COLORS } from '@/app/lib/waypoint-colors';
 import { WaypointTypeIcon } from '@/app/lib/waypoint-icons';
@@ -16,7 +16,24 @@ interface WaypointDetailProps {
   onCollapse?: () => void;
   tourSuspended?: boolean;
   onResumeTour?: () => void;
+  /** Saves one field edited in place (description or notes). */
+  onSaveField?: (id: string, data: { description?: string; notes?: string }) => void;
+  /** Clicking into the description clears the red "new" halo, as in the form. */
+  onDescriptionFocus?: (id: string) => void;
+  /**
+   * Filled in while a field is being edited in place, so the app can ask
+   * before leaving it (Next, another waypoint, Exit tour).
+   */
+  editGuardRef?: React.MutableRefObject<PanelEditGuard | null>;
 }
+
+/** An in-place edit in the panel: whether it has unsaved text, and how to save it. */
+export interface PanelEditGuard {
+  dirty: boolean;
+  save: () => void;
+}
+
+type EditableField = 'description' | 'notes';
 
 export default function WaypointDetail({
   waypoint,
@@ -27,8 +44,71 @@ export default function WaypointDetail({
   onCollapse,
   tourSuspended,
   onResumeTour,
+  onSaveField,
+  onDescriptionFocus,
+  editGuardRef,
 }: WaypointDetailProps) {
   const [copied, setCopied] = useState(false);
+  // Editing description or notes in place (the panel is remounted per
+  // waypoint, so this never carries over to another one).
+  const [editing, setEditing] = useState<EditableField | null>(null);
+  const [draft, setDraft] = useState('');
+  const original = editing && waypoint ? (waypoint[editing] ?? '') : '';
+  const dirty = !!editing && draft.trim() !== original.trim();
+
+  const startEditing = (field: EditableField) => {
+    if (!waypoint || !onSaveField) return;
+    setDraft(waypoint[field] ?? '');
+    setEditing(field);
+  };
+  const cancelEditing = () => setEditing(null);
+  const saveEditing = () => {
+    if (!waypoint || !editing) return;
+    if (dirty) onSaveField?.(waypoint.id, { [editing]: draft.trim() });
+    setEditing(null);
+  };
+
+  useEffect(() => {
+    if (!editGuardRef) return;
+    editGuardRef.current = editing ? { dirty, save: saveEditing } : null;
+    return () => {
+      editGuardRef.current = null;
+    };
+  });
+
+  const editor = (field: EditableField, label: string) => (
+    <div className="flex flex-col gap-2" data-testid={`edit-${field}`}>
+      <textarea
+        aria-label={label}
+        autoFocus
+        rows={field === 'description' ? 6 : 4}
+        value={draft}
+        onChange={e => setDraft(e.target.value)}
+        onFocus={() => { if (field === 'description' && waypoint) onDescriptionFocus?.(waypoint.id); }}
+        onKeyDown={e => {
+          if (e.key === 'Escape') {
+            // React listens on document (Next.js), as does the app's
+            // Escape-exits-tour handler: stop that one too, or it runs after
+            // this box is gone and ends the tour.
+            e.stopPropagation();
+            e.nativeEvent.stopImmediatePropagation();
+            cancelEditing();
+          }
+          if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); saveEditing(); }
+        }}
+        className="w-full border border-blue-300 rounded px-2 py-1.5 text-base text-gray-800 leading-relaxed focus:outline-none focus:ring-2 focus:ring-blue-400"
+      />
+      <div className="flex items-center gap-2">
+        <button onClick={saveEditing} className="px-3 py-1 text-sm font-medium text-white bg-blue-600 rounded hover:bg-blue-700">
+          Save
+        </button>
+        <button onClick={cancelEditing} className="px-3 py-1 text-sm border border-gray-300 rounded hover:bg-gray-50">
+          Cancel
+        </button>
+        <span className="text-xs text-gray-400">⌘/Ctrl-Enter saves · Esc cancels</span>
+      </div>
+    </div>
+  );
   const [codeFolder, setCodeFolder] = useCodeFolder();
   const [editingFolder, setEditingFolder] = useState(false);
   const [folderDraft, setFolderDraft] = useState('');
@@ -158,16 +238,57 @@ export default function WaypointDetail({
           {waypoint.type}
         </span>
         <h2 className="text-lg font-semibold text-gray-900 leading-snug">{waypoint.label}</h2>
-        {waypoint.description && (
-          <p className="text-base text-gray-700 leading-relaxed whitespace-pre-wrap">{waypoint.description}</p>
+        {editing === 'description' ? (
+          editor('description', 'Description')
+        ) : waypoint.description ? (
+          <p
+            onClick={onSaveField ? () => startEditing('description') : undefined}
+            title={onSaveField ? 'Click to edit' : undefined}
+            data-testid="waypoint-description"
+            className={`text-base text-gray-700 leading-relaxed whitespace-pre-wrap ${
+              onSaveField ? 'cursor-text rounded -mx-1 px-1 hover:bg-blue-50' : ''
+            }`}
+          >
+            {waypoint.description}
+          </p>
+        ) : (
+          onSaveField && (
+            <button
+              onClick={() => startEditing('description')}
+              className="self-start text-sm font-medium text-blue-600 hover:underline"
+            >
+              + Add a description
+            </button>
+          )
         )}
-        {waypoint.notes && (
-          // Folded by default (working asides, often long); a new waypoint
-          // starts folded again (key).
-          <details key={waypoint.id} data-testid="waypoint-notes" className="text-base text-gray-500 border-t pt-3">
+        {editing === 'notes' ? (
+          <div className="text-base text-gray-500 border-t pt-3">
+            <div className="font-medium text-gray-600 mb-1">Notes</div>
+            {editor('notes', 'Notes')}
+          </div>
+        ) : waypoint.notes ? (
+          // Folded by default (working asides, often long).
+          <details data-testid="waypoint-notes" className="text-base text-gray-500 border-t pt-3">
             <summary className="cursor-pointer select-none font-medium text-gray-600 hover:text-gray-800">Notes</summary>
-            <p className="mt-1 leading-relaxed whitespace-pre-wrap">{waypoint.notes}</p>
+            <p
+              onClick={onSaveField ? () => startEditing('notes') : undefined}
+              title={onSaveField ? 'Click to edit' : undefined}
+              className={`mt-1 leading-relaxed whitespace-pre-wrap ${
+                onSaveField ? 'cursor-text rounded -mx-1 px-1 hover:bg-blue-50' : ''
+              }`}
+            >
+              {waypoint.notes}
+            </p>
           </details>
+        ) : (
+          onSaveField && (
+            <button
+              onClick={() => startEditing('notes')}
+              className="self-start text-sm font-medium text-blue-600 hover:underline"
+            >
+              + Add notes
+            </button>
+          )
         )}
         {waypoint.filePath && (
           <div className="text-sm text-gray-500 border-t pt-3">

@@ -134,3 +134,28 @@ test('a waypoint\'s notes are folded in the panel until opened', async ({ page, 
     await request.delete(`/api/waypoints/${id}`);
   }
 });
+
+test('clicking the current stop shows it in the panel, and resumes a suspended tour', async ({ page, request }) => {
+  const [a, b, c] = await makeTour(request);
+  await page.goto('/');
+  await page.getByLabel('Tour:').selectOption({ label: tourName });
+  const bubble = page.getByTestId('tour-bubble');
+  const stop = page.locator('[data-current-stop="true"]');
+  await expect(bubble).toBeVisible();
+
+  // Collapsed panel: clicking the current stop opens it on that stop.
+  await page.getByTitle('Collapse waypoint panel').click();
+  await expect(page.getByTestId('about-this-waypoint')).toHaveCount(0);
+  await stop.click();
+  const panel = page.getByTestId('about-this-waypoint');
+  await expect(panel.getByRole('heading', { name: a.label })).toBeVisible();
+  await expect(bubble).toBeVisible();
+
+  // Suspend by clicking a waypoint outside the tour, then click the stop again.
+  const other = page.locator('.react-flow__node').filter({ hasNotText: a.label }).filter({ hasNotText: b.label }).filter({ hasNotText: c.label }).first();
+  await other.click({ force: true });
+  await expect(bubble).toHaveCount(0);
+  await page.locator('.react-flow__node', { hasText: a.label }).first().click({ force: true });
+  await expect(bubble).toBeVisible();
+  await expect(bubble).toContainText('Stop 1 of 3');
+});

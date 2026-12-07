@@ -4,7 +4,7 @@ import { useState, useCallback, useEffect, useMemo, useRef } from 'react';
 import type { Waypoint, WaypointEdge, Tour, TourStop, FilterState } from '@/app/lib/types';
 import { WAYPOINT_TYPES } from '@/app/lib/types';
 import WaypointGraph, { type TourBubble } from './WaypointGraph';
-import WaypointDetail from './WaypointDetail';
+import WaypointDetail, { type PanelEditGuard } from './WaypointDetail';
 import TourBar from './TourBar';
 import TourMarkdownView from './TourMarkdownView';
 import WaypointForm from './WaypointForm';
@@ -333,16 +333,31 @@ export default function CognitiveToursApp() {
   const selectWaypoint = useCallback(
     (id: string | null) => {
       setSelectedWaypointId(id);
-      // Clicking an off-tour node suspends the tour rather than ending it:
-      // the stop's bubble goes and the panel shows the clicked node, with
-      // Resume tour.
-      if (activeTour && id !== null && id !== currentStopWaypointId) {
-        setTourSuspended(true);
-        setPanelCollapsed(false);
+      // Clicking a waypoint always shows it in the panel, even if the panel
+      // was collapsed.
+      if (id !== null) setPanelCollapsed(false);
+      // During a tour, clicking another node suspends the tour rather than
+      // ending it (the bubble goes; the panel offers Resume tour), and
+      // clicking the current stop again resumes it.
+      if (activeTour && id !== null) {
+        if (id !== currentStopWaypointId) {
+          setTourSuspended(true);
+        } else {
+          setTourSuspended(false);
+        }
       }
     },
     [activeTour, currentStopWaypointId],
   );
+
+  // An in-place edit open in the panel, and a move waiting on "Save your
+  // changes?" (Save / Discard / Keep editing) because of it.
+  const panelEditRef = useRef<PanelEditGuard | null>(null);
+  const [leaveAction, setLeaveAction] = useState<(() => void) | null>(null);
+  const guardPanelEdit = useCallback((action: () => void) => {
+    if (panelEditRef.current?.dirty) setLeaveAction(() => action);
+    else action();
+  }, []);
 
   const resumeTour = useCallback(() => {
     setTourSuspended(false);
@@ -774,11 +789,11 @@ export default function CognitiveToursApp() {
       if (tourEditorOpen || form.open) return;
       const tag = document.activeElement?.tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA') return;
-      selectTour(null);
+      guardPanelEdit(() => selectTour(null));
     };
     document.addEventListener('keydown', handler);
     return () => document.removeEventListener('keydown', handler);
-  }, [activeTourId, tourEditorOpen, form.open, selectTour]);
+  }, [activeTourId, tourEditorOpen, form.open, selectTour, guardPanelEdit]);
 
   // Ctrl/⌘-Z undoes the most recent delete, except while typing or with a
   // form, the tour editor, or a dialog (skills panel, Start here) open.
@@ -837,10 +852,10 @@ export default function CognitiveToursApp() {
           stepNumber: activeTourStep + 1,
           stepCount: activeTourLength,
           overview: tourOverview,
-          onPrev,
-          onNext,
+          onPrev: () => guardPanelEdit(onPrev),
+          onNext: () => guardPanelEdit(onNext),
           onToggleOverview: () => setTourOverview(o => !o),
-          onExit: () => selectTour(null),
+          onExit: () => guardPanelEdit(() => selectTour(null)),
         }
       : null;
 
@@ -979,7 +994,7 @@ export default function CognitiveToursApp() {
       <TourBar
         tours={tours}
         activeTourId={activeTourId}
-        onSelectTour={selectTour}
+        onSelectTour={id => guardPanelEdit(() => selectTour(id))}
         onCreateTour={createTour}
         onUpdateTour={updateTour}
         onDeleteTour={deleteTour}
@@ -994,7 +1009,7 @@ export default function CognitiveToursApp() {
         newOnly={newOnly}
         newCount={newWaypointIds.size}
         onNewOnlyChange={setNewOnly}
-        onExitTour={() => selectTour(null)}
+        onExitTour={() => guardPanelEdit(() => selectTour(null))}
         // Exit tour lives in the top bar, after Markdown View, throughout a tour.
         showExitTour={!!activeTour}
       />
@@ -1008,7 +1023,9 @@ export default function CognitiveToursApp() {
               edges={edges}
               selectedWaypointId={selectedWaypointId}
               activeTourWaypointIds={activeTour?.stops.map(s => s.waypointId) ?? []}
-              onSelectWaypoint={selectWaypoint}
+              onSelectWaypoint={id =>
+                id === selectedWaypointId ? selectWaypoint(id) : guardPanelEdit(() => selectWaypoint(id))
+              }
               onEditWaypoint={editWaypointById}
               onConnect={addEdge}
               onDeleteEdge={deleteEdge}
@@ -1047,7 +1064,15 @@ export default function CognitiveToursApp() {
           ) : (
             <div data-testid="about-this-waypoint" className="w-96 border-l border-gray-200 bg-white overflow-hidden shrink-0">
               <WaypointDetail
+                // A fresh panel per waypoint, so an in-place edit never carries over.
+                key={selectedWaypoint?.id ?? 'none'}
                 waypoint={selectedWaypoint}
+                onSaveField={updateWaypoint}
+                onDescriptionFocus={id => {
+                  markWaypointsSeen([id]);
+                  clearJustCreated(id);
+                }}
+                editGuardRef={panelEditRef}
                 onEdit={openEditForm}
                 onDelete={deleteWaypoint}
                 hasActiveTour={!!activeTour}
@@ -1075,6 +1100,34 @@ export default function CognitiveToursApp() {
               : undefined
           }
         />
+      )}
+      {leaveAction && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/30">
+          <div role="alertdialog" aria-labelledby="leave-edit-question" className="bg-white rounded-xl shadow-xl p-5 flex flex-col gap-4 max-w-sm">
+            <p id="leave-edit-question" className="text-sm text-gray-800">Save your changes?</p>
+            <div className="flex gap-2 justify-end">
+              <button
+                autoFocus
+                onClick={() => setLeaveAction(null)}
+                className="px-4 py-1.5 text-sm border rounded hover:bg-gray-50"
+              >
+                Keep editing
+              </button>
+              <button
+                onClick={() => { const go = leaveAction; setLeaveAction(null); go(); }}
+                className="px-4 py-1.5 text-sm border border-red-300 text-red-600 rounded hover:bg-red-50"
+              >
+                Discard
+              </button>
+              <button
+                onClick={() => { const go = leaveAction; panelEditRef.current?.save(); setLeaveAction(null); go(); }}
+                className="px-4 py-1.5 text-sm bg-blue-600 text-white rounded hover:bg-blue-700"
+              >
+                Save
+              </button>
+            </div>
+          </div>
+        </div>
       )}
       {undoToast && (
         <div

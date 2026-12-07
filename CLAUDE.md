@@ -465,6 +465,25 @@ create yourself repair your own cognitive debt. AI is a scaffold, not a substitu
   Start here's "Step through a tour" rings the bubble. Chosen Dec 3 from 
   the reading-layout mockups (option 6) and reshaped while trying it on 
   Dec 7. Covered by `tests/tour-bubble.spec.ts` ✅
+  **Clicking the current stop** (Dec 7) opens the panel on it even if 
+  you'd collapsed the panel, and resumes the tour if it was suspended; 
+  clicking any waypoint opens the panel. Covered by 
+  `tests/tour-bubble.spec.ts` ✅
+
+- **Edit a waypoint's words in place, in the panel** (Dec 7; 
+  `WaypointDetail.tsx`). Click the description (or **+ Add a 
+  description**), or the opened Notes (or **+ Add notes**), and it 
+  becomes a text box there, with Save / Cancel; ⌘/Ctrl-Enter saves, 
+  Escape cancels and never leaves a tour. It saves only that field 
+  (`PUT /api/waypoints/<id>`, via `updateWaypoint`). Clicking into the 
+  description clears the red halo, as in the form. Moving on with 
+  unsaved text (Next, Prev, another waypoint, another tour, Exit tour, 
+  Escape) asks "Save your changes?" (Keep editing / Discard / Save). The 
+  panel is remounted per waypoint (`key`), so an edit never carries 
+  over. Label, type and file path stay in the **Edit** form. Tour 
+  narratives in the bubble are not editable in place yet: that's 
+  Worklist `edit-in-place`, after `tour-save-conflict-warning`. Covered 
+  by `tests/edit-in-place.spec.ts` ✅
 
 ### What is NOT yet built
 - File content preview in detail panel
