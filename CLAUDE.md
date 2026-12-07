@@ -1,5 +1,5 @@
 @AGENTS.md
-Last updated: December 3 2026
+Last updated: December 7 2026
 
 # CLAUDE.md — The Cognitive Bridge
 > This file is the cognitive layer — the bridge between intent (Spec Kit), 
@@ -430,6 +430,17 @@ create yourself repair your own cognitive debt. AI is a scaffold, not a substitu
   to be updated"); the stale ADR *AI asks, the human writes* is the 
   example it would have caught. Listed in the Claude Code skills panel 
   (covered by `tests/basic.spec.ts`) ✅
+
+- **Edit tour asks before losing work** (Dec 7; `TourBar.tsx`). 
+  **Delete tour** asks first ("Delete the tour "X" and its N stop 
+  narratives? This can't be undone.", Keep tour / Delete), since a 
+  tour delete can't be undone. **Cancel or Escape** with unsaved 
+  changes (name, description, author, stops, order or narratives) asks 
+  "Discard your changes?" (Keep editing / Discard); with no changes it 
+  closes at once. Escape on the question means keep editing, and never 
+  leaves an active tour. Asked for so students on the shared team sites 
+  can't lose a tour with one click; split out of the Worklist's 
+  `edit-tour-experience`. Covered by `tests/basic.spec.ts` ✅
 
 ### What is NOT yet built
 - File content preview in detail panel

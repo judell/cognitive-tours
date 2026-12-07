@@ -313,8 +313,105 @@ test.describe('tour editor bridges', () => {
     await stops.nth(0).getByRole('button', { name: '↓' }).click();
     await expect(headings.nth(0)).toHaveText(`→ to stop 2: ${first}`);
 
-    // Nothing is saved: the editor is cancelled.
+    // Nothing is saved: the editor is cancelled, and the changes discarded.
     await modal.getByRole('button', { name: 'Cancel' }).click();
+    await modal.getByRole('alertdialog').getByRole('button', { name: 'Discard' }).click();
+    await expect(modal).toHaveCount(0);
+  });
+});
+
+test.describe('tour editor asks before losing work', () => {
+  const tourName = 'Safe Delete Test Tour';
+
+  test.afterEach(async ({ request }) => {
+    const { tours } = await (await request.get('/api/data')).json();
+    for (const t of tours.filter((t: { name: string }) => t.name === tourName)) {
+      await request.delete(`/api/tours/${t.id}`);
+    }
+  });
+
+  async function makeTour(request: import('@playwright/test').APIRequestContext) {
+    const { waypoints } = await (await request.get('/api/data')).json();
+    const id = `t-safe-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+    const res = await request.post('/api/tours', {
+      data: {
+        id,
+        name: tourName,
+        description: '',
+        stops: [
+          { waypointId: waypoints[0].id, narrative: 'First words' },
+          { waypointId: waypoints[1].id, narrative: 'Second words' },
+        ],
+      },
+    });
+    expect(res.ok()).toBeTruthy();
+    return id;
+  }
+
+  async function openEditor(page: import('@playwright/test').Page) {
+    await page.goto('/');
+    await page.getByLabel('Tour:').selectOption({ label: tourName });
+    await page.getByRole('button', { name: 'Edit tour' }).click();
+    const modal = page.locator('.fixed.inset-0.z-50');
+    await expect(modal.getByPlaceholder('Tour name')).toHaveValue(tourName);
+    return modal;
+  }
+
+  test('Delete tour asks first; Keep tour keeps it, Delete deletes it', async ({ page, request }) => {
+    const id = await makeTour(request);
+    const modal = await openEditor(page);
+
+    await modal.getByRole('button', { name: 'Delete tour' }).click();
+    const question = modal.getByRole('alertdialog');
+    await expect(question).toContainText(`Delete the tour “${tourName}” and its 2 stop narratives? This can't be undone.`);
+    await question.getByRole('button', { name: 'Keep tour' }).click();
+    await expect(question).toHaveCount(0);
+    await expect(modal.getByPlaceholder('Tour name')).toBeVisible();
+    let { tours } = await (await request.get('/api/data')).json();
+    expect(tours.some((t: { id: string }) => t.id === id)).toBe(true);
+
+    await modal.getByRole('button', { name: 'Delete tour' }).click();
+    await modal.getByRole('alertdialog').getByRole('button', { name: 'Delete', exact: true }).click();
+    await expect(modal).toHaveCount(0);
+    await expect.poll(async () => {
+      ({ tours } = await (await request.get('/api/data')).json());
+      return tours.some((t: { id: string }) => t.id === id);
+    }).toBe(false);
+  });
+
+  test('Cancel or Escape after a change asks; Keep editing keeps the text', async ({ page, request }) => {
+    await makeTour(request);
+    const modal = await openEditor(page);
+    const narrative = modal.getByTestId('tour-editor-stop').first().locator('textarea');
+    await narrative.fill('Changed words');
+
+    await modal.getByRole('button', { name: 'Cancel' }).click();
+    const question = modal.getByRole('alertdialog');
+    await expect(question).toContainText('Discard your changes?');
+    await question.getByRole('button', { name: 'Keep editing' }).click();
+    await expect(narrative).toHaveValue('Changed words');
+
+    // Escape asks too, Escape again means keep editing, and the tour stays active.
+    await page.keyboard.press('Escape');
+    await expect(question).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(question).toHaveCount(0);
+    await expect(narrative).toHaveValue('Changed words');
+
+    await page.keyboard.press('Escape');
+    await question.getByRole('button', { name: 'Discard' }).click();
+    await expect(modal).toHaveCount(0);
+    await expect(page.getByLabel('Tour:')).toHaveValue(/.+/);
+    const { tours } = await (await request.get('/api/data')).json();
+    const tour = tours.find((t: { name: string }) => t.name === tourName);
+    expect(tour.stops[0].narrative).toBe('First words');
+  });
+
+  test('Cancel with no changes closes without asking', async ({ page, request }) => {
+    await makeTour(request);
+    const modal = await openEditor(page);
+    await modal.getByRole('button', { name: 'Cancel' }).click();
+    await expect(modal).toHaveCount(0);
   });
 });
 

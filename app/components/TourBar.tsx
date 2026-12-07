@@ -57,6 +57,18 @@ interface TourEditorState {
   description: string;
   author: string;
   stops: TourStop[];
+  // What the editor opened with, to tell whether anything changed.
+  initial?: string;
+}
+
+/** The parts of the editor a user can change, for comparing. */
+function editorSnapshot(e: Pick<TourEditorState, 'name' | 'description' | 'author' | 'stops'>): string {
+  return JSON.stringify({
+    name: e.name,
+    description: e.description,
+    author: e.author,
+    stops: e.stops.map(s => [s.waypointId, s.narrative ?? '']),
+  });
 }
 
 export default function TourBar({
@@ -88,6 +100,8 @@ export default function TourBar({
     author: '',
     stops: [],
   });
+  // A question asked over the editor: delete the tour, or discard changes.
+  const [confirming, setConfirming] = useState<'delete' | 'discard' | null>(null);
   const [filterPanelOpen, setFilterPanelOpen] = useState(false);
   // Tour editor: which stops' descriptions are expanded (by waypoint id).
   // Closed by default, and closed again whenever the editor closes.
@@ -118,20 +132,10 @@ export default function TourBar({
     onEditorOpenChange?.(editor.open);
   }, [editor.open, onEditorOpenChange]);
 
-  useEffect(() => {
-    if (!editor.open) return;
-    const handler = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        e.stopPropagation();
-        setEditor(ed => ({ ...ed, open: false }));
-      }
-    };
-    document.addEventListener('keydown', handler);
-    return () => document.removeEventListener('keydown', handler);
-  }, [editor.open]);
-
-  const openCreate = () =>
-    setEditor({ open: true, mode: 'create', name: '', description: '', author: '', stops: [] });
+  const openCreate = () => {
+    const empty = { name: '', description: '', author: '', stops: [] };
+    setEditor({ open: true, mode: 'create', ...empty, initial: editorSnapshot(empty) });
+  };
 
   const openEdit = () => {
     const tour = tours.find(t => t.id === activeTourId);
@@ -144,13 +148,45 @@ export default function TourBar({
       description: tour.description,
       author: tour.author ?? '',
       stops: tour.stops.map(s => ({ ...s })),
+      initial: editorSnapshot({
+        name: tour.name,
+        description: tour.description,
+        author: tour.author ?? '',
+        stops: tour.stops,
+      }),
     });
   };
 
   const closeEditor = () => {
     setEditor(e => ({ ...e, open: false }));
+    setConfirming(null);
     setShownDescriptions(new Set());
   };
+
+  const editorChanged = editor.open && editorSnapshot(editor) !== editor.initial;
+
+  // Cancel and Escape: close at once if nothing changed, else ask first.
+  const requestClose = () => {
+    if (editorChanged) setConfirming('discard');
+    else closeEditor();
+  };
+
+  const editedTour = editor.mode === 'edit' ? tours.find(t => t.id === editor.tourId) : undefined;
+  const narrativeCount = editedTour?.stops.filter(s => s.narrative?.trim()).length ?? 0;
+
+  useEffect(() => {
+    if (!editor.open) return;
+    const handler = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation();
+        // Escape on a question means "keep editing"; otherwise it's Cancel.
+        if (confirming) setConfirming(null);
+        else requestClose();
+      }
+    };
+    document.addEventListener('keydown', handler);
+    return () => document.removeEventListener('keydown', handler);
+  });
 
   const saveEditor = () => {
     const data = {
@@ -420,7 +456,7 @@ export default function TourBar({
 
       {editor.open && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/30">
-          <div className="bg-white rounded-xl shadow-xl w-full max-w-lg max-h-[90vh] flex flex-col overflow-hidden">
+          <div className="relative bg-white rounded-xl shadow-xl w-full max-w-lg max-h-[90vh] flex flex-col overflow-hidden">
             <h2 className="text-base font-semibold px-6 pt-6 pb-4 shrink-0">
               {editor.mode === 'create' ? 'New Tour' : 'Edit Tour'}
             </h2>
@@ -546,13 +582,13 @@ export default function TourBar({
             <div className="flex gap-2 items-center border-t px-6 py-4 shrink-0">
               {editor.mode === 'edit' && editor.tourId && (
                 <button
-                  onClick={() => { onDeleteTour(editor.tourId!); closeEditor(); }}
+                  onClick={() => setConfirming('delete')}
                   className="px-4 py-1.5 text-sm border border-red-300 text-red-600 rounded hover:bg-red-50 mr-auto"
                 >
                   Delete tour
                 </button>
               )}
-              <button onClick={closeEditor} className="px-4 py-1.5 text-sm border rounded hover:bg-gray-50">Cancel</button>
+              <button onClick={requestClose} className="px-4 py-1.5 text-sm border rounded hover:bg-gray-50">Cancel</button>
               <button
                 onClick={saveEditor}
                 disabled={!editor.name.trim()}
@@ -561,6 +597,56 @@ export default function TourBar({
                 Save
               </button>
             </div>
+            {confirming && (
+              <div className="absolute inset-0 flex items-center justify-center bg-white/80 p-6">
+                <div
+                  role="alertdialog"
+                  aria-labelledby="tour-editor-confirm"
+                  className="bg-white border rounded-lg shadow-lg p-5 flex flex-col gap-4 max-w-sm"
+                >
+                  <p id="tour-editor-confirm" className="text-sm text-gray-800">
+                    {confirming === 'delete'
+                      ? `Delete the tour “${editedTour?.name ?? editor.name}”${narrativeCount > 0 ? ` and its ${narrativeCount} stop narrative${narrativeCount === 1 ? '' : 's'}` : ''}? This can't be undone.`
+                      : 'Discard your changes?'}
+                  </p>
+                  <div className="flex gap-2 justify-end">
+                    {confirming === 'delete' ? (
+                      <>
+                        <button
+                          autoFocus
+                          onClick={() => setConfirming(null)}
+                          className="px-4 py-1.5 text-sm border rounded hover:bg-gray-50"
+                        >
+                          Keep tour
+                        </button>
+                        <button
+                          onClick={() => { onDeleteTour(editor.tourId!); closeEditor(); }}
+                          className="px-4 py-1.5 text-sm bg-red-600 text-white rounded hover:bg-red-700"
+                        >
+                          Delete
+                        </button>
+                      </>
+                    ) : (
+                      <>
+                        <button
+                          autoFocus
+                          onClick={() => setConfirming(null)}
+                          className="px-4 py-1.5 text-sm border rounded hover:bg-gray-50"
+                        >
+                          Keep editing
+                        </button>
+                        <button
+                          onClick={closeEditor}
+                          className="px-4 py-1.5 text-sm border border-red-300 text-red-600 rounded hover:bg-red-50"
+                        >
+                          Discard
+                        </button>
+                      </>
+                    )}
+                  </div>
+                </div>
+              </div>
+            )}
           </div>
         </div>
       )}
