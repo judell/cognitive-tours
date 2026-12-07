@@ -1,10 +1,9 @@
 'use client';
 
-import { useState, useCallback, useEffect, useLayoutEffect, useMemo, useRef } from 'react';
+import { useState, useCallback, useEffect, useMemo, useRef } from 'react';
 import type { Waypoint, WaypointEdge, Tour, TourStop, FilterState } from '@/app/lib/types';
 import { WAYPOINT_TYPES } from '@/app/lib/types';
-import { WAYPOINT_COLORS } from '@/app/lib/waypoint-colors';
-import WaypointGraph from './WaypointGraph';
+import WaypointGraph, { type TourBubble } from './WaypointGraph';
 import WaypointDetail from './WaypointDetail';
 import TourBar from './TourBar';
 import TourMarkdownView from './TourMarkdownView';
@@ -13,8 +12,7 @@ import { PROJECT_NAME, SITE_COLOR, SITE_NOTICE, START_HERE_TOUR, pickStartHereTo
 import { ClaudeCodeSkillsButton } from '@/app/components/ClaudeCodePanel';
 import { StartHere } from '@/app/components/StartHere';
 import { EDIT_PASSCODE_HEADER } from '@/app/lib/edit-passcode';
-import { useCodeFolder, vscodeLink } from '@/app/lib/code-folder';
-import { githubFileLink, linkLabel, useRepoUrl } from '@/app/lib/repo';
+import { useRepoUrl } from '@/app/lib/repo';
 import { stopKey, useSeen } from '@/app/lib/seen';
 
 type FormState =
@@ -152,18 +150,10 @@ export default function CognitiveToursApp() {
   const [markdownViewOpen, setMarkdownViewOpen] = useState(false);
   const [tourEditorOpen, setTourEditorOpen] = useState(false);
   const [panelCollapsed, setPanelCollapsed] = useState(false);
-  const [controlPanelCollapsed, setControlPanelCollapsed] = useState(false);
   // During a tour the graph follows the current stop; overview fits every stop.
   const [tourOverview, setTourOverview] = useState(false);
-  const [codeFolder] = useCodeFolder();
   const { repoUrl } = useRepoUrl();
   const [tourSuspended, setTourSuspended] = useState(false);
-  const [stopTextExpanded, setStopTextExpanded] = useState(false);
-  const [stopDescriptionOverflowing, setStopDescriptionOverflowing] = useState(false);
-  const [stopNotesOverflowing, setStopNotesOverflowing] = useState(false);
-  const [stopLinkCopied, setStopLinkCopied] = useState(false);
-  const stopDescriptionRef = useRef<HTMLParagraphElement>(null);
-  const stopNotesRef = useRef<HTMLParagraphElement>(null);
   // Per-node debounce map for position changes (onNodesChange fires on every drag frame).
   const positionDebounceMap = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map());
   // Set by WaypointGraph while the map is shown: where a new waypoint should go.
@@ -226,7 +216,6 @@ export default function CognitiveToursApp() {
   const activeTour = tours.find(t => t.id === activeTourId) ?? null;
   const activeTourLength = activeTour?.stops.length ?? 0;
   const currentStopWaypointId = activeTour?.stops[activeTourStep]?.waypointId ?? null;
-  const currentStopWaypoint = waypoints.find(w => w.id === currentStopWaypointId) ?? null;
   const currentNarrative = activeTour?.stops[activeTourStep]?.narrative?.trim() ?? '';
   const showingMarkdown = markdownViewOpen && !!activeTour;
 
@@ -341,37 +330,14 @@ export default function CognitiveToursApp() {
     setUndoToast(t => (t?.key === key ? null : t));
   }, []);
 
-  // Description/notes expansion in the Tour Controls panel always starts
-  // collapsed again when the tour advances to a new stop.
-  useEffect(() => {
-    setStopTextExpanded(false);
-  }, [currentStopWaypointId]);
-
-  // Notes are only shown alongside a collapsed description if the
-  // description isn't already using up its full line-clamp allowance.
-  useLayoutEffect(() => {
-    if (stopTextExpanded) return;
-    const el = stopDescriptionRef.current;
-    setStopDescriptionOverflowing(!!el && el.scrollHeight > el.clientHeight + 1);
-  }, [currentStopWaypoint?.description, stopTextExpanded]);
-
-  // Measured independently from description so the "More" toggle only
-  // appears when a field's own rendered text is actually being clamped.
-  useLayoutEffect(() => {
-    if (stopTextExpanded) return;
-    const el = stopNotesRef.current;
-    setStopNotesOverflowing(!!el && el.scrollHeight > el.clientHeight + 1);
-  }, [currentStopWaypoint?.notes, stopTextExpanded, stopDescriptionOverflowing]);
-
   const selectWaypoint = useCallback(
     (id: string | null) => {
       setSelectedWaypointId(id);
       // Clicking an off-tour node suspends the tour rather than ending it:
-      // Tour Controls collapses (its existing collapse affordance) and the
-      // Waypoint panel opens to show the clicked node.
+      // the stop's bubble goes and the panel shows the clicked node, with
+      // Resume tour.
       if (activeTour && id !== null && id !== currentStopWaypointId) {
         setTourSuspended(true);
-        setControlPanelCollapsed(true);
         setPanelCollapsed(false);
       }
     },
@@ -380,8 +346,6 @@ export default function CognitiveToursApp() {
 
   const resumeTour = useCallback(() => {
     setTourSuspended(false);
-    setControlPanelCollapsed(false);
-    setPanelCollapsed(true);
     setTourOverview(false);
     setSelectedWaypointId(currentStopWaypointId);
   }, [currentStopWaypointId]);
@@ -780,8 +744,8 @@ export default function CognitiveToursApp() {
       setActiveTourId(id);
       setActiveTourStepRaw(0);
       setTourOverview(false);
-      setPanelCollapsed(!!id);
-      setControlPanelCollapsed(false);
+      // One panel, About this waypoint, shows the current stop during a tour.
+      setPanelCollapsed(false);
       setTourSuspended(false);
       if (!id) {
         setMarkdownViewOpen(false);
@@ -830,7 +794,7 @@ export default function CognitiveToursApp() {
     return () => document.removeEventListener('keydown', handler);
   }, [form.open, tourEditorOpen, undoLast]);
 
-  // "Start here" shows Tour Controls by starting a tour, unless one is running:
+  // "Start here" shows the stop bubble by starting a tour, unless one is running:
   // the site's NEXT_PUBLIC_START_HERE_TOUR if it's on the map, else the first.
   const showTourForStartHere = useCallback(() => {
     if (activeTourId) return;
@@ -858,24 +822,27 @@ export default function CognitiveToursApp() {
     setSelectedWaypointId(activeTour.stops[prev].waypointId);
   }, [activeTour, activeTourStep]);
 
-  const isLastTourStep = activeTourLength > 0 && activeTourStep === activeTourLength - 1;
-
-  const scrollToStop = (index: number) => {
-    document.getElementById(`stop-${index}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-  };
-
-  // The markdown-scroll behavior only matters if this panel is ever visible
-  // while markdown view is open; today the panel is hidden whenever
-  // showingMarkdown is true, so these branches are currently unreachable.
-  const handlePrev = () => {
-    if (markdownViewOpen && activeTourStep > 0) scrollToStop(activeTourStep - 1);
-    onPrev();
-  };
-
-  const handleNext = () => {
-    if (markdownViewOpen && !isLastTourStep) scrollToStop(activeTourStep + 1);
-    onNext();
-  };
+  // The current stop's speech bubble on the map; hidden while the tour is
+  // suspended (another node clicked).
+  const nextStopWaypointId = activeTour?.stops[activeTourStep + 1]?.waypointId;
+  const tourBubble: TourBubble | null =
+    activeTour && currentStopWaypointId && !tourSuspended
+      ? {
+          waypointId: currentStopWaypointId,
+          narrative: currentNarrative,
+          nextLabel: nextStopWaypointId
+            ? waypoints.find(w => w.id === nextStopWaypointId)?.label ?? nextStopWaypointId
+            : null,
+          isFirst: activeTourStep === 0,
+          stepNumber: activeTourStep + 1,
+          stepCount: activeTourLength,
+          overview: tourOverview,
+          onPrev,
+          onNext,
+          onToggleOverview: () => setTourOverview(o => !o),
+          onExit: () => selectTour(null),
+        }
+      : null;
 
   // T020 — debounced per node ID: onNodesChange fires on every drag frame.
   const onNodePositionChange = useCallback(
@@ -1028,9 +995,8 @@ export default function CognitiveToursApp() {
         newCount={newWaypointIds.size}
         onNewOnlyChange={setNewOnly}
         onExitTour={() => selectTour(null)}
-        // Exactly one Exit on screen: the top-bar one whenever Tour Controls'
-        // own isn't visible (collapsed, or hidden entirely in markdown view).
-        showExitTour={controlPanelCollapsed || markdownViewOpen}
+        // Exit tour lives in the top bar, after Markdown View, throughout a tour.
+        showExitTour={!!activeTour}
       />
       <div className="flex flex-1 overflow-hidden">
         <div data-start-here="map" className="flex-1 relative overflow-hidden">
@@ -1063,6 +1029,7 @@ export default function CognitiveToursApp() {
               onRoomMade={onRoomMade}
               justCreatedIds={glowingCreated}
               focusRequest={focusRequest}
+              tourBubble={tourBubble}
             />
           )}
         </div>
@@ -1078,7 +1045,7 @@ export default function CognitiveToursApp() {
               </button>
             </div>
           ) : (
-            <div className="w-80 border-l border-gray-200 bg-white overflow-hidden shrink-0">
+            <div data-testid="about-this-waypoint" className="w-96 border-l border-gray-200 bg-white overflow-hidden shrink-0">
               <WaypointDetail
                 waypoint={selectedWaypoint}
                 onEdit={openEditForm}
@@ -1089,180 +1056,6 @@ export default function CognitiveToursApp() {
                 tourSuspended={tourSuspended}
                 onResumeTour={resumeTour}
               />
-            </div>
-          )
-        )}
-        {activeTour && !showingMarkdown && (
-          controlPanelCollapsed ? (
-            <div className="w-8 border-l border-gray-200 bg-white shrink-0 flex flex-col items-center pt-3">
-              <button
-                onClick={() => setControlPanelCollapsed(false)}
-                title="Expand tour controls panel"
-                className="text-green-700 hover:text-green-900 text-sm font-semibold [writing-mode:vertical-rl]"
-              >
-                Tour «
-              </button>
-            </div>
-          ) : (
-            <div data-start-here="tour-controls" className="w-96 border-l border-gray-200 bg-white overflow-hidden shrink-0">
-              <div className="flex flex-col h-full">
-                <div className="p-4 border-b border-gray-200 flex items-center justify-between shrink-0">
-                  <h2 className="text-lg font-bold text-gray-900">Tour Controls</h2>
-                  <button
-                    onClick={() => setControlPanelCollapsed(true)}
-                    title="Collapse tour controls panel"
-                    className="text-gray-400 hover:text-gray-700 text-sm px-1"
-                  >
-                    »
-                  </button>
-                </div>
-                <div className="p-4 border-b border-gray-200 flex flex-col gap-2 shrink-0">
-                  <div className="flex items-center gap-2">
-                    <button
-                      onClick={handlePrev}
-                      disabled={activeTourStep === 0}
-                      className="px-3 py-1.5 text-base font-medium border border-gray-300 rounded-md disabled:opacity-40 hover:bg-gray-100 text-gray-700"
-                    >
-                      ← Prev
-                    </button>
-                    <button
-                      onClick={handleNext}
-                      disabled={isLastTourStep}
-                      className="px-3 py-1.5 text-base font-semibold text-white bg-green-600 rounded-md shadow-sm hover:bg-green-700 disabled:opacity-40 disabled:hover:bg-green-600"
-                    >
-                      Next →
-                    </button>
-                    <button
-                      onClick={() => selectTour(null)}
-                      className="px-3 py-1.5 text-base font-semibold text-white bg-red-600 rounded-md shadow-sm hover:bg-red-700"
-                    >
-                      Exit tour
-                    </button>
-                  </div>
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-base font-medium text-gray-700 tabular-nums">
-                      Step {activeTourStep + 1} of {activeTourLength}
-                    </span>
-                    <button
-                      onClick={() => setTourOverview(o => !o)}
-                      className="px-2.5 py-1 text-sm font-medium border border-gray-300 rounded-md hover:bg-gray-100 text-gray-700"
-                    >
-                      {tourOverview ? 'Back to stop' : 'Show whole tour'}
-                    </button>
-                  </div>
-                </div>
-                <div className="flex-1 overflow-y-auto p-4 flex flex-col gap-4">
-                  {currentStopWaypoint && (
-                    <div className="flex flex-col gap-1.5">
-                      <div className="flex items-start gap-2">
-                        <span
-                          className={`inline-block shrink-0 mt-0.5 px-2 py-0.5 rounded text-sm font-medium border ${WAYPOINT_COLORS[currentStopWaypoint.type]}`}
-                        >
-                          {currentStopWaypoint.type}
-                        </span>
-                        <h3 className="text-lg font-semibold text-gray-900 leading-snug">
-                          {currentStopWaypoint.label}
-                        </h3>
-                      </div>
-                      {currentStopWaypoint.description && (
-                        <p
-                          ref={stopDescriptionRef}
-                          className={`text-base text-gray-700 leading-relaxed ${
-                            stopTextExpanded ? '' : 'line-clamp-10'
-                          }`}
-                        >
-                          {currentStopWaypoint.description}
-                        </p>
-                      )}
-                      {currentStopWaypoint.notes && (stopTextExpanded || !stopDescriptionOverflowing) && (
-                        <div className="text-base text-gray-500">
-                          <div className="font-medium text-gray-600 mb-0.5">Notes</div>
-                          <p
-                            ref={stopNotesRef}
-                            className={`leading-relaxed ${stopTextExpanded ? '' : 'line-clamp-3'}`}
-                          >
-                            {currentStopWaypoint.notes}
-                          </p>
-                        </div>
-                      )}
-                      {(stopTextExpanded
-                        ? currentStopWaypoint.description || currentStopWaypoint.notes
-                        : stopDescriptionOverflowing || stopNotesOverflowing) && (
-                        <button
-                          onClick={() => setStopTextExpanded(e => !e)}
-                          className="self-start text-sm font-medium text-blue-600 hover:underline"
-                        >
-                          {stopTextExpanded ? 'Less' : 'More'}
-                        </button>
-                      )}
-                      {currentStopWaypoint.filePath && (
-                        <div className="text-sm text-gray-500 border-t pt-3">
-                          <div className="font-medium text-gray-600 mb-1">
-                            Linked artifact for the current waypoint
-                          </div>
-                          <p className="font-mono text-sm text-gray-700 break-all mb-2">
-                            {currentStopWaypoint.filePath}
-                          </p>
-                          <div className="flex gap-2">
-                            <button
-                              onClick={() => {
-                                navigator.clipboard.writeText(currentStopWaypoint.filePath!).catch(() => {});
-                                setStopLinkCopied(true);
-                                setTimeout(() => setStopLinkCopied(false), 2000);
-                              }}
-                              className="px-2 py-1 text-sm border border-gray-200 rounded hover:bg-gray-50"
-                            >
-                              {stopLinkCopied ? (
-                                <span className="text-green-600 font-medium">Copied!</span>
-                              ) : (
-                                'Copy path'
-                              )}
-                            </button>
-                            {(() => {
-                              const webLink = githubFileLink(repoUrl, currentStopWaypoint.filePath);
-                              return webLink ? (
-                                <a
-                                  href={webLink}
-                                  target="_blank"
-                                  rel="noreferrer"
-                                  className="px-2 py-1 text-sm border border-gray-200 rounded hover:bg-gray-50"
-                                >
-                                  {linkLabel(webLink)}
-                                </a>
-                              ) : null;
-                            })()}
-                            {vscodeLink(codeFolder, currentStopWaypoint.filePath) && (
-                              <a
-                                href={vscodeLink(codeFolder, currentStopWaypoint.filePath) ?? undefined}
-                                target="_blank"
-                                rel="noreferrer"
-                                className="px-2 py-1 text-sm border border-gray-200 rounded hover:bg-gray-50"
-                              >
-                                Open in VS Code
-                              </a>
-                            )}
-                          </div>
-                        </div>
-                      )}
-                      {currentNarrative && (
-                        <div
-                          data-testid="docent-narrative-bar"
-                          className="text-base text-amber-800 bg-amber-50 border border-amber-400 rounded-lg px-3 py-2"
-                        >
-                          <div className="font-bold mb-0.5">Next stop</div>
-                          {currentNarrative}
-                        </div>
-                      )}
-                    </div>
-                  )}
-                  <button
-                    onClick={() => setPanelCollapsed(false)}
-                    className="text-sm text-gray-400 hover:text-gray-600 hover:underline self-start mt-auto"
-                  >
-                    Open the Waypoint panel to edit →
-                  </button>
-                </div>
-              </div>
             </div>
           )
         )}

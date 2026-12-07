@@ -7,6 +7,7 @@ import {
   Background,
   Controls,
   Handle,
+  NodeToolbar,
   Position,
   useReactFlow,
   getViewportForBounds,
@@ -59,6 +60,106 @@ function WaypointNode({ data, selected }: NodeProps & { data: WaypointNodeData }
 
 const nodeTypes: NodeTypes = { waypointNode: WaypointNode as React.ComponentType<NodeProps> };
 
+/** The current tour stop's speech bubble: its narrative, and Prev / Next. */
+export interface TourBubble {
+  waypointId: string;
+  /** The stop's narrative, trimmed; empty when it has none. */
+  narrative: string;
+  /** The next stop's label; null on the last stop. */
+  nextLabel: string | null;
+  isFirst: boolean;
+  /** 1-based, for "Stop 2 of 5". */
+  stepNumber: number;
+  stepCount: number;
+  /** Showing the whole tour (fit every stop) instead of following this one. */
+  overview: boolean;
+  onPrev: () => void;
+  onNext: () => void;
+  onToggleOverview: () => void;
+  /** Ends the tour: offered on the last stop, in place of Next. */
+  onExit: () => void;
+}
+
+/**
+ * A speech bubble under the current stop. It follows the stop as the map
+ * pans and zooms but stays the same size on screen (React Flow's
+ * NodeToolbar), so it's readable at any zoom. Amber with the tour author's
+ * words; plain grey, pointing to the panel, when the stop has none.
+ */
+function StopBubble({ bubble }: { bubble: TourBubble }) {
+  const { narrative, nextLabel } = bubble;
+  const spoken = narrative.length > 0;
+  const tone = spoken
+    ? 'bg-amber-50 border-amber-400 text-amber-900'
+    : 'bg-white border-gray-300 text-gray-600';
+  return (
+    <NodeToolbar nodeId={bubble.waypointId} isVisible position={Position.Bottom} offset={22}>
+      <div
+        data-testid="tour-bubble"
+        data-start-here="tour-controls"
+        data-spoken={spoken ? 'true' : 'false'}
+        className="relative nopan nowheel"
+      >
+        {/* The tail, pointing up at the stop. */}
+        <div
+          aria-hidden="true"
+          className={`absolute left-1/2 -top-[9px] -translate-x-1/2 w-4 h-4 rotate-45 border-l-2 border-t-2 ${tone}`}
+        />
+        <div className={`relative w-[400px] max-w-[80vw] rounded-xl border-2 shadow-lg px-4 py-3 ${tone}`}>
+          <div className="mb-2 flex items-center justify-between gap-2 text-sm">
+            <span className="font-medium tabular-nums opacity-80">
+              Stop {bubble.stepNumber} of {bubble.stepCount}
+            </span>
+            <button
+              onClick={bubble.onToggleOverview}
+              className="px-2 py-0.5 font-medium border border-gray-300 bg-white rounded-md hover:bg-gray-100 text-gray-700"
+            >
+              {bubble.overview ? 'Back to stop' : 'Show whole tour'}
+            </button>
+          </div>
+          {spoken ? (
+            <p
+              data-testid="docent-narrative-bar"
+              className="text-base leading-relaxed whitespace-pre-wrap max-h-[35vh] overflow-y-auto"
+            >
+              {narrative}
+            </p>
+          ) : (
+            <p className="text-sm italic">
+              {nextLabel ? 'More about this stop in the panel →' : 'Last stop. More about it in the panel →'}
+            </p>
+          )}
+          <div className="mt-3 flex items-center gap-2">
+            <button
+              onClick={bubble.onPrev}
+              disabled={bubble.isFirst}
+              className="shrink-0 px-3 py-1.5 text-base font-medium border border-gray-300 bg-white rounded-md disabled:opacity-40 hover:bg-gray-100 text-gray-700"
+            >
+              ← Prev
+            </button>
+            {nextLabel ? (
+              <button
+                onClick={bubble.onNext}
+                title={`Next: ${nextLabel}`}
+                className="min-w-0 flex-1 truncate px-3 py-1.5 text-base font-semibold text-white bg-green-600 rounded-md shadow-sm hover:bg-green-700 text-left"
+              >
+                Next: {nextLabel} →
+              </button>
+            ) : (
+              <button
+                onClick={bubble.onExit}
+                className="px-3 py-1.5 text-base font-semibold text-gray-700 bg-gray-200 border border-gray-300 rounded-md hover:bg-gray-300"
+              >
+                End tour
+              </button>
+            )}
+          </div>
+        </div>
+      </div>
+    </NodeToolbar>
+  );
+}
+
 interface WaypointGraphProps {
   waypoints: Waypoint[];
   edges: WaypointEdge[];
@@ -93,6 +194,8 @@ interface WaypointGraphProps {
   justCreatedIds?: string[];
   /** Zoom to these waypoints once they're drawn; a new key asks again. */
   focusRequest?: { ids: string[]; key: number } | null;
+  /** During a tour (not suspended): the current stop's speech bubble. */
+  tourBubble?: TourBubble | null;
 }
 
 // Roughly a waypoint node's size on screen at zoom 1 (nodes are max-w-[180px]),
@@ -126,6 +229,7 @@ function Graph({
   onRoomMade,
   justCreatedIds,
   focusRequest,
+  tourBubble,
 }: WaypointGraphProps) {
   const [selectedEdgeId, setSelectedEdgeId] = useState<string | null>(null);
   const { getNodesBounds, setViewport, setCenter, getInternalNode, getViewport, screenToFlowPosition, getNodes } = useReactFlow();
@@ -293,6 +397,7 @@ function Graph({
     tourKey && !tourOverview && selectedWaypointId && activeTourWaypointIds.includes(selectedWaypointId)
       ? selectedWaypointId
       : null;
+  const hasBubble = !!tourBubble;
   // Clearing a search leaves the camera where the search put it.
   const searchHadFocusRef = useRef(false);
 
@@ -331,7 +436,10 @@ function Graph({
             const w = node.measured.width ?? 0;
             const h = node.measured.height ?? 0;
             const zoom = Math.min(1.5, Math.max(1, getViewport().zoom));
-            setCenter(x + w / 2, y + h / 2, { zoom, duration: 400 });
+            // A tour stop sits above the middle, leaving room below for its
+            // speech bubble.
+            const lift = !currentMatchId && hasBubble ? (height * 0.2) / zoom : 0;
+            setCenter(x + w / 2, y + h / 2 + lift, { zoom, duration: 400 });
             return;
           }
         }
@@ -354,7 +462,7 @@ function Graph({
       cancelAnimationFrame(raf1);
       cancelAnimationFrame(raf2);
     };
-  }, [tourKey, followStopId, currentMatchId, filterState, panelCollapsed, getNodesBounds, setViewport, setCenter, getInternalNode, getViewport]);
+  }, [tourKey, followStopId, currentMatchId, hasBubble, filterState, panelCollapsed, getNodesBounds, setViewport, setCenter, getInternalNode, getViewport]);
 
   const rfEdges: Edge[] = useMemo(
     () =>
@@ -591,6 +699,8 @@ function Graph({
         >
           <Background />
           <Controls />
+          {/* A search with matches takes over the tour's spotlight, and its bubble. */}
+          {tourBubble && !searching && <StopBubble bubble={tourBubble} />}
           {/* Add Waypoint lives on the canvas too, so it stays reachable when
               the waypoint panel is collapsed (e.g. while a tour is selected). */}
           <div ref={controlsRef} className="absolute top-3 right-3 z-10 flex gap-2">

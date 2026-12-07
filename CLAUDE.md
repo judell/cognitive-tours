@@ -442,6 +442,30 @@ create yourself repair your own cognitive debt. AI is a scaffold, not a substitu
   can't lose a tour with one click; split out of the Worklist's 
   `edit-tour-experience`. Covered by `tests/basic.spec.ts` ✅
 
+- **The current stop speaks in a speech bubble on the map, and one 
+  panel says what it is** (Dec 7; `StopBubble` in `WaypointGraph.tsx`, 
+  React Flow's `NodeToolbar`, so it follows the stop but stays a 
+  readable size at any zoom). The bubble, under the stop, holds the 
+  tour's stepping controls: **Stop N of M** and **Show whole tour** / **Back to 
+  stop** along the top; the stop's narrative (amber), or with none a 
+  plain grey bubble, "More about this stop in the panel →" ("Last stop. 
+  More about it in the panel →" on the last); then **← Prev**, **Next: 
+  <next stop's label> →** (on the last stop, a grey **End tour** 
+  instead; the top bar's Exit stays red). Hidden while the tour is suspended and while a search has 
+  matches; it stays in Show whole tour. The camera's stop focus puts the 
+  stop a fifth of the view above the middle, to leave room for it. 
+  **The Tour Controls panel is gone:** the one right-hand panel 
+  (`WaypointDetail.tsx`) is headed **About this waypoint** whenever it 
+  shows one, stays open during a tour showing the current stop, in 
+  larger type for projecting, its **Notes** folded until clicked, with **Edit** and **Delete** right after its text and links. 
+  **+ Add Waypoint** is on the map (and in the panel only while nothing 
+  is selected). **Exit tour** is in the top bar, after Markdown View, throughout a 
+  tour (the bubble offers End tour only at the last stop: an Exit on 
+  every stop cluttered it). 
+  Start here's "Step through a tour" rings the bubble. Chosen Dec 3 from 
+  the reading-layout mockups (option 6) and reshaped while trying it on 
+  Dec 7. Covered by `tests/tour-bubble.spec.ts` ✅
+
 ### What is NOT yet built
 - File content preview in detail panel
 - AI-guided waypoint creation

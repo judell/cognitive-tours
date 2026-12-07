@@ -75,7 +75,20 @@ test.describe('create a waypoint', () => {
     waypointLabel = `Playwright Cursor Waypoint ${Date.now()}`;
     await page.goto('/');
     const pane = (await page.locator('.react-flow__pane').boundingBox())!;
-    const cursor = { x: pane.x + pane.width * 0.4, y: pane.y + pane.height * 0.6 };
+    // A spot with room for a node around it: next to an existing waypoint
+    // the app (rightly) stacks the new one below it instead.
+    const nodeBoxes = await Promise.all((await page.locator('.react-flow__node').all()).map(n => n.boundingBox()));
+    const clear = (c: { x: number; y: number }) =>
+      nodeBoxes.every(b => !b || c.x < b.x - 240 || c.x > b.x + b.width + 240 || c.y < b.y - 110 || c.y > b.y + b.height + 110);
+    let cursor = { x: pane.x + pane.width * 0.4, y: pane.y + pane.height * 0.6 };
+    // From the lower left: other tests running alongside add waypoints
+    // mid-map and under the top-right controls.
+    search: for (let fy = 0.85; fy > 0.2; fy -= 0.05) {
+      for (let fx = 0.1; fx < 0.85; fx += 0.05) {
+        const c = { x: pane.x + pane.width * fx, y: pane.y + pane.height * fy };
+        if (clear(c)) { cursor = c; break search; }
+      }
+    }
     await page.mouse.move(cursor.x, cursor.y);
     const expected = await toMap(page, cursor);
     // The waypoint panel's button, outside the map, so the last position the
@@ -238,9 +251,9 @@ test('tour navigation increments step counter', async ({ page }) => {
   await page.goto('/');
   await page.getByLabel('Tour:')
     .selectOption({ label: 'New Developer Orientation' });
-  await expect(page.getByText(/Step 1 of/)).toBeVisible();
-  await page.getByRole('button', { name: 'Next →' }).click();
-  await expect(page.getByText(/Step 2 of/)).toBeVisible();
+  await expect(page.getByText(/Stop 1 of/)).toBeVisible();
+  await page.getByRole('button', { name: /^Next: .* →$/ }).click();
+  await expect(page.getByText(/Stop 2 of/)).toBeVisible();
 });
 
 test.describe('docent mode', () => {
@@ -471,10 +484,13 @@ test.describe('add waypoint while a tour has collapsed the panel', () => {
     await modal.locator('select').filter({ hasText: 'Add a waypoint' }).selectOption({ index: 1 });
     await modal.getByRole('button', { name: 'Save' }).click();
 
-    // Selecting a tour collapses the waypoint panel by design.
+    // During a tour the one right-hand panel shows the current stop.
     await page.getByLabel('Tour:').selectOption({ label: tourName });
-    await expect(page.getByTitle('Expand waypoint panel')).toBeVisible();
-    await expect(page.getByTitle('Expand waypoint panel')).toContainText('Waypoints');
+    const panel = page.getByTestId('about-this-waypoint');
+    await expect(panel.getByRole('heading', { name: 'About this waypoint' })).toBeVisible();
+    // Edit and Delete are at its foot; adding a waypoint is the map's job.
+    await expect(panel.getByRole('button', { name: 'Edit', exact: true })).toBeVisible();
+    await expect(panel.getByRole('button', { name: '+ Add Waypoint' })).toHaveCount(0);
 
     await page.getByTestId('canvas-add-waypoint').click();
     const form = page.locator('.fixed.inset-0.z-50');
@@ -533,7 +549,7 @@ test.describe('tour stop focus', () => {
     await modal.getByRole('button', { name: 'Save' }).click();
 
     await page.getByLabel('Tour:').selectOption({ label: tourName });
-    await page.getByRole('button', { name: 'Next →' }).click();
+    await page.getByRole('button', { name: /^Next: .* →$/ }).click();
 
     const pane = page.locator('.react-flow__pane');
     const current = page.locator('[data-current-stop="true"]');
@@ -543,7 +559,9 @@ test.describe('tour stop focus', () => {
       const p = (await pane.boundingBox())!;
       const n = (await current.boundingBox())!;
       const dx = Math.abs(n.x + n.width / 2 - (p.x + p.width / 2)) / p.width;
-      const dy = Math.abs(n.y + n.height / 2 - (p.y + p.height / 2)) / p.height;
+      // The stop sits a fifth of the pane above the middle, leaving room
+      // below it for its speech bubble.
+      const dy = Math.abs(n.y + n.height / 2 - (p.y + p.height * 0.3)) / p.height;
       return dx < 0.15 && dy < 0.15;
     };
     await expect.poll(centred).toBe(true);
@@ -575,7 +593,7 @@ test.describe('tour live indicators', () => {
     if (tour) await request.delete(`/api/tours/${tour.id}`);
   });
 
-  test('green selector and a top-bar Exit tour whenever Tour Controls is not visible', async ({ page }) => {
+  test('green selector, and Exit tour in the top bar during a tour (on the bubble only at the last stop)', async ({ page }) => {
     await page.goto('/');
     await page.getByRole('button', { name: '+ New Tour' }).click();
     const modal = page.locator('.fixed.inset-0.z-50');
@@ -585,22 +603,24 @@ test.describe('tour live indicators', () => {
 
     const selector = page.getByLabel('Tour:');
     const topbarExit = page.getByTestId('topbar-exit-tour');
+    const bubble = page.getByTestId('tour-bubble');
 
+    await expect(topbarExit).toHaveCount(0);
     await selector.selectOption({ label: tourName });
     await expect(selector).toHaveClass(/border-green-600/);
-    await expect(topbarExit).toHaveCount(0);
+    await expect(bubble).toBeVisible();
+    await expect(topbarExit).toBeVisible();
 
-    // Collapsed Tour Controls: the top bar offers Exit.
-    await page.getByTitle('Collapse tour controls panel').click();
-    await expect(page.getByTitle('Expand tour controls panel')).toContainText('Tour');
     await topbarExit.click();
     await expect(selector).toHaveValue('');
     await expect(selector).not.toHaveClass(/border-green-600/);
+    await expect(topbarExit).toHaveCount(0);
 
-    // Markdown view hides Tour Controls entirely, so the top bar offers Exit there too.
+    // Markdown view has no bubble; the top bar still offers Exit.
     await selector.selectOption({ label: tourName });
     await page.getByRole('button', { name: 'Markdown View' }).click();
-    await expect(topbarExit).toBeVisible();
+    await topbarExit.click();
+    await expect(selector).toHaveValue('');
   });
 });
 
@@ -824,7 +844,7 @@ test.describe('markdown view opens at the current stop', () => {
     await modal.getByRole('button', { name: 'Save' }).click();
 
     await page.getByLabel('Tour:').selectOption({ label: tourName });
-    for (let i = 0; i < 9; i++) await page.getByRole('button', { name: 'Next →' }).click();
+    for (let i = 0; i < 9; i++) await page.getByRole('button', { name: /^Next: .* →$/ }).click();
     await page.getByRole('button', { name: 'Markdown View' }).click();
 
     await expect(page.locator('#stop-9')).toBeInViewport();
@@ -1073,12 +1093,12 @@ test.describe('Claude Code skills panel', () => {
   test('Escape closes the panel without leaving an active tour', async ({ page }) => {
     await page.goto('/');
     await page.getByLabel('Tour:').selectOption({ label: 'New Developer Orientation' });
-    await expect(page.getByText(/Step 1 of/)).toBeVisible();
+    await expect(page.getByText(/Stop 1 of/)).toBeVisible();
 
     await page.getByRole('button', { name: 'Claude Code skills' }).click();
     await page.keyboard.press('Escape');
     await expect(page.getByRole('dialog', { name: 'Claude Code skills for this map' })).toHaveCount(0);
-    await expect(page.getByText(/Step 1 of/)).toBeVisible();
+    await expect(page.getByText(/Stop 1 of/)).toBeVisible();
   });
 });
 

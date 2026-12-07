@@ -45,7 +45,7 @@ interface TourBarProps {
   newCount: number;
   onNewOnlyChange: (on: boolean) => void;
   onExitTour: () => void;
-  /** Show a top-bar Exit tour when Tour Controls' own Exit isn't visible. */
+  /** Show Exit tour in the top bar (during any tour, beside the stop bubble's own). */
   showExitTour: boolean;
 }
 
@@ -261,7 +261,7 @@ export default function TourBar({
     downloadFile(json, filename, 'application/json');
   };
 
-  // Green while a tour is live, so it's visible even with Tour Controls collapsed.
+  // Green while a tour is live, so it's visible at a glance.
   const selectClass = activeTourId
     ? 'text-sm border border-green-600 rounded px-2 py-1 bg-green-50 text-green-800 font-medium'
     : 'text-sm border border-gray-300 rounded px-2 py-1 bg-white';

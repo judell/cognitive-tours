@@ -13,7 +13,7 @@ type Step = {
   target: string;
   title: string;
   body: string;
-  /** Start the first tour before showing this step, so Tour Controls is on screen. */
+  /** Start the first tour before showing this step, so the stop bubble is on screen. */
   showTour?: boolean;
 };
 
@@ -57,7 +57,7 @@ function stepsFor(mapIsEmpty: boolean, hasTours: boolean): Step[] {
         target: '[data-start-here="tour-controls"]',
         title: 'Step through a tour',
         body:
-          'Use Next and Prev. Each stop says what it is and how it leads to the next, and links to its code in VS Code or on GitHub. Exit tour (or Esc) takes you back to the whole map.',
+          'Each stop speaks in a bubble on the map: the tour author\'s words, with Next and Prev to move along. The panel on the right says more about the waypoint and links to its code. Exit tour (or Esc) takes you back to the whole map.',
         showTour: true,
       },
     );
@@ -135,7 +135,7 @@ export function StartHere({
     return () => window.removeEventListener('keydown', handler, true);
   }, [open, close]);
 
-  // Show the tour this step needs, then find the step's target. Tour Controls
+  // Show the tour this step needs, then find the step's target. The stop bubble
   // appears a render later, so look for it for up to a second.
   useLayoutEffect(() => {
     if (!step) return;
@@ -153,6 +153,12 @@ export function StartHere({
       }
     };
     find();
+    // A target on the map (the tour bubble) moves while the camera pans to
+    // the stop; measure again once it has settled.
+    const settle = setTimeout(() => {
+      const el = document.querySelector(step.target);
+      if (el) setRect(el.getBoundingClientRect());
+    }, 600);
     const onResize = () => {
       const el = document.querySelector(step.target);
       setRect(el ? el.getBoundingClientRect() : null);
@@ -160,6 +166,7 @@ export function StartHere({
     window.addEventListener('resize', onResize);
     return () => {
       if (timer) clearTimeout(timer);
+      clearTimeout(settle);
       window.removeEventListener('resize', onResize);
     };
   }, [step, onShowTour]);
