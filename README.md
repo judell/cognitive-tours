@@ -16,7 +16,7 @@
 
 ## Try it in two minutes, no install
 
-- **[The demo](https://cognitive-tours-demo.vercel.app):** a real map, of Cognitive Tours itself. Click **Start here** for a one-minute walkthrough, then pick **"A Research Story Behind Cognitive Tours"** and step through it. Anyone can edit it; it resets every hour.
+- **[The demo](https://cognitive-tours-demo.vercel.app):** a real map, of Cognitive Tours itself. Click **Intro** for a one-minute walkthrough, then pick **"A Research Story Behind Cognitive Tours"** and step through it. Anyone can edit it; it resets every hour.
 - **A sandbox of your own** to write waypoints and tours: ask the author for one.
 
 More in **[Getting started](docs/GETTING-STARTED.md)**, including a map of Flask, a codebase the author didn't write.
@@ -41,7 +41,7 @@ Then restart Claude Code. Details, other ways to install, and updating: [Skills 
 
 | Ask Claude Code | On the map |
 |---|---|
-| "Make a starting map of this repo" | Click **Start here** for the walkthrough |
+| "Make a starting map of this repo" | Click **Intro** for the walkthrough |
 | "Help me record what I just did" | Pick a tour and step through it with **Next** |
 | "Add this to a tour" | Open a stop's file in VS Code or on GitHub |
 | "Is my map out of date with the code?" | Write the bridge from one stop to the next in **Edit tour** |

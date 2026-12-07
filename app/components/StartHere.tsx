@@ -214,7 +214,7 @@ export function StartHere({
         onClick={replay}
         className="rounded-full border border-white/70 px-3 py-0.5 text-sm font-semibold text-white hover:bg-white/15"
       >
-        Start here
+        Intro
       </button>
       {step && (
         <>
@@ -235,12 +235,12 @@ export function StartHere({
           )}
           <div
             role="dialog"
-            aria-label="Start here"
+            aria-label="Intro"
             className="fixed z-50 rounded-lg bg-white p-4 text-left text-sm text-gray-700 shadow-xl"
             style={{ width: CARD_WIDTH, ...cardStyle }}
           >
             <p className="text-xs font-semibold uppercase tracking-wide text-amber-700">
-              Start here · {index + 1} of {steps.length}
+              Intro · {index + 1} of {steps.length}
             </p>
             <h2 className="mt-1 text-base font-semibold text-gray-900">{step.title}</h2>
             <p className="mt-1">{step.body}</p>

@@ -3,12 +3,13 @@ import { keepPositions } from './keep-positions';
 
 keepPositions(test);
 
-// The "Start here" walkthrough (app/components/StartHere.tsx).
+// The first-visit walkthrough, opened again from the header's **Intro** button
+// (app/components/StartHere.tsx; it was called "Start here" until Dec 7).
 
 test.describe('Start here walkthrough', () => {
   test('opens on a first visit, steps through, and not again after Done', async ({ page }) => {
     await page.goto('/');
-    const card = page.getByRole('dialog', { name: 'Start here' });
+    const card = page.getByRole('dialog', { name: 'Intro', exact: true });
     await expect(card).toBeVisible();
     await expect(card).toContainText('The map');
     await expect(card).toContainText('1 of 4');
@@ -33,23 +34,23 @@ test.describe('Start here walkthrough', () => {
     await expect(page.getByText(/Stop 1 of/)).toBeVisible();
 
     await page.reload();
-    await expect(page.getByRole('button', { name: 'Start here' })).toBeVisible();
-    await expect(page.getByRole('dialog', { name: 'Start here' })).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Intro', exact: true })).toBeVisible();
+    await expect(page.getByRole('dialog', { name: 'Intro', exact: true })).toHaveCount(0);
   });
 
   test('Skip closes it, and the header button replays it', async ({ page }) => {
     await page.goto('/');
-    const card = page.getByRole('dialog', { name: 'Start here' });
+    const card = page.getByRole('dialog', { name: 'Intro', exact: true });
     await card.getByRole('button', { name: 'Skip' }).click();
     await expect(card).toHaveCount(0);
 
-    await page.getByRole('button', { name: 'Start here' }).click();
+    await page.getByRole('button', { name: 'Intro', exact: true }).click();
     await expect(card).toContainText('1 of 4');
   });
 
   test('Escape closes it without leaving an active tour', async ({ page }) => {
     await page.goto('/');
-    const card = page.getByRole('dialog', { name: 'Start here' });
+    const card = page.getByRole('dialog', { name: 'Intro', exact: true });
     await card.getByRole('button', { name: 'Next' }).click();
     await card.getByRole('button', { name: 'Next' }).click();
     await expect(page.getByText(/Stop 1 of/)).toBeVisible();
@@ -64,7 +65,7 @@ test.describe('Start here walkthrough', () => {
       route.fulfill({ json: { waypoints: [], edges: [], tours: [] } }),
     );
     await page.goto('/');
-    const card = page.getByRole('dialog', { name: 'Start here' });
+    const card = page.getByRole('dialog', { name: 'Intro', exact: true });
     await expect(card).toContainText('This map is empty');
     await expect(card).toContainText('1 of 2');
     await card.getByRole('button', { name: 'Next' }).click();

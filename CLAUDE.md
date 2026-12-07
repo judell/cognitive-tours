@@ -485,6 +485,16 @@ create yourself repair your own cognitive debt. AI is a scaffold, not a substitu
   Worklist `edit-in-place`, after `tour-save-conflict-warning`. Covered 
   by `tests/edit-in-place.spec.ts` ✅
 
+- **"Start here" is now "Intro"** (Dec 7; `StartHere.tsx`). The header 
+  button that replays the first-visit walkthrough, and the card's title 
+  ("Intro · 1 of 4") and label, say **Intro**: "Start here" read as the 
+  start of the app, not an introduction (the owner). Nothing outside the 
+  repo named it (checked the papers in `docs/papers/`). The component, 
+  `data-start-here` targets and the localStorage key 
+  (`cognitive-tours:start-here-seen`) keep their names, so nobody who 
+  dismissed it sees it again; older entries in this file still say 
+  "Start here". Covered by `tests/start-here.spec.ts` ✅
+
 ### What is NOT yet built
 - File content preview in detail panel
 - AI-guided waypoint creation
