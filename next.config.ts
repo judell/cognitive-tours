@@ -1,15 +1,13 @@
 import type { NextConfig } from "next";
-import { PHASE_DEVELOPMENT_SERVER } from "next/constants";
 
-export default function nextConfig(phase: string): NextConfig {
-  const isDev = phase === PHASE_DEVELOPMENT_SERVER;
-  // In dev, point assets at the dev server's own origin so Next's HMR
-  // websocket connects there directly. A page served through a proxy that
-  // can't carry websockets (e.g. Bram's app pane) otherwise retries the
-  // socket and reloads itself every 40 s, and Fast Refresh never works.
-  const devOrigin = `http://localhost:${process.env.PORT ?? 3000}`;
-  return {
-    serverExternalPackages: ['better-sqlite3'],
-    assetPrefix: isDev ? devOrigin : undefined,
-  };
-}
+const nextConfig: NextConfig = {
+  serverExternalPackages: ['better-sqlite3'],
+  experimental: {
+    // Off so the app hydrates where the dev HMR websocket can't connect,
+    // e.g. Bram's app pane (bramapp://). On, React's debug info for the
+    // first render arrives over that socket and hydration waits for it.
+    reactDebugChannel: false,
+  },
+};
+
+export default nextConfig;
