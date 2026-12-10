@@ -49,3 +49,12 @@ export function pickStartHereTourId(
 }
 
 export const START_HERE_TOUR: string | null = process.env.NEXT_PUBLIC_START_HERE_TOUR?.trim() || null;
+
+/**
+ * Open on a tour (Dec 10): when NEXT_PUBLIC_OPEN_ON_TOUR is exactly "true",
+ * the app starts the Start-here tour (above: the named one, else the map's
+ * first) as soon as the data loads, with the waypoint panel collapsed, instead
+ * of landing on the full map with the panel's "Getting oriented" text. Off
+ * everywhere by default; set per site and inlined at build time.
+ */
+export const OPEN_ON_TOUR: boolean = process.env.NEXT_PUBLIC_OPEN_ON_TOUR?.trim() === 'true';

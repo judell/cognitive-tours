@@ -9,7 +9,7 @@ import LinkDetail from './LinkDetail';
 import TourBar from './TourBar';
 import TourMarkdownView from './TourMarkdownView';
 import WaypointForm from './WaypointForm';
-import { PROJECT_NAME, SITE_COLOR, SITE_NOTICE, START_HERE_TOUR, pickStartHereTourId } from '@/app/lib/project';
+import { OPEN_ON_TOUR, PROJECT_NAME, SITE_COLOR, SITE_NOTICE, START_HERE_TOUR, pickStartHereTourId } from '@/app/lib/project';
 import { ClaudeCodeSkillsButton } from '@/app/components/ClaudeCodePanel';
 import { StartHere } from '@/app/components/StartHere';
 import { EDIT_PASSCODE_HEADER } from '@/app/lib/edit-passcode';
@@ -1056,11 +1056,12 @@ export default function CognitiveToursApp() {
   const onToggleMarkdownView = useCallback(() => setMarkdownViewOpen(v => !v), []);
 
   const selectTour = useCallback(
-    (id: string | null) => {
+    (id: string | null, options?: { panelCollapsed?: boolean }) => {
       setActiveTourId(id);
       setActiveTourStepRaw(0);
       // One panel, About this waypoint, shows the current stop during a tour.
-      setPanelCollapsed(false);
+      // Only the launch (open-on-tour, below) asks for it collapsed.
+      setPanelCollapsed(options?.panelCollapsed ?? false);
       setTourSuspended(false);
       setSelectedEdgeId(null);
       if (!id) {
@@ -1157,6 +1158,20 @@ export default function CognitiveToursApp() {
     const id = pickStartHereTourId(tours, START_HERE_TOUR);
     if (id) selectTour(id);
   }, [activeTourId, tours, selectTour]);
+
+  // Open on a tour (Dec 10; NEXT_PUBLIC_OPEN_ON_TOUR): once the data has
+  // loaded, start the same tour Start here would, with the panel collapsed to
+  // its tab, so a site lands in a tour rather than on the full map (Jon,
+  // Dec 10: "open on the first available tour, no panel open"). Once per page
+  // load: Exit tour and the come-back-to-the-tab refresh never re-open it. A
+  // map with no tours launches as before.
+  const launchedOnTourRef = useRef(false);
+  useEffect(() => {
+    if (!OPEN_ON_TOUR || launchedOnTourRef.current || loadState !== 'ready') return;
+    launchedOnTourRef.current = true;
+    const id = pickStartHereTourId(tours, START_HERE_TOUR);
+    if (id) selectTour(id, { panelCollapsed: true });
+  }, [loadState, tours, selectTour]);
 
   const onNext = useCallback(() => {
     if (!activeTour) return;

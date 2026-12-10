@@ -666,6 +666,36 @@ create yourself repair your own cognitive debt. AI is a scaffold, not a substitu
   "Step through a tour" still rings the bubble. Covered by 
   `tests/tour-overview.spec.ts` and `tests/tour-bubble.spec.ts` ✅
 
+- **A site can open on a tour** (Dec 10; `app/lib/project.ts`, 
+  `CognitiveToursApp.tsx`). The app launches on the full map with no 
+  tour selected, the waypoint panel open on its "Getting oriented" text 
+  and, on a browser's first visit, the Intro card (the July 6–8 landing 
+  state, kept by the Dec 9 floating panel). Jon, Dec 10, on a screenshot 
+  of his instance: "i don't want to launch like this i want to open on 
+  the first available tour, no panel open." Now a build-time setting, 
+  `NEXT_PUBLIC_OPEN_ON_TOUR=true` (`OPEN_ON_TOUR`; anything else is 
+  off), makes the app start a tour as soon as the data loads: 
+  `NEXT_PUBLIC_START_HERE_TOUR` if set and on the map, else the first 
+  tour in `/api/data` (creation order), the same pick Start here makes 
+  (`pickStartHereTourId`). The whole tour is fitted as on any select; 
+  the bubble shows stop 1; the panel is collapsed to its **Waypoints «** 
+  tab (`selectTour(id, { panelCollapsed: true })`, the only caller that 
+  asks for it). It happens once per page load (`launchedOnTourRef`), so 
+  Exit tour and the come-back-to-the-tab refresh don't re-open it; a 
+  map with no tours launches as before, and the Intro still shows once 
+  per browser (its tour step starts a tour only if none is running). 
+  **A per-site setting rather than a change for every site**, so the 
+  owner's landing state stays on her site, the demo, the sandboxes and 
+  the team sites, and the test suite (whose test.db has tours and loads 
+  the app about 80 times expecting the full map) is untouched; the 
+  unconditional version was offered and not taken. Off-state covered by 
+  the existing suite; the on-state has no Playwright test, since the 
+  suite's single `.env.test` can't set it; it was checked in a headless 
+  browser against this instance (lands on stop 1 of the first tour, tab 
+  showing, no panel; Exit stays on the full map; reload opens it 
+  again). Next's dev server reloads `.env` on change, so no restart was 
+  needed; a deployed site needs a redeploy like the other settings ✅
+
 - **"New to you only" in the filter panel** (Nov 10; `TourBar.tsx`). 
   A checkbox at the top of the panel, "New to you only (N)", shows 
   only the waypoints with a red halo (new to this browser and not yet 
@@ -1013,7 +1043,11 @@ create yourself repair your own cognitive debt. AI is a scaffold, not a substitu
   "Start here" walkthrough opens (else the map's first tour; 
   `pickStartHereTourId` in `app/lib/project.ts`). The demo and your own site set it, 
   to "A Research Story Behind Cognitive Tours", the tour the ICSE paper 
-  points readers to. 
+  points readers to. A fourth, `NEXT_PUBLIC_OPEN_ON_TOUR=true` (Dec 10; 
+  `OPEN_ON_TOUR` in `app/lib/project.ts`), makes a site open on that 
+  same tour with the waypoint panel collapsed, instead of on the full 
+  map; unset on every site (Jon's Bram Studio instance sets it in its 
+  local `.env`). See "A site can open on a tour" in What is built. 
   **The main demo resets itself every hour, on the hour** (nightly from 
   Nov 4, hourly since Nov 7 because visitors from the paper and LinkedIn 
   rearranged it during the day; only that one, by the user's choice): a 
