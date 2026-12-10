@@ -541,6 +541,9 @@ test.describe('tour stop focus', () => {
   });
 
   test('Next centers and spotlights the current stop; overview shows the whole tour', async ({ page }) => {
+    // Since Dec 9 the default tour view holds the whole tour in frame
+    // (tests/tour-overview.spec.ts); this test is about the follow view.
+    await page.addInitScript(() => localStorage.setItem('cognitiveTours.tourView', 'follow'));
     await page.goto('/');
     await page.getByRole('button', { name: '+ New Tour' }).click();
     const modal = page.locator('.fixed.inset-0.z-50');
@@ -575,7 +578,7 @@ test.describe('tour stop focus', () => {
     await expect.poll(centred).toBe(true);
 
     // Overview fits every stop inside the pane.
-    await page.getByRole('button', { name: 'Show whole tour' }).click();
+    await page.getByRole('button', { name: 'Whole tour' }).click();
     // Tour stops are the nodes not dimmed to 0.2 (current stop and other stops).
     const stops = page.locator('.react-flow__node:not([style*="opacity: 0.2"])');
     await expect.poll(async () => {
@@ -587,7 +590,7 @@ test.describe('tour stop focus', () => {
       return true;
     }).toBe(true);
 
-    await page.getByRole('button', { name: 'Back to stop' }).click();
+    await page.getByRole('button', { name: 'Follow the stop' }).click();
     await expect.poll(centred).toBe(true);
   });
 });

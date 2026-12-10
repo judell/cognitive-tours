@@ -1,4 +1,4 @@
-import { test, expect, type APIRequestContext } from '@playwright/test';
+import { test, expect, type APIRequestContext, type Page } from '@playwright/test';
 import { START_HERE_SEEN_KEY } from '../app/components/StartHere';
 import { keepPositions } from './keep-positions';
 
@@ -9,6 +9,30 @@ test.beforeEach(async ({ page }) => {
 });
 
 const tourName = 'Bubble Test Tour';
+
+/**
+ * Click a waypoint that isn't one of the tour's stops, to suspend the tour.
+ * The whole-tour view frames only the stops, so first fit everything with
+ * React Flow's control, then pick a node in view and left of the floating
+ * panel (a forced click on a covered or off-screen node lands elsewhere).
+ */
+async function clickOtherNode(page: Page, stopLabels: string[]) {
+  await page.locator('.react-flow__controls-fitview').dispatchEvent('click');
+  await page.waitForTimeout(600);
+  let others = page.locator('.react-flow__node');
+  for (const label of stopLabels) others = others.filter({ hasNotText: label });
+  const pane = (await page.locator('.react-flow__pane').boundingBox())!;
+  const panel = page.getByTestId('about-this-waypoint');
+  const right = (await panel.count()) ? (await panel.boundingBox())!.x : pane.x + pane.width;
+  for (const candidate of await others.all()) {
+    const box = await candidate.boundingBox();
+    if (box && box.x >= pane.x && box.x + box.width <= right && box.y >= pane.y && box.y + box.height <= pane.y + pane.height) {
+      await candidate.click();
+      return;
+    }
+  }
+  await others.first().click({ force: true });
+}
 
 test.afterEach(async ({ request }) => {
   const { tours } = await (await request.get('/api/data')).json();
@@ -89,8 +113,7 @@ test('the bubble hides while the tour is suspended and comes back on Resume', as
   await expect(bubble).toBeVisible();
 
   // Click a waypoint that isn't in the tour.
-  const other = page.locator('.react-flow__node').filter({ hasNotText: a.label }).filter({ hasNotText: b.label }).filter({ hasNotText: c.label }).first();
-  await other.click({ force: true });
+  await clickOtherNode(page, [a.label, b.label, c.label]);
   await expect(bubble).toHaveCount(0);
 
   // Suspended, the top bar offers Exit instead.
@@ -100,15 +123,19 @@ test('the bubble hides while the tour is suspended and comes back on Resume', as
   await expect(bubble).toContainText('Words for the first stop.');
 });
 
-test('Show whole tour keeps the bubble on the current stop; the top bar\'s Exit tour removes it', async ({ page, request }) => {
+test('the view toggle keeps the bubble on the current stop; the top bar\'s Exit tour removes it', async ({ page, request }) => {
   await makeTour(request);
   await page.goto('/');
   await page.getByLabel('Tour:').selectOption({ label: tourName });
   const bubble = page.getByTestId('tour-bubble');
   await expect(bubble).toContainText('Stop 1 of 3');
-  await bubble.getByRole('button', { name: 'Show whole tour' }).click();
-  await expect(bubble.getByRole('button', { name: 'Back to stop' })).toBeVisible();
-  await bubble.getByRole('button', { name: 'Back to stop' }).click();
+  // Whole tour is the default view (tests/tour-overview.spec.ts); the toggle
+  // offers the other one each time, and the bubble stays on the stop.
+  await bubble.getByRole('button', { name: 'Follow the stop' }).click();
+  await expect(bubble.getByRole('button', { name: 'Whole tour' })).toBeVisible();
+  await expect(bubble).toContainText('Stop 1 of 3');
+  await bubble.getByRole('button', { name: 'Whole tour' }).click();
+  await expect(bubble.getByRole('button', { name: 'Follow the stop' })).toBeVisible();
   await page.getByTestId('topbar-exit-tour').click();
   await expect(bubble).toHaveCount(0);
   await expect(page.getByLabel('Tour:')).toHaveValue('');
@@ -152,20 +179,7 @@ test('clicking the current stop shows it in the panel, and resumes a suspended t
   await expect(bubble).toBeVisible();
 
   // Suspend by clicking a waypoint outside the tour, then click the stop again.
-  // The panel floats over the map's right edge, so pick one in view and
-  // left of it (a forced click on a covered node would land on the panel).
-  const others = page.locator('.react-flow__node').filter({ hasNotText: a.label }).filter({ hasNotText: b.label }).filter({ hasNotText: c.label });
-  const pane = (await page.locator('.react-flow__pane').boundingBox())!;
-  const panelBox = (await panel.boundingBox())!;
-  let other = others.first();
-  for (const candidate of await others.all()) {
-    const box = await candidate.boundingBox();
-    if (box && box.x >= pane.x && box.x + box.width <= panelBox.x && box.y >= pane.y && box.y + box.height <= pane.y + pane.height) {
-      other = candidate;
-      break;
-    }
-  }
-  await other.click({ force: true });
+  await clickOtherNode(page, [a.label, b.label, c.label]);
   await expect(bubble).toHaveCount(0);
   await page.locator('.react-flow__node', { hasText: a.label }).first().click({ force: true });
   await expect(bubble).toBeVisible();

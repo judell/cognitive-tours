@@ -178,8 +178,8 @@ export default function CognitiveToursApp() {
   const [markdownViewOpen, setMarkdownViewOpen] = useState(false);
   const [tourEditorOpen, setTourEditorOpen] = useState(false);
   const [panelCollapsed, setPanelCollapsed] = useState(false);
-  // During a tour the graph follows the current stop; overview fits every stop.
-  const [tourOverview, setTourOverview] = useState(false);
+  // How the camera treats a tour (whole tour, or follow the stop) is the
+  // graph's own, remembered per browser (TourView in WaypointGraph.tsx).
   const { repoUrl } = useRepoUrl();
   const [tourSuspended, setTourSuspended] = useState(false);
   // Per-node debounce map for position changes (onNodesChange fires on every drag frame).
@@ -416,7 +416,6 @@ export default function CognitiveToursApp() {
 
   const resumeTour = useCallback(() => {
     setTourSuspended(false);
-    setTourOverview(false);
     setSelectedEdgeId(null);
     setSelectedWaypointId(currentStopWaypointId);
   }, [currentStopWaypointId]);
@@ -1060,7 +1059,6 @@ export default function CognitiveToursApp() {
     (id: string | null) => {
       setActiveTourId(id);
       setActiveTourStepRaw(0);
-      setTourOverview(false);
       // One panel, About this waypoint, shows the current stop during a tour.
       setPanelCollapsed(false);
       setTourSuspended(false);
@@ -1168,7 +1166,6 @@ export default function CognitiveToursApp() {
       return;
     }
     setActiveTourStepRaw(next);
-    setTourOverview(false);
     setSelectedWaypointId(activeTour.stops[next].waypointId);
   }, [activeTour, activeTourStep]);
 
@@ -1176,7 +1173,6 @@ export default function CognitiveToursApp() {
     if (!activeTour || activeTourStep === 0) return;
     const prev = activeTourStep - 1;
     setActiveTourStepRaw(prev);
-    setTourOverview(false);
     setSelectedWaypointId(activeTour.stops[prev].waypointId);
   }, [activeTour, activeTourStep]);
 
@@ -1194,10 +1190,8 @@ export default function CognitiveToursApp() {
           isFirst: activeTourStep === 0,
           stepNumber: activeTourStep + 1,
           stepCount: activeTourLength,
-          overview: tourOverview,
           onPrev: () => guardPanelEdit(onPrev),
           onNext: () => guardPanelEdit(onNext),
-          onToggleOverview: () => setTourOverview(o => !o),
           onExit: () => guardPanelEdit(() => selectTour(null)),
         }
       : null;
@@ -1418,7 +1412,7 @@ export default function CognitiveToursApp() {
               tourName={activeTour?.name}
               tourDescription={activeTour?.description}
               panelCovered={PANEL_COVERED[panelCollapsed ? 'collapsed' : 'open']}
-              tourOverview={tourOverview}
+              tourStepIndex={activeTourStep}
               placementRef={placementRef}
               isNewWaypoint={isNewWaypoint}
               makeRoomFor={makeRoomFor}

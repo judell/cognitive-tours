@@ -23,6 +23,7 @@ import {
   type NodeTypes,
   type NodeProps,
 } from '@xyflow/react';
+import { Eye } from 'lucide-react';
 import type { Waypoint, WaypointEdge, FilterState, EdgeMarker, HandleId } from '@/app/lib/types';
 import { HANDLE_IDS } from '@/app/lib/types';
 import { WAYPOINT_COLORS } from '@/app/lib/waypoint-colors';
@@ -83,6 +84,35 @@ function storedLinkLabelSize(): number {
   return LINK_LABEL_SIZES.includes(n) ? n : LINK_LABEL_SIZES[0];
 }
 
+/**
+ * How the camera treats a tour, remembered per browser. `whole` (the
+ * default): the tour's stops are fitted once when the tour is selected and
+ * the map then holds still; a step pans only if the new stop is out of view,
+ * and only as far as brings it in. `follow`: the camera centres each stop at
+ * a readable zoom (the Oct 20 behaviour, with the Dec 7 lift for the bubble).
+ */
+export type TourView = 'whole' | 'follow';
+export const TOUR_VIEW_KEY = 'cognitiveTours.tourView';
+function storedTourView(): TourView {
+  if (typeof window === 'undefined') return 'whole';
+  return window.localStorage.getItem(TOUR_VIEW_KEY) === 'follow' ? 'follow' : 'whole';
+}
+
+// The tour's path on the map. The bridge (current stop → next) is drawn in
+// the narrative's amber, so the bubble's bridge sentence and the line it is
+// about match; a guide is a view-only dotted line where two consecutive
+// stops have no link of their own.
+const BRIDGE_COLOR = '#d97706';
+const TOUR_GUIDE_PREFIX = 'tour-guide-';
+const isGuideEdgeId = (id: string) => id.startsWith(TOUR_GUIDE_PREFIX);
+// Room kept around the current stop when a step pans the whole-tour view:
+// below for its bubble (the NodeToolbar's offset plus the bubble's height),
+// to the sides for half the 400 px bubble centred under it, and a margin.
+const BUBBLE_OFFSET = 22;
+const BUBBLE_FALLBACK_HEIGHT = 160;
+const BUBBLE_HALF_WIDTH = 200;
+const STEP_MARGIN = 16;
+
 // Plain CSS for React Flow's own class names. Tailwind's arbitrary variants
 // turn `_` into a space, so `react-flow__edge` can't be named in one (an
 // earlier `[&_.react-flow__node]:[transition:…]` compiled to `.react-flow
@@ -92,6 +122,12 @@ const GRAPH_CSS = `
 .ct-graph .react-flow__node:hover .react-flow__handle,
 .ct-graph[data-connecting] .react-flow__handle { opacity: 1; }
 .ct-graph .react-flow__edge.ct-dimmed { opacity: 0.2; }
+/* The tour's path: ct-trail (walked), ct-bridge (current stop to the next,
+   amber) and ct-guide (view-only dotted line where consecutive stops have no
+   link). Their stroke and dashes are set on each edge's own style; the guide
+   takes no pointer events, since it isn't a link. */
+.ct-graph .react-flow__edge.ct-guide { pointer-events: none; }
+.ct-graph .react-flow__edge.ct-guide .react-flow__edge-path { stroke-linecap: round; }
 .ct-graph .react-flow__edge:hover .react-flow__edgeupdater,
 .ct-graph .react-flow__edge.selected .react-flow__edgeupdater { fill: rgb(59 130 246 / 0.4); }
 .ct-graph.ct-room-animating .react-flow__node { transition: transform 300ms ease; }
@@ -138,20 +174,23 @@ const EDGE_STROKE = '#b1b1b7';
 const ARROW_MARKER_ID = 'ct-marker-arrow';
 const DIAMOND_MARKER_ID = 'ct-marker-diamond';
 const CIRCLE_MARKER_ID = 'ct-marker-circle';
+// The same three in the bridge's amber, for the current stop's link to the next.
+const BRIDGE_MARKER_SUFFIX = '-bridge';
 
 /**
  * The symbol at one end of a link: the id of one of the <marker> definitions
  * in EdgeMarkerDefs (React Flow wraps a string in url('#…')). Unset: nothing,
- * as every link drew until now.
+ * as every link drew until now. `bridge`: the amber copy.
  */
-function markerFor(kind: EdgeMarker | undefined): Edge['markerEnd'] {
+function markerFor(kind: EdgeMarker | undefined, bridge = false): Edge['markerEnd'] {
+  const suffix = bridge ? BRIDGE_MARKER_SUFFIX : '';
   switch (kind) {
     case 'arrow':
-      return ARROW_MARKER_ID;
+      return ARROW_MARKER_ID + suffix;
     case 'diamond':
-      return DIAMOND_MARKER_ID;
+      return DIAMOND_MARKER_ID + suffix;
     case 'circle':
-      return CIRCLE_MARKER_ID;
+      return CIRCLE_MARKER_ID + suffix;
     default:
       return undefined;
   }
@@ -178,18 +217,24 @@ function EdgeMarkerDefs({ size }: { size: number }) {
     refY: 12,
     orient: 'auto-start-reverse',
   } as const;
+  const set = (suffix: string, color: string) => (
+    <>
+      <marker id={ARROW_MARKER_ID + suffix} {...common} refX="21">
+        <path d="M5 5 L21 12 L5 19 Z" fill={color} stroke={color} strokeWidth="3" strokeLinejoin="round" />
+      </marker>
+      <marker id={DIAMOND_MARKER_ID + suffix} {...common} refX="22">
+        <path d="M12 2 L22 12 L12 22 L2 12 Z" fill={color} />
+      </marker>
+      <marker id={CIRCLE_MARKER_ID + suffix} {...common} refX="21">
+        <circle cx="12" cy="12" r="9" fill={color} />
+      </marker>
+    </>
+  );
   return (
     <svg aria-hidden="true" style={{ position: 'absolute', width: 0, height: 0 }}>
       <defs>
-        <marker id={ARROW_MARKER_ID} {...common} refX="21">
-          <path d="M5 5 L21 12 L5 19 Z" fill={EDGE_STROKE} stroke={EDGE_STROKE} strokeWidth="3" strokeLinejoin="round" />
-        </marker>
-        <marker id={DIAMOND_MARKER_ID} {...common} refX="22">
-          <path d="M12 2 L22 12 L12 22 L2 12 Z" fill={EDGE_STROKE} />
-        </marker>
-        <marker id={CIRCLE_MARKER_ID} {...common} refX="21">
-          <circle cx="12" cy="12" r="9" fill={EDGE_STROKE} />
-        </marker>
+        {set('', EDGE_STROKE)}
+        {set(BRIDGE_MARKER_SUFFIX, BRIDGE_COLOR)}
       </defs>
     </svg>
   );
@@ -206,11 +251,8 @@ export interface TourBubble {
   /** 1-based, for "Stop 2 of 5". */
   stepNumber: number;
   stepCount: number;
-  /** Showing the whole tour (fit every stop) instead of following this one. */
-  overview: boolean;
   onPrev: () => void;
   onNext: () => void;
-  onToggleOverview: () => void;
   /** Ends the tour: offered on the last stop, in place of Next. */
   onExit: () => void;
 }
@@ -221,7 +263,7 @@ export interface TourBubble {
  * NodeToolbar), so it's readable at any zoom. Amber with the tour author's
  * words; plain grey, pointing to the panel, when the stop has none.
  */
-function StopBubble({ bubble }: { bubble: TourBubble }) {
+function StopBubble({ bubble, view, onToggleView }: { bubble: TourBubble; view: TourView; onToggleView: () => void }) {
   const { narrative, nextLabel } = bubble;
   const spoken = narrative.length > 0;
   const tone = spoken
@@ -245,11 +287,16 @@ function StopBubble({ bubble }: { bubble: TourBubble }) {
             <span className="font-medium tabular-nums opacity-80">
               Stop {bubble.stepNumber} of {bubble.stepCount}
             </span>
+            {/* The two tour views (TourView). Whole tour is the default; the
+                choice is remembered per browser. */}
             <button
-              onClick={bubble.onToggleOverview}
+              onClick={onToggleView}
+              data-testid="tour-view-toggle"
+              data-view={view}
+              title={view === 'whole' ? 'Centre each stop as you step' : 'Keep the whole tour in view as you step'}
               className="px-2 py-0.5 font-medium border border-gray-300 bg-white rounded-md hover:bg-gray-100 text-gray-700"
             >
-              {bubble.overview ? 'Back to stop' : 'Show whole tour'}
+              {view === 'whole' ? 'Follow the stop' : 'Whole tour'}
             </button>
           </div>
           {spoken ? (
@@ -339,8 +386,10 @@ interface WaypointGraphProps {
    *  panel (or its collapse tab). The camera centres in the rest, and the
    *  corner controls move left by this much. */
   panelCovered?: number;
-  /** While a tour is active: true fits every stop, false follows the current stop. */
-  tourOverview?: boolean;
+  /** During a tour: the index of the current stop in activeTourWaypointIds
+   *  (also while suspended, when no node carries data-current-stop). Stops
+   *  before it are the trail walked so far. */
+  tourStepIndex?: number;
   /** Filled in by the graph: where a new waypoint should go, in map coordinates (null while the map isn't shown). */
   placementRef?: React.MutableRefObject<(() => { x: number; y: number } | null) | null>;
   /** New to this browser and not yet described: drawn with a red halo. */
@@ -385,7 +434,7 @@ function Graph({
   tourName,
   tourDescription,
   panelCovered = 0,
-  tourOverview = false,
+  tourStepIndex = 0,
   placementRef,
   isNewWaypoint,
   makeRoomFor,
@@ -525,6 +574,17 @@ function Graph({
     [matchIds, matchIndex, searchQuery, onSelectWaypoint]
   );
 
+  // Which tour view this browser uses (TourView); read once on mount, like
+  // the link label size: the graph only renders client-side.
+  const [tourView, setTourView] = useState<TourView>(() => storedTourView());
+  const toggleTourView = useCallback(() => {
+    setTourView(v => {
+      const next: TourView = v === 'whole' ? 'follow' : 'whole';
+      window.localStorage.setItem(TOUR_VIEW_KEY, next);
+      return next;
+    });
+  }, []);
+
   const nodes: Node[] = useMemo(
     () =>
       waypoints
@@ -535,12 +595,17 @@ function Graph({
           const isCurrentStop = inTour && w.id === selectedWaypointId;
           const isCurrentMatch = w.id === currentMatchId;
           // Spotlight: the current stop (or match) leads, other stops (or
-          // matches) recede, and everything else fades furthest.
+          // matches) recede, and everything else fades furthest. In the
+          // whole-tour view the stops already visited stay at full strength
+          // (the trail), stops not yet reached sit at 60%.
+          const stopIndex = activeTourWaypointIds.indexOf(w.id);
+          const stopOpacity =
+            stopIndex < 0 ? 0.2 : tourView === 'follow' ? 0.85 : stopIndex < tourStepIndex ? undefined : 0.6;
           const opacity = searching
             ? isCurrentMatch ? undefined : matchIds.includes(w.id) ? 0.85 : 0.2
             : !inTour || isCurrentStop
               ? undefined
-              : activeTourWaypointIds.includes(w.id) ? 0.85 : 0.2;
+              : stopOpacity;
           return {
             id: w.id,
             type: 'waypointNode',
@@ -558,7 +623,7 @@ function Graph({
             style: opacity !== undefined ? { opacity } : undefined,
           };
         }),
-    [waypoints, selectedWaypointId, multiSelected, measured, activeTourWaypointIds, hiddenNodeIds, searching, currentMatchId, matchIds, isNewWaypoint, justCreatedIds]
+    [waypoints, selectedWaypointId, multiSelected, measured, activeTourWaypointIds, tourStepIndex, tourView, hiddenNodeIds, searching, currentMatchId, matchIds, isNewWaypoint, justCreatedIds]
   );
 
   // What the selection bar acts on: the box or ⌘-click selection plus the
@@ -590,13 +655,16 @@ function Graph({
   nodesRef.current = nodes;
 
   const tourKey = activeTourWaypointIds.join(',');
-  // The stop to follow: only when a tour is active, not in overview, and the
-  // selection is one of the tour's stops (a suspended tour selects other nodes).
+  // The stop to follow: only in the follow view, when a tour is active and
+  // the selection is one of the tour's stops (a suspended tour selects other
+  // nodes). In the whole-tour view nothing is followed: the camera fits the
+  // tour once (below) and a step pans only if the stop is out of view.
   const followStopId =
-    tourKey && !tourOverview && selectedWaypointId && activeTourWaypointIds.includes(selectedWaypointId)
+    tourKey && tourView === 'follow' && selectedWaypointId && activeTourWaypointIds.includes(selectedWaypointId)
       ? selectedWaypointId
       : null;
   const hasBubble = !!tourBubble;
+  const bubbleStopId = tourBubble?.waypointId ?? null;
   // The camera reads the covered width through a ref: opening or collapsing
   // the panel must leave the camera where it is, not re-fit.
   const coveredRef = useRef(panelCovered);
@@ -605,13 +673,27 @@ function Graph({
   }, [panelCovered]);
   // Clearing a search leaves the camera where the search put it.
   const searchHadFocusRef = useRef(false);
+  // In the whole-tour view, suspending the tour (a click on a waypoint that
+  // isn't the current stop, or on a link) leaves the camera alone: the map
+  // holds still. Resume still fits the tour. The follow view keeps its
+  // behaviour (a suspend there fits the tour, as it always did).
+  const tourViewRef = useRef(tourView);
+  useEffect(() => {
+    tourViewRef.current = tourView;
+  }, [tourView]);
+  const prevCameraRef = useRef({ tourKey: '', hasBubble: false });
 
   useEffect(() => {
+    const prev = prevCameraRef.current;
+    prevCameraRef.current = { tourKey, hasBubble };
     if (!currentMatchId && searchHadFocusRef.current) {
       searchHadFocusRef.current = false;
       return;
     }
     searchHadFocusRef.current = !!currentMatchId;
+    if (!currentMatchId && tourKey && prev.tourKey === tourKey && prev.hasBubble && !hasBubble && tourViewRef.current === 'whole') {
+      return;
+    }
     const focusId = currentMatchId ?? followStopId;
     // Wait a couple of frames so the tour header (whose height varies with
     // description length, and disappears entirely in full-map mode) has
@@ -680,6 +762,56 @@ function Graph({
     };
   }, [tourKey, followStopId, currentMatchId, hasBubble, filterState, getNodesBounds, setViewport, setCenter, getInternalNode, getViewport]);
 
+  // Whole-tour view, on a step (Next or Prev; not on selecting the tour or
+  // on Resume, which the fit above handles): the map holds still unless the
+  // new stop, with room for its bubble, is outside the visible part of the
+  // canvas, in which case it pans the least distance that brings it in, at
+  // the same zoom. A pan or zoom by hand is never undone by a step.
+  const lastStepRef = useRef<{ tourKey: string; stopId: string | null }>({ tourKey: '', stopId: null });
+  useEffect(() => {
+    const prev = lastStepRef.current;
+    lastStepRef.current = { tourKey, stopId: bubbleStopId };
+    const isStep = prev.tourKey === tourKey && prev.stopId !== null && bubbleStopId !== null && prev.stopId !== bubbleStopId;
+    if (!isStep || tourView !== 'whole' || searching) return;
+    const stopId = bubbleStopId;
+    const frame = requestAnimationFrame(() => {
+      const container = paneRef.current;
+      const node = getInternalNode(stopId);
+      if (!container || !node) return;
+      const covered = coveredRef.current;
+      const width = container.clientWidth - covered;
+      const height = container.clientHeight;
+      if (width <= 0 || height === 0) return;
+      const { x: tx, y: ty, zoom } = getViewport();
+      const { x, y } = node.internals.positionAbsolute;
+      const w = (node.measured.width ?? NEW_NODE_WIDTH) * zoom;
+      const h = (node.measured.height ?? NEW_NODE_HEIGHT) * zoom;
+      // The stop on screen, with its bubble: the bubble keeps its screen
+      // size at any zoom, so its room is in screen px.
+      const bubbleHeight =
+        container.querySelector<HTMLElement>('[data-testid="tour-bubble"]')?.getBoundingClientRect().height ??
+        BUBBLE_FALLBACK_HEIGHT;
+      const sx = x * zoom + tx;
+      const sy = y * zoom + ty;
+      const cx = sx + w / 2;
+      const left = Math.min(sx, cx - BUBBLE_HALF_WIDTH) - STEP_MARGIN;
+      const right = Math.max(sx + w, cx + BUBBLE_HALF_WIDTH) + STEP_MARGIN;
+      const top = sy - STEP_MARGIN;
+      const bottom = sy + h + BUBBLE_OFFSET + bubbleHeight + STEP_MARGIN;
+      // The least shift on each axis; if the view is too small for both
+      // edges, the stop's own side (left, top) wins.
+      let dx = 0;
+      if (right > width) dx = width - right;
+      if (left + dx < 0) dx = -left;
+      let dy = 0;
+      if (bottom > height) dy = height - bottom;
+      if (top + dy < 0) dy = -top;
+      if (dx === 0 && dy === 0) return;
+      setViewport({ x: tx + dx, y: ty + dy, zoom }, { duration: 400 });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [tourKey, bubbleStopId, tourView, searching, getInternalNode, getViewport, setViewport]);
+
   // Link label size (the Aa control in the corner). React Flow measures a
   // label's background only when the label text changes, so on a size change
   // the labels are left out for one frame and come back at the new size.
@@ -696,39 +828,102 @@ function Graph({
     requestAnimationFrame(() => setRelabelling(false));
   }, [linkLabelSize]);
 
-  const rfEdges: Edge[] = useMemo(
-    () =>
-      edges
-        .filter(e => !hiddenNodeIds.has(e.source) && !hiddenNodeIds.has(e.target))
-        .map(e => {
-          // Full strength only between two matches (or two tour stops).
-          const lit = searching ? matchIds : activeTourWaypointIds;
-          const dimmed = lit.length > 0 && !(lit.includes(e.source) && lit.includes(e.target));
-          return {
-            id: e.id,
-            source: e.source,
-            target: e.target,
-            // Unset: React Flow takes the first handle of each kind, right-middle -> left-middle.
-            sourceHandle: e.sourceHandle,
-            targetHandle: e.targetHandle,
-            label: dimmed || relabelling ? undefined : e.label,
-            labelStyle: { fontSize: linkLabelSize },
-            labelBgPadding: [linkLabelSize * 0.4, linkLabelSize * 0.2],
-            selected: e.id === selectedEdgeId,
-            // Dimmed as a whole (the class is styled on the canvas wrapper
-            // below), so the end symbols fade with the line.
-            className: dimmed ? 'ct-dimmed' : undefined,
-            markerStart: markerFor(e.startMarker),
-            markerEnd: markerFor(e.endMarker),
-            // The Aa step's stroke; dashes four strokes long, gaps two and a half.
-            style: {
-              strokeWidth: linkSize.stroke,
-              strokeDasharray: e.lineStyle === 'dashed' ? `${linkSize.stroke * 4} ${linkSize.stroke * 2.5}` : undefined,
-            },
-          };
-        }),
-    [edges, activeTourWaypointIds, selectedEdgeId, hiddenNodeIds, searching, matchIds, linkLabelSize, linkSize, relabelling]
-  );
+  // The tour's path, in both views: each pair of consecutive stops walked so
+  // far (i → i+1 with i+1 ≤ current) is the trail; the current stop → next is
+  // the bridge. Keyed "a|b" in stop order; a link either way round counts.
+  const tourPath = useMemo(() => {
+    const trail = new Map<string, number>();
+    let bridge: { key: string; index: number } | null = null;
+    if (searching || activeTourWaypointIds.length < 2) return { trail, bridge };
+    for (let i = 0; i < activeTourWaypointIds.length - 1; i++) {
+      const key = `${activeTourWaypointIds[i]}|${activeTourWaypointIds[i + 1]}`;
+      if (i < tourStepIndex) trail.set(key, i);
+      else if (i === tourStepIndex) bridge = { key, index: i };
+    }
+    return { trail, bridge };
+  }, [activeTourWaypointIds, tourStepIndex, searching]);
+
+  const rfEdges: Edge[] = useMemo(() => {
+    const pairKey = (a: string, b: string) => `${a}|${b}`;
+    // Pairs with a link of their own (either way round); the rest get a guide.
+    const linkedPairs = new Set<string>();
+    const result: Edge[] = edges
+      .filter(e => !hiddenNodeIds.has(e.source) && !hiddenNodeIds.has(e.target))
+      .map(e => {
+        // Full strength only between two matches (or two tour stops).
+        const lit = searching ? matchIds : activeTourWaypointIds;
+        let dimmed = lit.length > 0 && !(lit.includes(e.source) && lit.includes(e.target));
+        const forward = pairKey(e.source, e.target);
+        const backward = pairKey(e.target, e.source);
+        const isTrail = tourPath.trail.has(forward) || tourPath.trail.has(backward);
+        const isBridge = !!tourPath.bridge && (tourPath.bridge.key === forward || tourPath.bridge.key === backward);
+        if (isTrail || isBridge) {
+          linkedPairs.add(forward);
+          linkedPairs.add(backward);
+        } else if (tourPath.trail.size > 0 || tourPath.bridge) {
+          // During a tour, links between two stops that aren't consecutive
+          // dim like the rest: the path is the thing.
+          dimmed = true;
+        }
+        const stroke = isBridge || isTrail ? linkSize.stroke * 1.5 : linkSize.stroke;
+        return {
+          id: e.id,
+          source: e.source,
+          target: e.target,
+          // Unset: React Flow takes the first handle of each kind, right-middle -> left-middle.
+          sourceHandle: e.sourceHandle,
+          targetHandle: e.targetHandle,
+          label: dimmed || relabelling ? undefined : e.label,
+          labelStyle: { fontSize: linkLabelSize },
+          labelBgPadding: [linkLabelSize * 0.4, linkLabelSize * 0.2],
+          selected: e.id === selectedEdgeId,
+          // Dimmed as a whole (the class is styled on the canvas wrapper
+          // below), so the end symbols fade with the line.
+          className: dimmed ? 'ct-dimmed' : isBridge ? 'ct-bridge' : isTrail ? 'ct-trail' : undefined,
+          markerStart: markerFor(e.startMarker, isBridge),
+          markerEnd: markerFor(e.endMarker, isBridge),
+          // Drawn above the dimmed links.
+          zIndex: isBridge || isTrail ? 1 : undefined,
+          // The Aa step's stroke (half again on the path); dashes four
+          // strokes long, gaps two and a half.
+          style: {
+            stroke: isBridge ? BRIDGE_COLOR : undefined,
+            strokeWidth: stroke,
+            strokeDasharray: e.lineStyle === 'dashed' ? `${stroke * 4} ${stroke * 2.5}` : undefined,
+          },
+        };
+      });
+    // View-only guides where consecutive stops have no link: never in the
+    // data, never saved, not selectable or reconnectable, and ignored by
+    // every link handler (see isGuideEdgeId).
+    const guide = (key: string, index: number, isBridge: boolean): Edge | null => {
+      if (linkedPairs.has(key)) return null;
+      const [source, target] = key.split('|');
+      if (hiddenNodeIds.has(source) || hiddenNodeIds.has(target)) return null;
+      const stroke = linkSize.stroke * (isBridge ? 1.5 : 1);
+      return {
+        id: `${TOUR_GUIDE_PREFIX}${index}`,
+        source,
+        target,
+        className: isBridge ? 'ct-guide ct-bridge' : 'ct-guide',
+        selectable: false,
+        reconnectable: false,
+        focusable: false,
+        deletable: false,
+        zIndex: 1,
+        style: { stroke: BRIDGE_COLOR, strokeWidth: stroke, strokeDasharray: `${stroke} ${stroke * 3}` },
+      };
+    };
+    for (const [key, index] of tourPath.trail) {
+      const g = guide(key, index, false);
+      if (g) result.push(g);
+    }
+    if (tourPath.bridge) {
+      const g = guide(tourPath.bridge.key, tourPath.bridge.index, true);
+      if (g) result.push(g);
+    }
+    return result;
+  }, [edges, activeTourWaypointIds, tourPath, selectedEdgeId, hiddenNodeIds, searching, matchIds, linkLabelSize, linkSize, relabelling]);
 
   const [pendingConnection, setPendingConnection] = useState<LinkEnds | null>(null);
   const [pendingLabel, setPendingLabel] = useState('');
@@ -969,24 +1164,77 @@ function Graph({
   // Delete lives there, where it can be seen before it happens.
   const onEdgeClick = useCallback(
     (_: React.MouseEvent, edge: Edge) => {
+      if (isGuideEdgeId(edge.id)) return;
       if (edge.id !== selectedEdgeId) onSelectEdge(edge.id);
     },
     [onSelectEdge, selectedEdgeId]
   );
 
+  // The tour's description opens from an eye icon beside the title into a
+  // dialog, instead of taking a row above the map (Jon, Dec 9: "The tour
+  // description is showing up valuable screen real estate... put a little
+  // eye in a circle icon next to the title. And it opens up into a modal").
+  const [describingTour, setDescribingTour] = useState(false);
+  const describedTour = tourDescription?.trim() ?? '';
+  // Escape closes the dialog and nothing else: capture phase, so the app's
+  // Escape never ends the tour because of it.
+  useEffect(() => {
+    if (!describingTour) return;
+    const handler = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      e.stopPropagation();
+      setDescribingTour(false);
+    };
+    window.addEventListener('keydown', handler, true);
+    return () => window.removeEventListener('keydown', handler, true);
+  }, [describingTour]);
+
   const tourHeader = tourName && (
     <div
       data-testid="tour-header"
-      className="shrink-0 bg-white border-b border-gray-200 px-4 py-3 text-center"
+      className="shrink-0 bg-white border-b border-gray-200 px-4 py-1.5 flex items-center justify-center gap-2 min-w-0"
       // Centred in the part of the row not under the floating panel.
       style={panelCovered ? { paddingRight: panelCovered + 16 } : undefined}
     >
-      <h2 className="text-2xl font-bold text-gray-900">{tourName}</h2>
-      {tourDescription?.trim() && (
-        <p className="text-gray-600 mt-1">
-          <span className="font-bold">Tour Description: </span>
-          {tourDescription}
-        </p>
+      <h2 id="tour-header-name" className="text-lg font-bold text-gray-900 truncate" title={tourName}>
+        {tourName}
+      </h2>
+      {describedTour && (
+        <button
+          onClick={() => setDescribingTour(true)}
+          aria-label="About this tour"
+          title="About this tour"
+          data-testid="tour-description-button"
+          className="shrink-0 w-7 h-7 rounded-full border border-gray-400 text-gray-600 flex items-center justify-center hover:bg-gray-100 hover:text-gray-900"
+        >
+          <Eye size={16} aria-hidden="true" />
+        </button>
+      )}
+      {describingTour && describedTour && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/30"
+          onClick={() => setDescribingTour(false)}
+        >
+          <div
+            role="dialog"
+            aria-labelledby="tour-header-name"
+            data-testid="tour-description-dialog"
+            onClick={e => e.stopPropagation()}
+            className="bg-white rounded-xl shadow-xl p-6 w-full max-w-lg mx-4 max-h-[80vh] flex flex-col gap-3 text-left"
+          >
+            <h3 className="text-base font-bold text-gray-900">Tour description</h3>
+            <p className="text-gray-700 whitespace-pre-wrap overflow-y-auto">{describedTour}</p>
+            <div className="flex justify-end">
+              <button
+                autoFocus
+                onClick={() => setDescribingTour(false)}
+                className="px-4 py-1.5 text-sm border rounded hover:bg-gray-50"
+              >
+                Close
+              </button>
+            </div>
+          </div>
+        </div>
       )}
     </div>
   );
@@ -1071,7 +1319,7 @@ function Graph({
           </Controls>
           <EdgeMarkerDefs size={linkSize.symbol} />
           {/* A search with matches takes over the tour's spotlight, and its bubble. */}
-          {tourBubble && !searching && <StopBubble bubble={tourBubble} />}
+          {tourBubble && !searching && <StopBubble bubble={tourBubble} view={tourView} onToggleView={toggleTourView} />}
           {/* Add Waypoint lives on the canvas too, so it stays reachable when
               the waypoint panel is collapsed (e.g. while a tour is selected). */}
           <div
