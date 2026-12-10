@@ -19,10 +19,19 @@ model Waypoint {
 }
 
 model Edge {
-  id     String  @id
-  source String
-  target String
-  label  String?
+  id           String  @id
+  source       String
+  target       String
+  label        String?
+  // Symbol at each end (none | arrow | diamond | circle) and the line
+  // (solid | dashed); null means the plain line links always had.
+  startMarker  String?
+  endMarker    String?
+  lineStyle    String?
+  // Attachment point on each waypoint (e.g. right-top, left); null means
+  // right-middle -> left-middle, as before.
+  sourceHandle String?
+  targetHandle String?
 }
 
 model Tour {

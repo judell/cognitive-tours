@@ -5,21 +5,27 @@ import {
   ReactFlow,
   ReactFlowProvider,
   Background,
+  ConnectionMode,
+  ControlButton,
   Controls,
   Handle,
+  MarkerType,
   NodeToolbar,
   Position,
   useReactFlow,
   getViewportForBounds,
+  reconnectEdge,
   type Node,
   type Edge,
   type NodeChange,
   type EdgeChange,
   type Connection,
+  type HandleType,
   type NodeTypes,
   type NodeProps,
 } from '@xyflow/react';
-import type { Waypoint, WaypointEdge, FilterState } from '@/app/lib/types';
+import type { Waypoint, WaypointEdge, FilterState, EdgeMarker, HandleId } from '@/app/lib/types';
+import { HANDLE_IDS } from '@/app/lib/types';
 import { WAYPOINT_COLORS } from '@/app/lib/waypoint-colors';
 import { WaypointTypeIcon } from '@/app/lib/waypoint-icons';
 import { makeRoom, type Box } from '@/app/lib/make-room';
@@ -27,6 +33,54 @@ import { CANVAS_COLOR } from '@/app/lib/project';
 import { CopyCommand, PLUGIN_INSTALL_URL, skillCommand, useSiteOrigin } from '@/app/components/ClaudeCodePanel';
 
 type WaypointNodeData = { waypoint: Waypoint; isActiveTourStep: boolean; isCurrentMatch: boolean; isNew: boolean };
+
+/**
+ * A waypoint's twelve attachment points: three per side, at 20%, 50% and
+ * 80%. The map runs in React Flow's loose connection mode, so each is one
+ * source handle that a link can start from or be dropped on (two stacked
+ * handles of opposite types would make a drop exactly on the dot fail: the
+ * element under the pointer wins). `right` comes first, so a link with no
+ * stored source point starts at right-middle, as every link did until now.
+ */
+const HANDLE_SPOTS: { id: HandleId; position: Position; style: React.CSSProperties }[] = [
+  { id: 'right', position: Position.Right, style: { top: '50%' } },
+  { id: 'right-top', position: Position.Right, style: { top: '20%' } },
+  { id: 'right-bottom', position: Position.Right, style: { top: '80%' } },
+  { id: 'left', position: Position.Left, style: { top: '50%' } },
+  { id: 'left-top', position: Position.Left, style: { top: '20%' } },
+  { id: 'left-bottom', position: Position.Left, style: { top: '80%' } },
+  { id: 'top', position: Position.Top, style: { left: '50%' } },
+  { id: 'top-left', position: Position.Top, style: { left: '20%' } },
+  { id: 'top-right', position: Position.Top, style: { left: '80%' } },
+  { id: 'bottom', position: Position.Bottom, style: { left: '50%' } },
+  { id: 'bottom-left', position: Position.Bottom, style: { left: '20%' } },
+  { id: 'bottom-right', position: Position.Bottom, style: { left: '80%' } },
+];
+const HANDLE_CLASS = '!bg-gray-400';
+
+// Link label sizes the Aa control cycles through (React Flow's default is
+// 10px), remembered per browser.
+const LINK_LABEL_SIZES = [10, 13, 16] as const;
+const LINK_LABEL_SIZE_KEY = 'cognitiveTours.linkLabelSize';
+function storedLinkLabelSize(): number {
+  if (typeof window === 'undefined') return LINK_LABEL_SIZES[0];
+  const n = Number(window.localStorage.getItem(LINK_LABEL_SIZE_KEY));
+  return (LINK_LABEL_SIZES as readonly number[]).includes(n) ? n : LINK_LABEL_SIZES[0];
+}
+
+// Plain CSS for React Flow's own class names. Tailwind's arbitrary variants
+// turn `_` into a space, so `react-flow__edge` can't be named in one (an
+// earlier `[&_.react-flow__node]:[transition:…]` compiled to `.react-flow
+// node` and never applied). Scoped to the canvas wrapper, `.ct-graph`.
+const GRAPH_CSS = `
+.ct-graph .react-flow__handle { opacity: 0; transition: opacity 150ms; }
+.ct-graph .react-flow__node:hover .react-flow__handle,
+.ct-graph[data-connecting] .react-flow__handle { opacity: 1; }
+.ct-graph .react-flow__edge.ct-dimmed { opacity: 0.2; }
+.ct-graph .react-flow__edge:hover .react-flow__edgeupdater,
+.ct-graph .react-flow__edge.selected .react-flow__edgeupdater { fill: rgb(59 130 246 / 0.4); }
+.ct-graph.ct-room-animating .react-flow__node { transition: transform 300ms ease; }
+`;
 
 function WaypointNode({ data, selected }: NodeProps & { data: WaypointNodeData }) {
   const colorClass = WAYPOINT_COLORS[data.waypoint.type];
@@ -47,18 +101,85 @@ function WaypointNode({ data, selected }: NodeProps & { data: WaypointNodeData }
             : selected ? 'ring-2 ring-offset-1 ring-blue-500' : ''
       }`}
     >
-      <Handle type="target" position={Position.Left} className="!bg-gray-400" />
+      {/* The one target-typed handle, under the source `left`: a link with no
+          stored target point ends at left-middle, as before. */}
+      <Handle type="target" id="left" position={Position.Left} style={{ top: '50%' }} className={HANDLE_CLASS} />
       <div className="flex items-center gap-1 text-xs mb-0.5">
         <WaypointTypeIcon type={data.waypoint.type} />
         <span className="opacity-60">{data.waypoint.type}</span>
       </div>
       <div className="leading-tight">{data.waypoint.label}</div>
-      <Handle type="source" position={Position.Right} className="!bg-gray-400" />
+      {HANDLE_SPOTS.map(h => (
+        <Handle key={h.id} type="source" id={h.id} position={h.position} style={h.style} className={HANDLE_CLASS} />
+      ))}
     </div>
   );
 }
 
 const nodeTypes: NodeTypes = { waypointNode: WaypointNode as React.ComponentType<NodeProps> };
+
+// React Flow's default edge stroke; the end symbols are filled with it.
+const EDGE_STROKE = '#b1b1b7';
+const DIAMOND_MARKER_ID = 'ct-marker-diamond';
+const CIRCLE_MARKER_ID = 'ct-marker-circle';
+
+/**
+ * The symbol at one end of a link. An arrow is React Flow's own closed
+ * arrowhead; a diamond or circle names one of the <marker> definitions in
+ * EdgeMarkerDefs (React Flow wraps a string in url('#…')). Unset: nothing,
+ * as every link drew until now.
+ */
+function markerFor(kind: EdgeMarker | undefined): Edge['markerEnd'] {
+  switch (kind) {
+    case 'arrow':
+      return { type: MarkerType.ArrowClosed, color: EDGE_STROKE };
+    case 'diamond':
+      return DIAMOND_MARKER_ID;
+    case 'circle':
+      return CIRCLE_MARKER_ID;
+    default:
+      return undefined;
+  }
+}
+
+/**
+ * The two custom end symbols, defined once inside the canvas. Each marker's
+ * reference point is its outer tip, so the symbol sits on the line and
+ * touches the waypoint, like the arrowhead; auto-start-reverse turns it
+ * round at a link's start.
+ */
+function EdgeMarkerDefs() {
+  return (
+    <svg aria-hidden="true" style={{ position: 'absolute', width: 0, height: 0 }}>
+      <defs>
+        <marker
+          id={DIAMOND_MARKER_ID}
+          viewBox="0 0 12 12"
+          markerWidth="12"
+          markerHeight="12"
+          markerUnits="userSpaceOnUse"
+          refX="11"
+          refY="6"
+          orient="auto-start-reverse"
+        >
+          <path d="M6 1 L11 6 L6 11 L1 6 Z" fill={EDGE_STROKE} />
+        </marker>
+        <marker
+          id={CIRCLE_MARKER_ID}
+          viewBox="0 0 12 12"
+          markerWidth="12"
+          markerHeight="12"
+          markerUnits="userSpaceOnUse"
+          refX="10.5"
+          refY="6"
+          orient="auto-start-reverse"
+        >
+          <circle cx="6" cy="6" r="4.5" fill={EDGE_STROKE} />
+        </marker>
+      </defs>
+    </svg>
+  );
+}
 
 /** The current tour stop's speech bubble: its narrative, and Prev / Next. */
 export interface TourBubble {
@@ -160,6 +281,17 @@ function StopBubble({ bubble }: { bubble: TourBubble }) {
   );
 }
 
+/** A link's two ends, with the attachment point at each. */
+export interface LinkEnds {
+  source: string;
+  target: string;
+  sourceHandle?: HandleId;
+  targetHandle?: HandleId;
+}
+
+const isHandleId = (id: string | null | undefined): id is HandleId =>
+  !!id && (HANDLE_IDS as readonly string[]).includes(id);
+
 interface WaypointGraphProps {
   waypoints: Waypoint[];
   edges: WaypointEdge[];
@@ -168,8 +300,13 @@ interface WaypointGraphProps {
   onSelectWaypoint: (id: string | null) => void;
   /** Double-clicking a node opens its edit form. */
   onEditWaypoint: (id: string) => void;
-  onConnect: (connection: { source: string; target: string; label?: string }) => void;
+  onConnect: (connection: LinkEnds & { label?: string }) => void;
+  /** An end of a link dragged to another attachment point (possibly on another waypoint). */
+  onReconnectEdge: (id: string, ends: LinkEnds) => void;
   onDeleteEdge: (id: string) => void;
+  /** The link shown in the panel (About this link); clicking or double-clicking a link selects it. */
+  selectedEdgeId: string | null;
+  onSelectEdge: (id: string | null) => void;
   onDeleteWaypoint: (id: string) => void;
   /** The selection bar's Delete: several waypoints as one action, undone as one. */
   onDeleteWaypoints: (ids: string[]) => void;
@@ -216,7 +353,10 @@ function Graph({
   onSelectWaypoint,
   onEditWaypoint,
   onConnect,
+  onReconnectEdge,
   onDeleteEdge,
+  selectedEdgeId,
+  onSelectEdge,
   onDeleteWaypoints,
   countTourStops,
   onNodePositionChange,
@@ -237,7 +377,6 @@ function Graph({
   focusRequest,
   tourBubble,
 }: WaypointGraphProps) {
-  const [selectedEdgeId, setSelectedEdgeId] = useState<string | null>(null);
   // Several waypoints at once: Shift+drag a box, or ⌘/Ctrl-click to add one
   // (React Flow's defaults). The panel's single selection is always part of
   // it, so everything highlighted is what the selection bar acts on.
@@ -507,6 +646,21 @@ function Graph({
     };
   }, [tourKey, followStopId, currentMatchId, hasBubble, filterState, panelCollapsed, getNodesBounds, setViewport, setCenter, getInternalNode, getViewport]);
 
+  // Link label size (the Aa control in the corner). React Flow measures a
+  // label's background only when the label text changes, so on a size change
+  // the labels are left out for one frame and come back at the new size.
+  // Read once on mount: the graph only renders client-side, after the data
+  // has loaded, so there is no server render to disagree with.
+  const [linkLabelSize, setLinkLabelSize] = useState<number>(() => storedLinkLabelSize());
+  const [relabelling, setRelabelling] = useState(false);
+  const cycleLinkLabelSize = useCallback(() => {
+    const next = LINK_LABEL_SIZES[(LINK_LABEL_SIZES.indexOf(linkLabelSize as 10 | 13 | 16) + 1) % LINK_LABEL_SIZES.length];
+    window.localStorage.setItem(LINK_LABEL_SIZE_KEY, String(next));
+    setLinkLabelSize(next);
+    setRelabelling(true);
+    requestAnimationFrame(() => setRelabelling(false));
+  }, [linkLabelSize]);
+
   const rfEdges: Edge[] = useMemo(
     () =>
       edges
@@ -519,16 +673,69 @@ function Graph({
             id: e.id,
             source: e.source,
             target: e.target,
-            label: dimmed ? undefined : e.label,
+            // Unset: React Flow takes the first handle of each kind, right-middle -> left-middle.
+            sourceHandle: e.sourceHandle,
+            targetHandle: e.targetHandle,
+            label: dimmed || relabelling ? undefined : e.label,
+            labelStyle: { fontSize: linkLabelSize },
+            labelBgPadding: [linkLabelSize * 0.4, linkLabelSize * 0.2],
             selected: e.id === selectedEdgeId,
-            style: dimmed ? { opacity: 0.2 } : undefined,
+            // Dimmed as a whole (the class is styled on the canvas wrapper
+            // below), so the end symbols fade with the line.
+            className: dimmed ? 'ct-dimmed' : undefined,
+            markerStart: markerFor(e.startMarker),
+            markerEnd: markerFor(e.endMarker),
+            style: e.lineStyle === 'dashed' ? { strokeDasharray: '6 4' } : undefined,
           };
         }),
-    [edges, activeTourWaypointIds, selectedEdgeId, hiddenNodeIds, searching, matchIds]
+    [edges, activeTourWaypointIds, selectedEdgeId, hiddenNodeIds, searching, matchIds, linkLabelSize, relabelling]
   );
 
-  const [pendingConnection, setPendingConnection] = useState<{ source: string; target: string } | null>(null);
+  const [pendingConnection, setPendingConnection] = useState<LinkEnds | null>(null);
   const [pendingLabel, setPendingLabel] = useState('');
+
+  // While a link is being drawn or an end dragged, every attachment point
+  // shows (React Flow reports a reconnect through onConnectStart/End too).
+  const [connecting, setConnecting] = useState(false);
+  const onConnectStart = useCallback(() => setConnecting(true), []);
+  const onConnectEnd = useCallback(() => setConnecting(false), []);
+  // Which end of a link is being dragged, so only that end's point changes.
+  // React Flow reports the type of the end that stays put (the connection is
+  // drawn from it), so the dragged end is the other one.
+  const reconnectingEndRef = useRef<HandleType | null>(null);
+  const onReconnectStart = useCallback((_: unknown, __: Edge, fixedEnd: HandleType) => {
+    reconnectingEndRef.current = fixedEnd === 'source' ? 'target' : 'source';
+  }, []);
+
+  // Dropped on an attachment point: the dragged end moves there, the other
+  // end stays exactly as it was (stored or default). Dropped on empty canvas,
+  // React Flow never calls this, and the link stays: detaching never deletes.
+  const onReconnect = useCallback(
+    (oldEdge: Edge, connection: Connection) => {
+      const [moved] = reconnectEdge(oldEdge, connection, [oldEdge], { shouldReplaceId: false });
+      const draggedEnd = reconnectingEndRef.current;
+      reconnectingEndRef.current = null;
+      if (!moved) return;
+      const oldSourceHandle = isHandleId(oldEdge.sourceHandle) ? oldEdge.sourceHandle : 'right';
+      const oldTargetHandle = isHandleId(oldEdge.targetHandle) ? oldEdge.targetHandle : 'left';
+      const ends: LinkEnds =
+        draggedEnd === 'source'
+          ? {
+              source: moved.source,
+              sourceHandle: isHandleId(moved.sourceHandle) ? moved.sourceHandle : undefined,
+              target: oldEdge.target,
+              targetHandle: oldTargetHandle,
+            }
+          : {
+              source: oldEdge.source,
+              sourceHandle: oldSourceHandle,
+              target: moved.target,
+              targetHandle: isHandleId(moved.targetHandle) ? moved.targetHandle : undefined,
+            };
+      onReconnectEdge(oldEdge.id, ends);
+    },
+    [onReconnectEdge]
+  );
 
   // Make room (app/lib/make-room.ts): push waypoints that overlap the given
   // ones aside, like moving stickies; nothing else moves. Sizes come from
@@ -643,20 +850,34 @@ function Graph({
     [onNodePositionChange]
   );
 
+  // React Flow's own selection changes (a click on a link selects it, a click
+  // on a waypoint or the canvas deselects it) drive the panel's link.
   const onEdgesChange = useCallback(
     (changes: EdgeChange[]) => {
-      changes.forEach(change => {
+      let picked: string | null | undefined;
+      for (const change of changes) {
         if (change.type === 'remove') onDeleteEdge(change.id);
-        if (change.type === 'select') setSelectedEdgeId(change.selected ? change.id : null);
-      });
+        if (change.type === 'select') {
+          if (change.selected) picked = change.id;
+          else if (picked === undefined && change.id === selectedEdgeId) picked = null;
+        }
+      }
+      if (picked !== undefined && picked !== selectedEdgeId) onSelectEdge(picked);
     },
-    [onDeleteEdge]
+    [onDeleteEdge, onSelectEdge, selectedEdgeId]
   );
 
+  // A new link, from the attachment point it left to the one it landed on
+  // (a self-loop or duplicate is refused by the app with a message).
   const handleConnect = useCallback(
     (connection: Connection) => {
-      if (connection.source && connection.target && connection.source !== connection.target) {
-        setPendingConnection({ source: connection.source, target: connection.target });
+      if (connection.source && connection.target) {
+        setPendingConnection({
+          source: connection.source,
+          target: connection.target,
+          sourceHandle: isHandleId(connection.sourceHandle) ? connection.sourceHandle : undefined,
+          targetHandle: isHandleId(connection.targetHandle) ? connection.targetHandle : undefined,
+        });
         setPendingLabel('');
       }
     },
@@ -698,11 +919,13 @@ function Graph({
     if (searchQuery) onSearchChange('');
   }, [onSelectWaypoint, searchQuery, onSearchChange, screenToFlowPosition]);
 
-  const onEdgeDoubleClick = useCallback(
+  // A click (or double-click) on a link opens About this link in the panel;
+  // Delete lives there, where it can be seen before it happens.
+  const onEdgeClick = useCallback(
     (_: React.MouseEvent, edge: Edge) => {
-      onDeleteEdge(edge.id);
+      if (edge.id !== selectedEdgeId) onSelectEdge(edge.id);
     },
-    [onDeleteEdge]
+    [onSelectEdge, selectedEdgeId]
   );
 
   const tourHeader = tourName && (
@@ -741,10 +964,17 @@ function Graph({
       {tourHeader}
       <div
         // Waypoints slide aside while making room, and only then (drags stay instant).
-        className={`flex-1 min-h-0 relative ${roomAnimating ? '[&_.react-flow__node]:[transition:transform_300ms_ease]' : ''}`}
+        // GRAPH_CSS: attachment points show on a hovered waypoint and while a
+        // link is drawn or reattached; a link's two end grips show while it's
+        // hovered or selected (React Flow draws them transparent); dimmed
+        // links fade as a whole; waypoints slide aside while making room, and
+        // only then (drags stay instant).
+        className={`ct-graph flex-1 min-h-0 relative ${roomAnimating ? 'ct-room-animating' : ''}`}
+        data-connecting={connecting ? 'true' : undefined}
         ref={paneRef}
         onMouseMove={onPaneMouseMove}
       >
+        <style>{GRAPH_CSS}</style>
         <ReactFlow
           // NEXT_PUBLIC_CANVAS_COLOR (app/lib/project.ts); unset, React Flow's white.
           style={CANVAS_COLOR ? { background: CANVAS_COLOR } : undefined}
@@ -754,11 +984,19 @@ function Graph({
           onNodesChange={onNodesChange}
           onEdgesChange={onEdgesChange}
           onConnect={handleConnect}
+          onConnectStart={onConnectStart}
+          onConnectEnd={onConnectEnd}
+          // Loose: every attachment point both starts and receives links (see HANDLE_SPOTS).
+          connectionMode={ConnectionMode.Loose}
+          edgesReconnectable
+          onReconnectStart={onReconnectStart}
+          onReconnect={onReconnect}
           onNodeClick={onNodeClick}
           onNodeDoubleClick={onNodeDoubleClick}
           onNodeDragStop={onNodeDragStop}
           onPaneClick={onPaneClick}
-          onEdgeDoubleClick={onEdgeDoubleClick}
+          onEdgeClick={onEdgeClick}
+          onEdgeDoubleClick={onEdgeClick}
           fitView
           fitViewOptions={{ padding: 0.2 }}
           // React Flow's default minimum is 0.5, too close to show a large map
@@ -767,7 +1005,19 @@ function Graph({
           deleteKeyCode={null}
         >
           <Background />
-          <Controls />
+          <Controls>
+            {/* Link label size: 10 → 13 → 16 px and round again, remembered per browser. */}
+            <ControlButton
+              onClick={cycleLinkLabelSize}
+              title={`Link labels: ${linkLabelSize}px. Click for ${LINK_LABEL_SIZES[(LINK_LABEL_SIZES.indexOf(linkLabelSize as 10 | 13 | 16) + 1) % LINK_LABEL_SIZES.length]}px`}
+              aria-label="Link label size"
+              data-testid="link-label-size"
+              data-size={linkLabelSize}
+            >
+              <span style={{ fontSize: 11, fontWeight: 700, lineHeight: 1 }}>Aa</span>
+            </ControlButton>
+          </Controls>
+          <EdgeMarkerDefs />
           {/* A search with matches takes over the tour's spotlight, and its bubble. */}
           {tourBubble && !searching && <StopBubble bubble={tourBubble} />}
           {/* Add Waypoint lives on the canvas too, so it stays reachable when

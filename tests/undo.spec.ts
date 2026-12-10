@@ -108,7 +108,7 @@ test.describe('undo deletes', () => {
     await expect(page.getByTestId(`rf__edge-${edgeId}`)).toHaveCount(1);
   });
 
-  test('Ctrl/Cmd-Z puts back a link deleted by double-click', async ({ page, request }) => {
+  test('Ctrl/Cmd-Z puts back a link deleted from the link panel', async ({ page, request }) => {
     const [a, b] = await addWaypoints(request, [`Undo Link A ${rand()}`, `Undo Link B ${rand()}`]);
     const edgeLabel = `undo key link ${rand()}`;
     const edgeId = await addEdge(request, a, b, edgeLabel);
@@ -116,9 +116,10 @@ test.describe('undo deletes', () => {
     await page.goto('/');
     const edge = page.getByTestId(`rf__edge-${edgeId}`);
     await expect(edge).toHaveCount(1);
-    // Double-click the link itself, as React Flow's onEdgeDoubleClick receives it
-    // (the label's SVG text isn't a reliable click target).
-    await edge.locator('path').first().dispatchEvent('dblclick');
+    // Click the link itself to open "About this link" (the label's SVG text isn't
+    // a reliable click target); since Dec 9 Delete lives there, not on double-click.
+    await edge.locator('path').first().dispatchEvent('click');
+    await page.getByTestId('link-detail').getByRole('button', { name: 'Delete', exact: true }).click();
     await expect(edge).toHaveCount(0);
     await expect(page.getByTestId('undo-toast')).toContainText('Deleted link');
     await expect.poll(async () => (await getData(request)).edges.some(e => e.id === edgeId)).toBe(false);

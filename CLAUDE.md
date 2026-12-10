@@ -426,6 +426,76 @@ create yourself repair your own cognitive debt. AI is a scaffold, not a substitu
   should be configurable per site. Intended edges are in the ontology 
   section below ✅
 
+- **Links can be edited: a panel, end symbols, and reattachable ends** 
+  (Dec 9; `app/components/LinkDetail.tsx` new, `WaypointGraph.tsx`, 
+  `CognitiveToursApp.tsx`, `app/api/edges/`, one migration 
+  `add_edge_style_and_handles`). Until now a link was a plain line from 
+  right-middle to left-middle whose only edit was double-click to 
+  delete. **The panel:** click (or double-click) a link and the 
+  right-hand panel becomes **About this link**: *From* and *to*, each 
+  with its type chip; the label editable in place like a waypoint's 
+  description (click it or **+ Add a label**; Save / Cancel, ⌘/Ctrl-Enter 
+  saves, Escape cancels, moving on with unsaved text asks "Save your 
+  changes?"); **Reverse** (swaps the ends, each keeping its attachment 
+  point) and **Delete**, red, with the usual Undo toast. A link or a 
+  waypoint is selected, never both; empty canvas clears; Escape clears 
+  the link (capture phase, so it never leaves a tour); during a tour, 
+  selecting a link suspends it like clicking a non-stop waypoint, and 
+  Resume tour returns. Double-click on a link now opens the panel 
+  instead of deleting. New `PUT /api/edges/<id>` 
+  (`{label?, source?, target?, startMarker?, endMarker?, lineStyle?, 
+  sourceHandle?, targetHandle?}`, passcode-checked, 404 on an unknown 
+  id, 400 on an unknown value); `updateEdge` in CognitiveToursApp is 
+  optimistic with rollback ("Failed to update link."). **End symbols and 
+  line:** two rows in the panel, "At <from>" and "At <to>", each 
+  none / arrow / diamond / circle, and a Solid / Dashed toggle; each 
+  click saves at once. Arrow is React Flow's closed arrowhead; diamond 
+  and circle are two `<marker>` definitions on the canvas 
+  (`EdgeMarkerDefs`), filled in the line's grey; dashed is a dash 
+  pattern; a dimmed link (tour, search) dims as a whole, symbols 
+  included (the `ct-dimmed` class on the edge group, not opacity on the 
+  path). **Link label size:** an **Aa** button in the canvas's corner 
+  controls cycles every link label through 10, 13 and 16 px and 
+  remembers the choice in this browser (localStorage 
+  `cognitiveTours.linkLabelSize`); React Flow measures a label's 
+  background only when its text changes, so the labels are left out for 
+  one frame on a size change and come back at the new size (Jon, Dec 9: 
+  "a very concise affordance to increase the font of all the labels"). 
+  **Next's dev-tools badge is off** (`devIndicators: false` in 
+  `next.config.ts`): the "N" button sat bottom-left on top of those 
+  corner controls and swallowed their clicks ("I have no idea what this 
+  thing is, but it's in the way"). Five nullable TEXT columns on `Edge` (`startMarker`, 
+  `endMarker`, `lineStyle`, `sourceHandle`, `targetHandle`); null draws 
+  exactly as before, so every existing link on every site is unchanged. 
+  **Attachment points and reconnect:** every waypoint has twelve points, 
+  three per side at 20/50/80%, ids `top-left, top, top-right, 
+  bottom-left, bottom, bottom-right, left-top, left, left-bottom, 
+  right-top, right, right-bottom`; invisible until you hover the 
+  waypoint or are drawing or reattaching a link. The map runs in React 
+  Flow's *loose* connection mode with one source handle per point (two 
+  stacked handles of opposite types would make a drop exactly on the 
+  dot fail: React Flow takes the element under the pointer), plus one 
+  target-typed `left` handle underneath, so a link with no stored 
+  points still runs right-middle → left-middle. Hover or select a link 
+  and its two end grips show (blue); drag one onto any point of any 
+  waypoint and the link snaps there, label and other end unchanged, 
+  saved through `PUT` with both points recorded (new links record 
+  theirs too). Dropped on empty canvas it snaps back: detaching never 
+  deletes. A self-loop or a duplicate (same two waypoints, same way 
+  round, also when drawing a new link or reversing) is refused with a 
+  message in the red banner and the link snaps back. **Reconnect, 
+  restyle, rename and Reverse are not undoable** (drag or click back); 
+  Delete still is. **Owner's step before the next release to `stable`:** 
+  run the new migration on every Turso database per "Applying a schema 
+  migration to production"; the columns are nullable, so `stable` sites 
+  on the old code keep working on the new schema meanwhile. The 
+  symbols' suggested meanings are in the ontology section (a 
+  convention, not enforced). Asked for on the Bram Studio map, to tell 
+  *uses* from *feeds* from *alternative to* at a glance. Covered by 
+  `tests/link-panel.spec.ts`, `tests/link-style.spec.ts` and 
+  `tests/link-reconnect.spec.ts` (the drag tests also in WebKit, Bram's 
+  pane) ✅
+
 - **"New to you only" in the filter panel** (Nov 10; `TourBar.tsx`). 
   A checkbox at the top of the panel, "New to you only (N)", shows 
   only the waypoints with a red halo (new to this browser and not yet 
@@ -550,8 +620,8 @@ create yourself repair your own cognitive debt. AI is a scaffold, not a substitu
 - File content preview in detail panel
 - AI-guided waypoint creation
 - Export to JSON (a tour/map export format; `/api/data` is only a raw backup)
-- Edge deletion via UI (keyboard delete unreliable on Mac)
-- Edge detail/edit panel
+- ~~Edge deletion via UI~~ — done Dec 9: Delete in the link panel (keyboard delete still unreliable on Mac)
+- ~~Edge detail/edit panel~~ — done Dec 9: About this link (see "Links can be edited" above)
 - Separate Tours tab with independent layout
 - Suggest mode for waypoints, waypoint description, tours, tour description and tour stop narration
 
@@ -805,20 +875,20 @@ create yourself repair your own cognitive debt. AI is a scaffold, not a substitu
 
 ### Known issues
 - Edge deletion via keyboard doesn't work reliably on Mac
-- **Double-click means edit on a node but delete on an edge** (Nov 4). 
-  Double-clicking an edge deletes it at once, with no confirmation 
-  (`onEdgeDoubleClick` in WaypointGraph.tsx), so a double-click that 
-  misses a node by a few pixels can delete an edge. **Since Nov 10 
-  that delete can be undone** (the Undo toast, or Ctrl/⌘-Z), so a 
-  near-miss costs nothing; asking first, or moving edge deletion into 
-  an edge panel (What to work on next, item 6), would still be clearer.
+- **Double-click means edit on a node but delete on an edge** (Nov 4) — 
+  **retired Dec 9.** Double-clicking an edge used to delete it at once, 
+  with no confirmation, so a double-click that missed a node by a few 
+  pixels could delete an edge (undoable since Nov 10). Now a click or 
+  double-click on a link opens **About this link** in the panel, and 
+  Delete lives there (see "Links can be edited" in What is built).
 - Some tour connections point at wrong nodes (e.g. FileType → CognitiveTourApp should point to the Waypoints feature node instead) — needs a pass to verify across all tours
 - **Vercel Git connection can silently disconnect.** If pushes stop triggering deploys (commits show on `origin/main` via `git log`, but nothing new appears in Vercel's Deployments tab), check Project Settings → Git in Vercel. It may show "Connect Git" instead of a connected repo. Fix: reconnect via "Adjust GitHub App Permissions" if the repo isn't listed, then "Connect."
 - **Undo for deletes only, and no multi-user conflict protection** — 
   since Nov 10, deleting a waypoint or a link can be undone (Undo toast 
   or Ctrl/⌘-Z, this page view only; since Dec 9 a batch delete from the 
   selection bar too, as one entry), but edits, moves and tour deletes 
-  can't, and there is no locking. With multiple users, concurrent edits 
+  can't, nor (Dec 9) a link's reconnect, restyle, rename or Reverse 
+  (drag or click it back), and there is no locking. With multiple users, concurrent edits 
   can overwrite each other silently. Back up /api/data before 
   collaborative sessions.
   - **Redeploy button doesn't always trigger a build.** Manually clicking "Redeploy" from the Deployments list may not produce a new deployment. Try Redeploy from inside a specific deployment's detail page instead; if that also fails, a trivial no-op commit (even via GitHub's web editor) reliably forces a fresh build.
@@ -874,6 +944,16 @@ Margaret-Anne's intended ontology — not fully implemented yet:
 - Operation → uses → Model
 - ADR → leads to → Operation or Model (the choice of an aligner or a 
   model is a decision)
+
+**Suggested use of the link symbols** (Dec 9; chosen in the link panel; 
+a convention, not enforced, and existing links have none):
+- an **arrow at the *to* end** for the directed vocabulary above 
+  (motivates, supported by, implemented by, leads to, validates, 
+  threatens, performs, uses, feeds);
+- a **diamond at the whole's end** for *contains* and *decomposes into* 
+  (the Feature or Code Component that holds the parts);
+- **circles at both ends** for *alternative to* (neither end leads);
+- a **dashed line** for a tentative or questioned link.
 
 **Not done**
 - **SDR as waypoint type** — Social Decision Records (team/social decisions, 
@@ -1067,8 +1147,11 @@ Full constitution: .specify/memory/constitution.md
    waypoints/narratives undermine the understanding-building the tool 
    exists to support. [use speckit]
 
-6. **Edge management panel** — show edge details in right panel, delete 
-   button there. Currently double-click to delete (not intuitive). [use speckit]
+6. ~~**Edge management panel**~~ — **done Dec 9** as About this link: 
+   details in the right panel, label editable in place, Reverse, Delete 
+   (with undo), end symbols, line style, and ends you can drag to other 
+   attachment points. Double-click now opens the panel instead of 
+   deleting. See "Links can be edited" in What is built.
 
 7. **Tour and waypoint metadata** — add author (manual text field) and 
    updatedAt (auto-timestamp via Prisma @updatedAt) to both the Tour and 

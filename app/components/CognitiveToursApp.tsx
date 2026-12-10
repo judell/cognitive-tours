@@ -3,8 +3,9 @@
 import { useState, useCallback, useEffect, useMemo, useRef } from 'react';
 import type { Waypoint, WaypointEdge, Tour, TourStop, FilterState } from '@/app/lib/types';
 import { WAYPOINT_TYPES } from '@/app/lib/types';
-import WaypointGraph, { type TourBubble } from './WaypointGraph';
+import WaypointGraph, { type LinkEnds, type TourBubble } from './WaypointGraph';
 import WaypointDetail, { type PanelEditGuard } from './WaypointDetail';
+import LinkDetail from './LinkDetail';
 import TourBar from './TourBar';
 import TourMarkdownView from './TourMarkdownView';
 import WaypointForm from './WaypointForm';
@@ -161,6 +162,8 @@ export default function CognitiveToursApp() {
   const [edges, setEdges] = useState<WaypointEdge[]>([]);
   const [tours, setTours] = useState<Tour[]>([]);
   const [selectedWaypointId, setSelectedWaypointId] = useState<string | null>(null);
+  // The link shown in the panel (About this link); never together with a waypoint.
+  const [selectedEdgeId, setSelectedEdgeId] = useState<string | null>(null);
   const [activeTourId, setActiveTourId] = useState<string | null>(null);
   const [activeTourStep, setActiveTourStepRaw] = useState<number>(0);
   const [form, setForm] = useState<FormState>({ open: false });
@@ -234,6 +237,8 @@ export default function CognitiveToursApp() {
   if (newOnly && newWaypointIds.size === 0) setNewOnly(false);
 
   const selectedWaypoint = waypoints.find(w => w.id === selectedWaypointId) ?? null;
+  // A link deleted meanwhile (with its waypoint, say) simply stops showing.
+  const selectedEdge = edges.find(e => e.id === selectedEdgeId) ?? null;
   const activeTour = tours.find(t => t.id === activeTourId) ?? null;
   const activeTourLength = activeTour?.stops.length ?? 0;
   const currentStopWaypointId = activeTour?.stops[activeTourStep]?.waypointId ?? null;
@@ -316,6 +321,7 @@ export default function CognitiveToursApp() {
         const waypointIds = new Set(data.waypoints.map(w => w.id));
         const edgeIds = new Set(data.edges.map(e => e.id));
         setSelectedWaypointId(prev => (prev && !waypointIds.has(prev) ? null : prev));
+        setSelectedEdgeId(prev => (prev && !edgeIds.has(prev) ? null : prev));
         setActiveTourId(prev => (prev && !data.tours.some(t => t.id === prev) ? null : prev));
         // A delete someone undid or redid elsewhere: don't let undo duplicate it.
         undoStackRef.current = undoStackRef.current.filter(e =>
@@ -358,6 +364,8 @@ export default function CognitiveToursApp() {
   const selectWaypoint = useCallback(
     (id: string | null) => {
       setSelectedWaypointId(id);
+      // The panel shows a waypoint or a link, never both; empty canvas clears both.
+      setSelectedEdgeId(null);
       // Clicking a waypoint always shows it in the panel, even if the panel
       // was collapsed.
       if (id !== null) setPanelCollapsed(false);
@@ -384,9 +392,25 @@ export default function CognitiveToursApp() {
     else action();
   }, []);
 
+  // Selecting a link: the panel becomes About this link and the waypoint
+  // selection clears. During a tour it works like clicking a waypoint that
+  // isn't the current stop: the tour suspends, and Resume tour brings it back.
+  const selectEdge = useCallback(
+    (id: string | null) => {
+      setSelectedEdgeId(id);
+      if (id !== null) {
+        setSelectedWaypointId(null);
+        setPanelCollapsed(false);
+        if (activeTour) setTourSuspended(true);
+      }
+    },
+    [activeTour],
+  );
+
   const resumeTour = useCallback(() => {
     setTourSuspended(false);
     setTourOverview(false);
+    setSelectedEdgeId(null);
     setSelectedWaypointId(currentStopWaypointId);
   }, [currentStopWaypointId]);
 
@@ -570,10 +594,30 @@ export default function CognitiveToursApp() {
     [waypoints, edges, tours, currentStopWaypointId, clearErrorAfterDelay, pushUndo, dropUndo],
   );
 
+  // Why a link can't have these ends: a self-loop, or a second link between
+  // the same two waypoints the same way round (ignoring the link itself,
+  // when one is being reattached). Null when it can.
+  const linkProblem = useCallback(
+    (ends: LinkEnds, exceptId?: string): string | null => {
+      if (ends.source === ends.target) return "A link can't join a waypoint to itself.";
+      const labelOf = (wid: string) => waypoints.find(w => w.id === wid)?.label ?? wid;
+      if (edges.some(e => e.id !== exceptId && e.source === ends.source && e.target === ends.target)) {
+        return `There's already a link from ${labelOf(ends.source)} to ${labelOf(ends.target)}.`;
+      }
+      return null;
+    },
+    [edges, waypoints],
+  );
+
   // T022
   const addEdge = useCallback(
-    (connection: { source: string; target: string; label?: string }) => {
-      if (connection.source === connection.target) return;
+    (connection: LinkEnds & { label?: string }) => {
+      const problem = linkProblem(connection);
+      if (problem) {
+        setErrorMessage(problem);
+        clearErrorAfterDelay();
+        return;
+      }
       const id = newId('e');
       const newEdge: WaypointEdge = { id, ...connection };
       setEdges(prev => [...prev, newEdge]);
@@ -591,7 +635,68 @@ export default function CognitiveToursApp() {
         }
       })();
     },
-    [clearErrorAfterDelay],
+    [clearErrorAfterDelay, linkProblem],
+  );
+
+  // Changes to a link (its label, its ends after Reverse or a reconnect):
+  // optimistic, rolled back on failure. Not undoable, like edits and moves.
+  const updateEdge = useCallback(
+    (id: string, data: Partial<Omit<WaypointEdge, 'id'>>) => {
+      const original = edges.find(e => e.id === id);
+      if (!original) return;
+      setEdges(prev => prev.map(e => (e.id === id ? { ...e, ...data } : e)));
+      void (async () => {
+        try {
+          await apiFetch(`/api/edges/${id}`, {
+            method: 'PUT',
+            headers: JSON_HEADERS,
+            body: JSON.stringify(data),
+          });
+        } catch {
+          setEdges(prev => prev.map(e => (e.id === id ? original : e)));
+          setErrorMessage('Failed to update link.');
+          clearErrorAfterDelay();
+        }
+      })();
+    },
+    [edges, clearErrorAfterDelay],
+  );
+
+  // An end dragged to another attachment point (WaypointGraph's onReconnect).
+  // Refused with a message, and the link snaps back, if that would make a
+  // self-loop or a duplicate. Not undoable: drag the end back.
+  const reconnectEdgeEnds = useCallback(
+    (id: string, ends: LinkEnds) => {
+      const problem = linkProblem(ends, id);
+      if (problem) {
+        setErrorMessage(problem);
+        clearErrorAfterDelay();
+        return;
+      }
+      updateEdge(id, ends);
+    },
+    [linkProblem, updateEdge, clearErrorAfterDelay],
+  );
+
+  // Reverse (the link panel): the two ends swap, each keeping its attachment point's side.
+  const reverseEdge = useCallback(
+    (id: string) => {
+      const edge = edges.find(e => e.id === id);
+      if (!edge) return;
+      const problem = linkProblem({ source: edge.target, target: edge.source }, id);
+      if (problem) {
+        setErrorMessage(problem);
+        clearErrorAfterDelay();
+        return;
+      }
+      updateEdge(id, {
+        source: edge.target,
+        target: edge.source,
+        sourceHandle: edge.targetHandle ?? 'left',
+        targetHandle: edge.sourceHandle ?? 'right',
+      });
+    },
+    [edges, updateEdge, linkProblem, clearErrorAfterDelay],
   );
 
   // T023
@@ -600,6 +705,7 @@ export default function CognitiveToursApp() {
       const snapshot = edges.find(e => e.id === id);
       const undoKey = ++undoKeyRef.current;
       setEdges(prev => prev.filter(e => e.id !== id));
+      setSelectedEdgeId(prev => (prev === id ? null : prev));
       const saved = (async () => {
         try {
           await apiFetch(`/api/edges/${id}`, { method: 'DELETE' });
@@ -947,6 +1053,7 @@ export default function CognitiveToursApp() {
       // One panel, About this waypoint, shows the current stop during a tour.
       setPanelCollapsed(false);
       setTourSuspended(false);
+      setSelectedEdgeId(null);
       if (!id) {
         setMarkdownViewOpen(false);
         setSelectedWaypointId(null);
@@ -979,6 +1086,22 @@ export default function CognitiveToursApp() {
     document.addEventListener('keydown', handler);
     return () => document.removeEventListener('keydown', handler);
   }, [activeTourId, tourEditorOpen, form.open, selectTour, guardPanelEdit]);
+
+  // Escape clears a selected link before anything else sees it (capture
+  // phase, so the handler above never ends a tour because of it). Not while
+  // typing: the label box's own Escape cancels the edit instead.
+  const hasSelectedEdge = !!selectedEdge;
+  useEffect(() => {
+    if (!hasSelectedEdge) return;
+    const handler = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      if (form.open || tourEditorOpen || isTyping() || document.querySelector('[role="dialog"], [role="alertdialog"]')) return;
+      e.stopPropagation();
+      guardPanelEdit(() => setSelectedEdgeId(null));
+    };
+    window.addEventListener('keydown', handler, true);
+    return () => window.removeEventListener('keydown', handler, true);
+  }, [hasSelectedEdge, form.open, tourEditorOpen, guardPanelEdit]);
 
   // Ctrl/⌘-Z undoes the most recent delete, except while typing or with a
   // form, the tour editor, or a dialog (skills panel, Start here) open.
@@ -1209,11 +1332,16 @@ export default function CognitiveToursApp() {
               selectedWaypointId={selectedWaypointId}
               activeTourWaypointIds={activeTour?.stops.map(s => s.waypointId) ?? []}
               onSelectWaypoint={id =>
-                id === selectedWaypointId ? selectWaypoint(id) : guardPanelEdit(() => selectWaypoint(id))
+                id === selectedWaypointId && !selectedEdgeId
+                  ? selectWaypoint(id)
+                  : guardPanelEdit(() => selectWaypoint(id))
               }
               onEditWaypoint={editWaypointById}
               onConnect={addEdge}
+              onReconnectEdge={reconnectEdgeEnds}
               onDeleteEdge={deleteEdge}
+              selectedEdgeId={selectedEdge?.id ?? null}
+              onSelectEdge={id => (id === selectedEdgeId ? selectEdge(id) : guardPanelEdit(() => selectEdge(id)))}
               onDeleteWaypoint={deleteWaypoint}
               onDeleteWaypoints={deleteWaypoints}
               countTourStops={ids => {
@@ -1257,6 +1385,23 @@ export default function CognitiveToursApp() {
             </div>
           ) : (
             <div data-testid="about-this-waypoint" className="w-96 border-l border-gray-200 bg-white overflow-hidden shrink-0">
+              {selectedEdge ? (
+                <LinkDetail
+                  // A fresh panel per link, so an in-place edit never carries over.
+                  key={selectedEdge.id}
+                  edge={selectedEdge}
+                  from={waypoints.find(w => w.id === selectedEdge.source)}
+                  to={waypoints.find(w => w.id === selectedEdge.target)}
+                  onSaveLabel={(id, label) => updateEdge(id, { label })}
+                  onReverse={reverseEdge}
+                  onDelete={deleteEdge}
+                  onSetStyle={updateEdge}
+                  onCollapse={() => setPanelCollapsed(true)}
+                  tourSuspended={tourSuspended}
+                  onResumeTour={resumeTour}
+                  editGuardRef={panelEditRef}
+                />
+              ) : (
               <WaypointDetail
                 // A fresh panel per waypoint, so an in-place edit never carries over.
                 key={selectedWaypoint?.id ?? 'none'}
@@ -1275,6 +1420,7 @@ export default function CognitiveToursApp() {
                 tourSuspended={tourSuspended}
                 onResumeTour={resumeTour}
               />
+              )}
             </div>
           )
         )}

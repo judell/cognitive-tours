@@ -1,6 +1,6 @@
 import { requireEditPasscode } from '@/app/lib/edit-passcode';
 import { prisma } from '@/app/lib/db';
-import { toEdge } from '@/app/lib/db-mappers';
+import { edgeStyleData, toEdge } from '@/app/lib/db-mappers';
 import type { WaypointEdge } from '@/app/lib/types';
 
 export async function POST(request: Request) {
@@ -11,12 +11,15 @@ export async function POST(request: Request) {
     if (!body.id || !body.source || !body.target) {
       return Response.json({ error: 'Missing required fields' }, { status: 400 });
     }
+    const style = edgeStyleData(body);
+    if ('error' in style) return Response.json({ error: style.error }, { status: 400 });
     const row = await prisma.edge.create({
       data: {
         id: body.id,
         source: body.source,
         target: body.target,
         label: body.label ?? null,
+        ...style.data,
       },
     });
     return Response.json(toEdge(row));
