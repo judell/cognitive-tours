@@ -666,6 +666,98 @@ test.describe('project name', () => {
   });
 });
 
+// One black row above the map (Dec 9) holds the title, tagline, the tour bar's
+// controls and the header's buttons as pills, wrapping like words in a sentence.
+test.describe('one-row header', () => {
+  type Item = { name: string; box: { x: number; y: number; width: number; height: number } };
+  const FULL_MAP = ['+ New Tour', 'Filter', 'Export full map ↓', 'Download backup ↓', 'Intro', 'Claude Code skills'];
+  const IN_TOUR = ['+ New Tour', 'Filter', 'Edit tour', 'Markdown View', 'Exit tour', 'Export tour ↓', 'Intro', 'Claude Code skills'];
+
+  /** Everything in the row, in reading order, with its bounding box. */
+  async function rowItems(page: import('@playwright/test').Page, buttons: string[]): Promise<Item[]> {
+    const items: Item[] = [
+      { name: 'Cognitive Tours', box: (await page.getByRole('heading', { name: 'Cognitive Tours' }).boundingBox())! },
+      { name: 'Tour:', box: (await page.locator('#tour-select').boundingBox())! },
+    ];
+    for (const name of buttons) {
+      items.push({ name, box: (await page.getByRole('button', { name, exact: true }).boundingBox())! });
+    }
+    return items;
+  }
+
+  const centre = (i: Item) => i.box.y + i.box.height / 2;
+
+  /** The items are on one line (centres within a few px) and in reading order. */
+  function expectOneLine(items: Item[]) {
+    const centres = items.map(centre);
+    expect(Math.max(...centres) - Math.min(...centres), items.map(i => `${i.name}@${centre(i)}`).join(', ')).toBeLessThan(4);
+    for (let i = 1; i < items.length; i++) {
+      expect(items[i].box.x, `${items[i].name} after ${items[i - 1].name}`).toBeGreaterThan(items[i - 1].box.x + items[i - 1].box.width - 1);
+    }
+  }
+
+  test('at 1280 px it is one row under 70 px, in the full map and in a tour', async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.goto('/');
+    await page.locator('.react-flow__node').first().waitFor();
+    const header = page.getByTestId('app-header');
+
+    expectOneLine(await rowItems(page, FULL_MAP));
+    expect((await header.boundingBox())!.height).toBeLessThan(70);
+    // The map starts right under the row.
+    expect((await page.locator('[data-start-here="map"]').boundingBox())!.y).toBeLessThan(70);
+    await expect(page.getByText('Understanding as a Deliverable')).toBeVisible();
+
+    await page.getByLabel('Tour:').selectOption({ index: 1 });
+    await expect(page.getByTestId('topbar-exit-tour')).toBeVisible();
+    expectOneLine(await rowItems(page, IN_TOUR));
+    expect((await header.boundingBox())!.height).toBeLessThan(70);
+  });
+
+  test('at 800 px it wraps item by item, like words, and every control still works', async ({ page }) => {
+    await page.setViewportSize({ width: 800, height: 600 });
+    await page.goto('/');
+    await page.locator('.react-flow__node').first().waitFor();
+    const header = (await page.getByTestId('app-header').boundingBox())!;
+
+    for (const name of FULL_MAP) {
+      const button = page.getByRole('button', { name, exact: true });
+      await expect(button).toBeVisible();
+      await expect(button).toBeEnabled();
+    }
+    await expect(page.locator('#tour-select')).toBeVisible();
+
+    const items = await rowItems(page, FULL_MAP);
+    const firstLine = items.filter(i => Math.abs(centre(i) - centre(items[0])) < 4);
+    const secondLine = items.filter(i => centre(i) - centre(items[0]) >= 4);
+    expect(secondLine.length, 'the row wraps at 800 px').toBeGreaterThan(0);
+    expectOneLine(firstLine);
+    expectOneLine(secondLine);
+    // No block was pushed down: the item that starts the second line is the
+    // first one that would not have fit on the first, and it starts at the
+    // left edge, under the title.
+    const last1 = firstLine[firstLine.length - 1];
+    const first2 = secondLine[0];
+    expect(items.indexOf(first2)).toBe(items.indexOf(last1) + 1);
+    expect(last1.box.x + last1.box.width + first2.box.width, `${first2.name} would not have fit after ${last1.name}`)
+      .toBeGreaterThan(header.x + header.width - 12);
+    expect(Math.abs(first2.box.x - items[0].box.x), `${first2.name} starts at the left`).toBeLessThan(2);
+    expect(first2.box.y).toBeGreaterThan(last1.box.y + 10);
+
+    // Clickable where they landed: Filter's panel pops below the row, the
+    // skills panel opens from its pill.
+    const filter = page.getByRole('button', { name: 'Filter', exact: true });
+    await filter.click();
+    const selectAll = page.getByRole('button', { name: 'Select all' });
+    await expect(selectAll).toBeVisible();
+    expect((await selectAll.boundingBox())!.y).toBeGreaterThan((await filter.boundingBox())!.y + 20);
+    await page.getByRole('button', { name: 'Claude Code skills', exact: true }).click();
+    await expect(page.getByRole('dialog', { name: 'Claude Code skills for this map' })).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(page.getByRole('dialog', { name: 'Claude Code skills for this map' })).toHaveCount(0);
+  });
+});
+
 test.describe('code folder setting', () => {
   const label = 'Code Folder Waypoint';
 

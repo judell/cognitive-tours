@@ -1241,25 +1241,34 @@ export default function CognitiveToursApp() {
 
   return (
     <div className="flex flex-col h-screen overflow-hidden">
-      {/* NEXT_PUBLIC_SITE_COLOR and NEXT_PUBLIC_SITE_NOTICE (app/lib/project.ts)
+      {/* One row of chrome above the map (Dec 9), so the map gets the screen: the
+          title and tagline, the site's Project pill and notice, the tour controls, the
+          exports, Intro and Claude Code skills, all as outlined pills in one flow. It
+          wraps like words in a sentence (each item on its own, no right-aligned group)
+          rather than hiding anything. No transform on this row: the walkthrough and the
+          skills panel are fixed-position elements inside it.
+          NEXT_PUBLIC_SITE_COLOR and NEXT_PUBLIC_SITE_NOTICE (app/lib/project.ts)
           let a site, e.g. a demo, look different so nobody mistakes which one they're on. */}
       <div
         data-testid="app-header"
-        className={`relative px-4 py-2 border-b border-gray-200 shrink-0 text-center ${SITE_COLOR ? '' : 'bg-black'}`}
+        className={`relative flex flex-wrap items-center gap-x-1.5 gap-y-1 px-3 py-1 border-b border-gray-200 shrink-0 ${SITE_COLOR ? '' : 'bg-black'}`}
         style={SITE_COLOR ? { backgroundColor: SITE_COLOR } : undefined}
       >
-        <h1 className="text-4xl font-bold text-white">Cognitive Tours</h1>
-        <p className="text-lg font-bold text-gray-200 mt-1">Understanding as a Deliverable</p>
-        {SITE_NOTICE && (
-          <p data-testid="site-notice" role="note" className="text-sm font-semibold text-yellow-200 mt-1">
-            {SITE_NOTICE}
-          </p>
-        )}
+        <h1 className="text-lg font-bold leading-7 text-white whitespace-nowrap">Cognitive Tours</h1>
+        {/* Hidden on a narrow window rather than wrapping onto a line of its own; on a
+            wider one it takes only the room the controls leave (flex-basis 0, grown to
+            its own width at most), truncating rather than pushing a control to a second line. */}
+        <p
+          className="hidden xl:block flex-1 min-w-0 max-w-fit truncate text-sm text-gray-300"
+          title="Understanding as a Deliverable"
+        >
+          Understanding as a Deliverable
+        </p>
         {PROJECT_NAME && (
-          // Pinned in the header's empty left side so it adds no height.
           (() => {
+            // A label, not a button, so it stays a solid pill (white on the dark row).
             const pillClass =
-              'absolute left-4 top-1/2 -translate-y-1/2 max-w-[30%] truncate px-3 py-0.5 rounded-full bg-white text-black text-sm font-semibold';
+              'max-w-[24ch] truncate px-2.5 py-0.5 rounded-full bg-white text-black text-sm font-semibold';
             // With a known repo, the label opens it on GitHub.
             return repoUrl ? (
               <a
@@ -1279,10 +1288,41 @@ export default function CognitiveToursApp() {
             );
           })()
         )}
-        {/* Pinned right, mirroring the Project pill: the Start here walkthrough, and the
-            plugin's commands with this site filled in. */}
-        {/* No transform here: it would make the fixed-position walkthrough and skills panel inside it position relative to this box. */}
-        <div className="absolute right-4 inset-y-0 flex items-center gap-2">
+        {SITE_NOTICE && (
+          <p
+            data-testid="site-notice"
+            role="note"
+            title={SITE_NOTICE}
+            className="max-w-[36ch] truncate text-sm font-semibold text-yellow-200"
+          >
+            {SITE_NOTICE}
+          </p>
+        )}
+        {/* The tour controls, then (as TourBar's children, after the exports) the Start here
+            walkthrough and the plugin's commands with this site filled in. The span is the
+            walkthrough's ring target, so it stays a box; it wraps on its own like any pill. */}
+        <TourBar
+          tours={tours}
+          activeTourId={activeTourId}
+          onSelectTour={id => guardPanelEdit(() => selectTour(id))}
+          onCreateTour={createTour}
+          onUpdateTour={updateTour}
+          onDeleteTour={deleteTour}
+          waypoints={waypoints}
+          isNewStop={isNewStop}
+          onStopSeen={(tourId, waypointId) => markStopsSeen([stopKey(tourId, waypointId)])}
+          markdownViewOpen={markdownViewOpen}
+          onToggleMarkdownView={onToggleMarkdownView}
+          onEditorOpenChange={setTourEditorOpen}
+          filterState={filterState}
+          onFilterChange={(type, visible) => setFilterState(prev => ({ ...prev, [type]: visible }))}
+          newOnly={newOnly}
+          newCount={newWaypointIds.size}
+          onNewOnlyChange={setNewOnly}
+          onExitTour={() => guardPanelEdit(() => selectTour(null))}
+          // Exit tour lives in the top bar, after Markdown View, throughout a tour.
+          showExitTour={!!activeTour}
+        >
           <StartHere
             mapIsEmpty={waypoints.length === 0}
             hasTours={tours.length > 0}
@@ -1291,7 +1331,7 @@ export default function CognitiveToursApp() {
           <span data-start-here="skills">
             <ClaudeCodeSkillsButton mapIsEmpty={waypoints.length === 0} />
           </span>
-        </div>
+        </TourBar>
       </div>
       {/* T017: Error banner for mutation failures */}
       {errorMessage !== null && (
@@ -1299,28 +1339,6 @@ export default function CognitiveToursApp() {
           {errorMessage}
         </div>
       )}
-      <TourBar
-        tours={tours}
-        activeTourId={activeTourId}
-        onSelectTour={id => guardPanelEdit(() => selectTour(id))}
-        onCreateTour={createTour}
-        onUpdateTour={updateTour}
-        onDeleteTour={deleteTour}
-        waypoints={waypoints}
-        isNewStop={isNewStop}
-        onStopSeen={(tourId, waypointId) => markStopsSeen([stopKey(tourId, waypointId)])}
-        markdownViewOpen={markdownViewOpen}
-        onToggleMarkdownView={onToggleMarkdownView}
-        onEditorOpenChange={setTourEditorOpen}
-        filterState={filterState}
-        onFilterChange={(type, visible) => setFilterState(prev => ({ ...prev, [type]: visible }))}
-        newOnly={newOnly}
-        newCount={newWaypointIds.size}
-        onNewOnlyChange={setNewOnly}
-        onExitTour={() => guardPanelEdit(() => selectTour(null))}
-        // Exit tour lives in the top bar, after Markdown View, throughout a tour.
-        showExitTour={!!activeTour}
-      />
       <div className="flex flex-1 overflow-hidden">
         <div data-start-here="map" className="flex-1 relative overflow-hidden">
           {showingMarkdown ? (

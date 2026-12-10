@@ -94,7 +94,8 @@ create yourself repair your own cognitive debt. AI is a scaffold, not a substitu
   replaces "selecting a tour fits the whole tour" above: the whole-tour 
   fit is now the overview toggle ✅
 - Tour title/description given their own non-overlapping row above the 
-  graph ✅
+  graph ✅ (The header and tour bar became one row on Dec 9; this tour 
+  title row stays, below it, during a tour.)
 - "Next up" narrative (renamed from "Where to next") moved into TourBar as 
   a second row, graph-view only ✅
 - Search box moved to a compact top-right overlay on the canvas ✅
@@ -103,7 +104,9 @@ create yourself repair your own cognitive debt. AI is a scaffold, not a substitu
 - Markdown view field labels added: "What this is:", "Notes:", "Tour 
   Description:", "Where to next:"/"Next up:"  ✅
 - Simplified empty-panel onboarding text ✅
-- Bigger/bolder app title and tagline on black header ✅
+- Bigger/bolder app title and tagline on black header ✅ (Since Dec 9 the 
+  header and tour bar are one row: the title is text-lg, the tagline 
+  text-sm beside it; see "One row above the map".)
 - New waypoint type: Deprecated (black background, white text) ✅
 - Select all / Select none buttons added to the waypoint type filter panel — 
   makes it fast to isolate a single type (e.g. clear all, then check just 
@@ -178,6 +181,8 @@ create yourself repair your own cognitive debt. AI is a scaffold, not a substitu
 - TourBar scope reduced (Session 14) — now handles only tour 
   selector/switcher, + New Tour, waypoint-type Filter, Edit tour, 
   Markdown/Graph toggle, and Export buttons, plus the tour editor popup. 
+  (Since Dec 9 it renders just those controls, as pills inside the 
+  header's one row; see "One row above the map".) 
   Navigation (Prev/Next, step count) and the docent narrative bar moved 
   out into the Tour Controls panel earlier this session; the "select a 
   tour" prompt moved into the Waypoint panel. Waypoint renamed from "TourBar 
@@ -495,6 +500,40 @@ create yourself repair your own cognitive debt. AI is a scaffold, not a substitu
   `tests/link-panel.spec.ts`, `tests/link-style.spec.ts` and 
   `tests/link-reconnect.spec.ts` (the drag tests also in WebKit, Bram's 
   pane) ✅
+
+- **One row above the map** (Dec 9; `CognitiveToursApp.tsx`, 
+  `TourBar.tsx`). The black header (a 4xl title, the tagline under it, 
+  Intro and Claude Code skills at the right) and the tour bar below it 
+  took about 160 px before the map began; Jon, Dec 9: "conserve as much 
+  screen real estate as possible for the map... collapse that into a 
+  single row." Now one black row, about 37 px tall at 1280 px wide, holds 
+  everything in reading order: **Cognitive Tours** (bold, text-lg), the 
+  tagline **Understanding as a Deliverable** (grey, text-sm; shown from 
+  1280 px up, and it takes only the room the controls leave, truncating 
+  rather than pushing a control onto a second line), the Project pill 
+  and site notice when set (the notice truncates with a title tooltip), 
+  then the tour bar's controls restyled as the header's outlined 
+  white-on-black pills: **Tour:** selector (a dark select, white text, 
+  green border during a tour, capped at 192 px so a long tour name can't 
+  widen the row), **+ New Tour**, **Filter** (its count kept), in a tour 
+  **Edit tour**, **Markdown View / Graph View**, **Exit tour** (red 
+  pill), then **Export full map ↓** or **Export tour ↓**, **Download 
+  backup ↓** (full map only, as before), **Intro** and **Claude Code 
+  skills**. **It wraps like words in a sentence** (Jon, on the first 
+  attempt, which pushed a right-hand group onto its own line: "The row of 
+  elements should behave like a sequence of words in a sentence... Not 
+  break awkwardly"): one `flex-wrap` flow with a small gap, no groups and 
+  no `margin-left: auto`, so each pill wraps on its own where the line 
+  runs out and the next line starts at the left; at 800 px wide the row 
+  is two lines (about 67 px) and nothing is hidden. The tour title row 
+  above the graph is unchanged (content, not chrome). `TourBar.tsx` now 
+  renders only the controls, as a fragment the header row contains, and 
+  takes the header's Intro and skills buttons as `children`, rendered 
+  last; the row has no CSS transform (both open fixed-position panels). 
+  Button names, `#tour-select`, the `data-start-here` targets, the filter 
+  panel (still pops below its button, white) and its click-away, the 
+  tour editor popup, Escape rules and every handler are unchanged. 
+  Covered by `tests/basic.spec.ts` ("one-row header") ✅
 
 - **"New to you only" in the filter panel** (Nov 10; `TourBar.tsx`). 
   A checkbox at the top of the panel, "New to you only (N)", shows 

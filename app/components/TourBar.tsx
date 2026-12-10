@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { FilterState, Tour, TourStop, Waypoint, WaypointType } from '@/app/lib/types';
 import { WAYPOINT_TYPES } from '@/app/lib/types';
 import { WAYPOINT_COLORS } from '@/app/lib/waypoint-colors';
@@ -47,7 +47,14 @@ interface TourBarProps {
   onExitTour: () => void;
   /** Show Exit tour in the top bar (during any tour, beside the stop bubble's own). */
   showExitTour: boolean;
+  /** Rendered last, after the export buttons (the header's Intro and Claude Code skills), as siblings in the same wrapping row. */
+  children?: ReactNode;
 }
+
+// The header's outlined white-on-black pill (as StartHere's Intro and the Claude
+// Code skills button), so every control in the one row reads the same.
+const PILL =
+  'rounded-full border border-white/70 px-2.5 py-0.5 text-sm font-semibold text-white hover:bg-white/15 whitespace-nowrap';
 
 interface TourEditorState {
   open: boolean;
@@ -91,6 +98,7 @@ export default function TourBar({
   onNewOnlyChange,
   onExitTour,
   showExitTour,
+  children,
 }: TourBarProps) {
   const [editor, setEditor] = useState<TourEditorState>({
     open: false,
@@ -261,13 +269,14 @@ export default function TourBar({
     downloadFile(json, filename, 'application/json');
   };
 
-  // Green while a tour is live, so it's visible at a glance.
-  const selectClass = activeTourId
-    ? 'text-sm border border-green-600 rounded px-2 py-1 bg-green-50 text-green-800 font-medium'
-    : 'text-sm border border-gray-300 rounded px-2 py-1 bg-white';
+  // A dark select with white text, in the row's pill shape; its border turns
+  // green while a tour is live, so it's visible at a glance. Capped in width
+  // so a long tour name can't push the row onto a second line (the tour
+  // title row above the graph shows the whole name).
+  const selectClass = `rounded-full border px-2.5 py-0.5 text-sm font-semibold bg-gray-900 text-white max-w-48 [color-scheme:dark] ${
+    activeTourId ? 'border-green-600' : 'border-white/70'
+  }`;
 
-  // Shared by both selector variants (tour active / full map) so the
-  // "no tour" choice and the tours list read the same everywhere.
   const tourOptions = (
     <>
       <option value="">None (show full map)</option>
@@ -283,176 +292,141 @@ export default function TourBar({
     </>
   );
 
+  // Since Dec 9 this renders only the controls: the header row in
+  // CognitiveToursApp.tsx is the flex-wrap container they sit in, with the
+  // title and tagline before them. One flow, in reading order: Tour: selector,
+  // + New Tour, Filter, then in a tour Edit tour, Markdown/Graph View, Exit
+  // tour, then the exports and the header's own buttons (children).
   return (
     <>
-      <div className="flex items-center gap-3 px-4 h-14 border-b-2 border-gray-200 bg-slate-50 shrink-0">
-        <label htmlFor="tour-select" className="text-sm font-medium text-gray-700">
-          Tour:
-        </label>
-        {activeTourId ? (
-          <select
-            id="tour-select"
-            className={selectClass}
-            value={activeTourId ?? ''}
-            onChange={e => onSelectTour(e.target.value || null)}
-          >
-            {tourOptions}
-          </select>
-        ) : (
-          <>
-            <select
-              id="tour-select"
-              className={selectClass}
-              value={activeTourId ?? ''}
-              onChange={e => onSelectTour(e.target.value || null)}
-            >
-              {tourOptions}
-            </select>
-            <button
-              onClick={openCreate}
-              className="px-2.5 py-1 text-xs font-medium border border-gray-300 rounded bg-white text-gray-700 hover:bg-gray-100 shadow-sm"
-            >
-              + New Tour
-            </button>
-          </>
-        )}
+      <label htmlFor="tour-select" className="ml-1.5 text-sm font-medium text-gray-300">
+        Tour:
+      </label>
+      <select
+        id="tour-select"
+        className={selectClass}
+        value={activeTourId ?? ''}
+        onChange={e => onSelectTour(e.target.value || null)}
+      >
+        {tourOptions}
+      </select>
+      <button onClick={openCreate} className={PILL}>
+        + New Tour
+      </button>
 
-        {!markdownViewOpen && (
-          <div className="relative" ref={filterPanelRef}>
-            <button
-              onClick={() => setFilterPanelOpen(o => !o)}
-              className="px-3 py-1.5 bg-white border border-gray-300 rounded-lg text-sm shadow-sm hover:bg-gray-50"
-            >
-              {hiddenCount > 0 ? `Filter (${hiddenCount} hidden)` : 'Filter'}
-            </button>
-            {filterPanelOpen && (
-              <div className="absolute top-full left-0 mt-1 bg-white border border-gray-200 rounded-lg shadow-lg p-2 flex flex-col gap-0.5 min-w-[190px] z-10">
-                <div className="flex gap-2 px-2 pb-1.5 mb-0.5 border-b border-gray-100">
+      {!markdownViewOpen && (
+        <div className="relative" ref={filterPanelRef}>
+          <button onClick={() => setFilterPanelOpen(o => !o)} className={PILL}>
+            {hiddenCount > 0 ? `Filter (${hiddenCount} hidden)` : 'Filter'}
+          </button>
+          {filterPanelOpen && (
+            // Pops below the row, white on the map, as before.
+            <div className="absolute top-full left-0 mt-1 bg-white border border-gray-200 rounded-lg shadow-lg p-2 flex flex-col gap-0.5 min-w-[190px] z-10 text-gray-900">
+              <div className="flex gap-2 px-2 pb-1.5 mb-0.5 border-b border-gray-100">
+                <button
+                  onClick={() => WAYPOINT_TYPES.forEach(type => onFilterChange(type, true))}
+                  className="text-xs font-medium text-blue-600 hover:underline"
+                >
+                  Select all
+                </button>
+                <button
+                  onClick={() => WAYPOINT_TYPES.forEach(type => onFilterChange(type, false))}
+                  className="text-xs font-medium text-blue-600 hover:underline"
+                >
+                  Select none
+                </button>
+              </div>
+              <div className="flex flex-wrap gap-1.5 px-2 pb-1.5 mb-0.5 border-b border-gray-100">
+                {FILTER_PRESETS.map(preset => (
                   <button
-                    onClick={() => WAYPOINT_TYPES.forEach(type => onFilterChange(type, true))}
-                    className="text-xs font-medium text-blue-600 hover:underline"
+                    key={preset.label}
+                    onClick={() =>
+                      WAYPOINT_TYPES.forEach(type => onFilterChange(type, preset.types.includes(type)))
+                    }
+                    className="text-xs font-medium text-gray-600 border border-gray-200 rounded px-1.5 py-0.5 hover:bg-gray-50"
                   >
-                    Select all
+                    {preset.label}
                   </button>
-                  <button
-                    onClick={() => WAYPOINT_TYPES.forEach(type => onFilterChange(type, false))}
-                    className="text-xs font-medium text-blue-600 hover:underline"
-                  >
-                    Select none
-                  </button>
-                </div>
-                <div className="flex flex-wrap gap-1.5 px-2 pb-1.5 mb-0.5 border-b border-gray-100">
-                  {FILTER_PRESETS.map(preset => (
-                    <button
-                      key={preset.label}
-                      onClick={() =>
-                        WAYPOINT_TYPES.forEach(type => onFilterChange(type, preset.types.includes(type)))
-                      }
-                      className="text-xs font-medium text-gray-600 border border-gray-200 rounded px-1.5 py-0.5 hover:bg-gray-50"
-                    >
-                      {preset.label}
-                    </button>
-                  ))}
-                </div>
-                {WAYPOINT_TYPES.map(type => (
-                  <label
-                    key={type}
-                    className="flex items-center gap-2 text-sm px-2 py-1 rounded hover:bg-gray-50 cursor-pointer"
-                  >
-                    <input
-                      type="checkbox"
-                      checked={filterState[type]}
-                      onChange={e => onFilterChange(type, e.target.checked)}
-                      className="rounded"
-                    />
-                    <span className={`inline-block w-2.5 h-2.5 rounded-full border-2 flex-shrink-0 ${WAYPOINT_COLORS[type]}`} />
-                    <WaypointTypeIcon type={type} />
-                    <span>{type}</span>
-                  </label>
                 ))}
+              </div>
+              {WAYPOINT_TYPES.map(type => (
                 <label
-                  className={`flex items-center gap-2 text-sm px-2 pt-1.5 mt-0.5 border-t border-gray-100 ${
-                    newCount === 0 ? 'text-gray-400 cursor-default' : 'cursor-pointer'
-                  }`}
+                  key={type}
+                  className="flex items-center gap-2 text-sm px-2 py-1 rounded hover:bg-gray-50 cursor-pointer"
                 >
                   <input
                     type="checkbox"
-                    checked={newOnly}
-                    disabled={newCount === 0}
-                    onChange={e => onNewOnlyChange(e.target.checked)}
+                    checked={filterState[type]}
+                    onChange={e => onFilterChange(type, e.target.checked)}
                     className="rounded"
                   />
-                  <span className="inline-block w-2.5 h-2.5 rounded-full flex-shrink-0 ring-2 ring-red-500" />
-                  <span>New to you only ({newCount})</span>
+                  <span className={`inline-block w-2.5 h-2.5 rounded-full border-2 flex-shrink-0 ${WAYPOINT_COLORS[type]}`} />
+                  <WaypointTypeIcon type={type} />
+                  <span>{type}</span>
                 </label>
-              </div>
-            )}
-          </div>
-        )}
-
-        {!activeTourId && (
-          <div className="ml-auto flex gap-2">
-            <button
-              onClick={handleExportFullMap}
-              className="px-2.5 py-1 text-sm font-medium border border-gray-300 rounded text-gray-700 bg-white hover:bg-gray-100"
-            >
-              Export full map ↓
-            </button>
-            <button
-              onClick={handleDownloadBackup}
-              title="Save a copy of your team's whole map (waypoints, edges and tours) to your computer"
-              className="px-2.5 py-1 text-sm font-medium border border-gray-300 rounded text-gray-700 bg-white hover:bg-gray-100"
-            >
-              Download backup ↓
-            </button>
-          </div>
-        )}
-
-        {activeTourId ? (
-          <div className="flex items-center gap-2">
-            <button
-              onClick={openEdit}
-              className="ml-1 px-2.5 py-1 text-xs font-medium border border-gray-300 rounded text-gray-700 bg-white hover:bg-gray-100"
-            >
-              Edit tour
-            </button>
-            <button
-              onClick={openCreate}
-              className="px-2.5 py-1 text-xs font-medium border border-gray-300 rounded bg-white text-gray-700 hover:bg-gray-100 shadow-sm"
-            >
-              + New Tour
-            </button>
-            <button
-              onClick={onToggleMarkdownView}
-              className="px-2.5 py-1 text-xs font-medium border border-blue-400 bg-blue-50 text-blue-700 rounded hover:bg-blue-100"
-            >
-              {markdownViewOpen ? 'Graph View' : 'Markdown View'}
-            </button>
-            {showExitTour && (
-              <button
-                onClick={onExitTour}
-                data-testid="topbar-exit-tour"
-                className="px-2.5 py-1 text-xs font-semibold text-white bg-red-600 rounded shadow-sm hover:bg-red-700"
+              ))}
+              <label
+                className={`flex items-center gap-2 text-sm px-2 pt-1.5 mt-0.5 border-t border-gray-100 ${
+                  newCount === 0 ? 'text-gray-400 cursor-default' : 'cursor-pointer'
+                }`}
               >
-                Exit tour
-              </button>
-            )}
-          </div>
-        ) : null}
+                <input
+                  type="checkbox"
+                  checked={newOnly}
+                  disabled={newCount === 0}
+                  onChange={e => onNewOnlyChange(e.target.checked)}
+                  className="rounded"
+                />
+                <span className="inline-block w-2.5 h-2.5 rounded-full flex-shrink-0 ring-2 ring-red-500" />
+                <span>New to you only ({newCount})</span>
+              </label>
+            </div>
+          )}
+        </div>
+      )}
 
-        {activeTourId && (
-          <div className="ml-auto flex gap-2">
+      {activeTourId && (
+        <>
+          <button onClick={openEdit} className={PILL}>
+            Edit tour
+          </button>
+          <button onClick={onToggleMarkdownView} className={PILL}>
+            {markdownViewOpen ? 'Graph View' : 'Markdown View'}
+          </button>
+          {showExitTour && (
             <button
-              onClick={handleExport}
-              className="px-2.5 py-1 text-sm font-medium border border-gray-300 rounded text-gray-700 bg-white hover:bg-gray-100"
+              onClick={onExitTour}
+              data-testid="topbar-exit-tour"
+              className="rounded-full bg-red-600 px-2.5 py-0.5 text-sm font-semibold text-white shadow-sm hover:bg-red-700 whitespace-nowrap"
             >
-              Export tour ↓
+              Exit tour
             </button>
-          </div>
-        )}
+          )}
+        </>
+      )}
 
-
-      </div>
+      {/* No group and no auto margin here: the row wraps like words in a sentence, each
+          pill on its own where the line runs out, so the exports and the header's own
+          buttons (children) are plain siblings of the controls. */}
+      {activeTourId ? (
+        <button onClick={handleExport} className={PILL}>
+          Export tour ↓
+        </button>
+      ) : (
+        <button onClick={handleExportFullMap} className={PILL}>
+          Export full map ↓
+        </button>
+      )}
+      {!activeTourId && (
+        <button
+          onClick={handleDownloadBackup}
+          title="Save a copy of your team's whole map (waypoints, edges and tours) to your computer"
+          className={PILL}
+        >
+          Download backup ↓
+        </button>
+      )}
+      {children}
 
       {editor.open && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/30">
