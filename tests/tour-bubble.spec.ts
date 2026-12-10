@@ -123,19 +123,16 @@ test('the bubble hides while the tour is suspended and comes back on Resume', as
   await expect(bubble).toContainText('Words for the first stop.');
 });
 
-test('the view toggle keeps the bubble on the current stop; the top bar\'s Exit tour removes it', async ({ page, request }) => {
+test('the bubble\'s top row is the stop count alone; the top bar\'s Exit tour removes it', async ({ page, request }) => {
   await makeTour(request);
   await page.goto('/');
   await page.getByLabel('Tour:').selectOption({ label: tourName });
   const bubble = page.getByTestId('tour-bubble');
   await expect(bubble).toContainText('Stop 1 of 3');
-  // Whole tour is the default view (tests/tour-overview.spec.ts); the toggle
-  // offers the other one each time, and the bubble stays on the stop.
-  await bubble.getByRole('button', { name: 'Follow the stop' }).click();
-  await expect(bubble.getByRole('button', { name: 'Whole tour' })).toBeVisible();
-  await expect(bubble).toContainText('Stop 1 of 3');
-  await bubble.getByRole('button', { name: 'Whole tour' }).click();
-  await expect(bubble.getByRole('button', { name: 'Follow the stop' })).toBeVisible();
+  // The whole tour is the only view (tests/tour-overview.spec.ts); the
+  // Dec 9 view toggle is gone.
+  await expect(bubble.getByRole('button', { name: 'Follow the stop' })).toHaveCount(0);
+  await expect(bubble.getByRole('button', { name: 'Whole tour' })).toHaveCount(0);
   await page.getByTestId('topbar-exit-tour').click();
   await expect(bubble).toHaveCount(0);
   await expect(page.getByLabel('Tour:')).toHaveValue('');

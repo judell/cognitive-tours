@@ -84,20 +84,6 @@ function storedLinkLabelSize(): number {
   return LINK_LABEL_SIZES.includes(n) ? n : LINK_LABEL_SIZES[0];
 }
 
-/**
- * How the camera treats a tour, remembered per browser. `whole` (the
- * default): the tour's stops are fitted once when the tour is selected and
- * the map then holds still; a step pans only if the new stop is out of view,
- * and only as far as brings it in. `follow`: the camera centres each stop at
- * a readable zoom (the Oct 20 behaviour, with the Dec 7 lift for the bubble).
- */
-export type TourView = 'whole' | 'follow';
-export const TOUR_VIEW_KEY = 'cognitiveTours.tourView';
-function storedTourView(): TourView {
-  if (typeof window === 'undefined') return 'whole';
-  return window.localStorage.getItem(TOUR_VIEW_KEY) === 'follow' ? 'follow' : 'whole';
-}
-
 // The tour's path on the map. The bridge (current stop → next) is drawn in
 // the narrative's amber, so the bubble's bridge sentence and the line it is
 // about match; a guide is a view-only dotted line where two consecutive
@@ -263,7 +249,7 @@ export interface TourBubble {
  * NodeToolbar), so it's readable at any zoom. Amber with the tour author's
  * words; plain grey, pointing to the panel, when the stop has none.
  */
-function StopBubble({ bubble, view, onToggleView }: { bubble: TourBubble; view: TourView; onToggleView: () => void }) {
+function StopBubble({ bubble }: { bubble: TourBubble }) {
   const { narrative, nextLabel } = bubble;
   const spoken = narrative.length > 0;
   const tone = spoken
@@ -283,21 +269,10 @@ function StopBubble({ bubble, view, onToggleView }: { bubble: TourBubble; view: 
           className={`absolute left-1/2 -top-[9px] -translate-x-1/2 w-4 h-4 rotate-45 border-l-2 border-t-2 ${tone}`}
         />
         <div className={`relative w-[400px] max-w-[80vw] rounded-xl border-2 shadow-lg px-4 py-3 ${tone}`}>
-          <div className="mb-2 flex items-center justify-between gap-2 text-sm">
+          <div className="mb-2 flex items-center text-sm">
             <span className="font-medium tabular-nums opacity-80">
               Stop {bubble.stepNumber} of {bubble.stepCount}
             </span>
-            {/* The two tour views (TourView). Whole tour is the default; the
-                choice is remembered per browser. */}
-            <button
-              onClick={onToggleView}
-              data-testid="tour-view-toggle"
-              data-view={view}
-              title={view === 'whole' ? 'Centre each stop as you step' : 'Keep the whole tour in view as you step'}
-              className="px-2 py-0.5 font-medium border border-gray-300 bg-white rounded-md hover:bg-gray-100 text-gray-700"
-            >
-              {view === 'whole' ? 'Follow the stop' : 'Whole tour'}
-            </button>
           </div>
           {spoken ? (
             <p
@@ -574,17 +549,6 @@ function Graph({
     [matchIds, matchIndex, searchQuery, onSelectWaypoint]
   );
 
-  // Which tour view this browser uses (TourView); read once on mount, like
-  // the link label size: the graph only renders client-side.
-  const [tourView, setTourView] = useState<TourView>(() => storedTourView());
-  const toggleTourView = useCallback(() => {
-    setTourView(v => {
-      const next: TourView = v === 'whole' ? 'follow' : 'whole';
-      window.localStorage.setItem(TOUR_VIEW_KEY, next);
-      return next;
-    });
-  }, []);
-
   const nodes: Node[] = useMemo(
     () =>
       waypoints
@@ -595,12 +559,11 @@ function Graph({
           const isCurrentStop = inTour && w.id === selectedWaypointId;
           const isCurrentMatch = w.id === currentMatchId;
           // Spotlight: the current stop (or match) leads, other stops (or
-          // matches) recede, and everything else fades furthest. In the
-          // whole-tour view the stops already visited stay at full strength
-          // (the trail), stops not yet reached sit at 60%.
+          // matches) recede, and everything else fades furthest. Stops
+          // already visited stay at full strength (the trail), stops not yet
+          // reached sit at 60%.
           const stopIndex = activeTourWaypointIds.indexOf(w.id);
-          const stopOpacity =
-            stopIndex < 0 ? 0.2 : tourView === 'follow' ? 0.85 : stopIndex < tourStepIndex ? undefined : 0.6;
+          const stopOpacity = stopIndex < 0 ? 0.2 : stopIndex < tourStepIndex ? undefined : 0.6;
           const opacity = searching
             ? isCurrentMatch ? undefined : matchIds.includes(w.id) ? 0.85 : 0.2
             : !inTour || isCurrentStop
@@ -623,7 +586,7 @@ function Graph({
             style: opacity !== undefined ? { opacity } : undefined,
           };
         }),
-    [waypoints, selectedWaypointId, multiSelected, measured, activeTourWaypointIds, tourStepIndex, tourView, hiddenNodeIds, searching, currentMatchId, matchIds, isNewWaypoint, justCreatedIds]
+    [waypoints, selectedWaypointId, multiSelected, measured, activeTourWaypointIds, tourStepIndex, hiddenNodeIds, searching, currentMatchId, matchIds, isNewWaypoint, justCreatedIds]
   );
 
   // What the selection bar acts on: the box or ⌘-click selection plus the
@@ -655,14 +618,8 @@ function Graph({
   nodesRef.current = nodes;
 
   const tourKey = activeTourWaypointIds.join(',');
-  // The stop to follow: only in the follow view, when a tour is active and
-  // the selection is one of the tour's stops (a suspended tour selects other
-  // nodes). In the whole-tour view nothing is followed: the camera fits the
-  // tour once (below) and a step pans only if the stop is out of view.
-  const followStopId =
-    tourKey && tourView === 'follow' && selectedWaypointId && activeTourWaypointIds.includes(selectedWaypointId)
-      ? selectedWaypointId
-      : null;
+  // No stop is followed: the camera fits the tour once (below) and a step
+  // pans only if the stop is out of view (the effect after).
   const hasBubble = !!tourBubble;
   const bubbleStopId = tourBubble?.waypointId ?? null;
   // The camera reads the covered width through a ref: opening or collapsing
@@ -673,14 +630,9 @@ function Graph({
   }, [panelCovered]);
   // Clearing a search leaves the camera where the search put it.
   const searchHadFocusRef = useRef(false);
-  // In the whole-tour view, suspending the tour (a click on a waypoint that
-  // isn't the current stop, or on a link) leaves the camera alone: the map
-  // holds still. Resume still fits the tour. The follow view keeps its
-  // behaviour (a suspend there fits the tour, as it always did).
-  const tourViewRef = useRef(tourView);
-  useEffect(() => {
-    tourViewRef.current = tourView;
-  }, [tourView]);
+  // Suspending the tour (a click on a waypoint that isn't the current stop,
+  // or on a link) leaves the camera alone: the map holds still. Resume still
+  // fits the tour.
   const prevCameraRef = useRef({ tourKey: '', hasBubble: false });
 
   useEffect(() => {
@@ -691,10 +643,10 @@ function Graph({
       return;
     }
     searchHadFocusRef.current = !!currentMatchId;
-    if (!currentMatchId && tourKey && prev.tourKey === tourKey && prev.hasBubble && !hasBubble && tourViewRef.current === 'whole') {
+    if (!currentMatchId && tourKey && prev.tourKey === tourKey && prev.hasBubble && !hasBubble) {
       return;
     }
-    const focusId = currentMatchId ?? followStopId;
+    const focusId = currentMatchId;
     // Wait a couple of frames so the tour header (whose height varies with
     // description length, and disappears entirely in full-map mode) has
     // finished resizing the canvas before we measure it.
@@ -716,22 +668,19 @@ function Graph({
         if (width <= 0 || height === 0) return;
 
         if (focusId) {
-          // Center the current stop (or search match) at a readable zoom: zoom
-          // in to at least 1.0 if zoomed out, but don't push an already-close
-          // view further.
+          // Center the current search match at a readable zoom: zoom in to
+          // at least 1.0 if zoomed out, but don't push an already-close view
+          // further.
           const node = getInternalNode(focusId);
           if (node) {
             const { x, y } = node.internals.positionAbsolute;
             const w = node.measured.width ?? 0;
             const h = node.measured.height ?? 0;
             const zoom = Math.min(1.5, Math.max(1, getViewport().zoom));
-            // A tour stop sits above the middle, leaving room below for its
-            // speech bubble.
-            const lift = !currentMatchId && hasBubble ? (height * 0.2) / zoom : 0;
             // setCenter centres on the whole canvas; aim half the covered
-            // width to the right so the stop lands mid-way across the
+            // width to the right so the match lands mid-way across the
             // visible part.
-            setCenter(x + w / 2 + covered / (2 * zoom), y + h / 2 + lift, { zoom, duration: 400 });
+            setCenter(x + w / 2 + covered / (2 * zoom), y + h / 2, { zoom, duration: 400 });
             return;
           }
         }
@@ -760,10 +709,10 @@ function Graph({
       cancelAnimationFrame(raf1);
       cancelAnimationFrame(raf2);
     };
-  }, [tourKey, followStopId, currentMatchId, hasBubble, filterState, getNodesBounds, setViewport, setCenter, getInternalNode, getViewport]);
+  }, [tourKey, currentMatchId, hasBubble, filterState, getNodesBounds, setViewport, setCenter, getInternalNode, getViewport]);
 
-  // Whole-tour view, on a step (Next or Prev; not on selecting the tour or
-  // on Resume, which the fit above handles): the map holds still unless the
+  // On a step (Next or Prev; not on selecting the tour or on Resume, which
+  // the fit above handles): the map holds still unless the
   // new stop, with room for its bubble, is outside the visible part of the
   // canvas, in which case it pans the least distance that brings it in, at
   // the same zoom. A pan or zoom by hand is never undone by a step.
@@ -772,7 +721,7 @@ function Graph({
     const prev = lastStepRef.current;
     lastStepRef.current = { tourKey, stopId: bubbleStopId };
     const isStep = prev.tourKey === tourKey && prev.stopId !== null && bubbleStopId !== null && prev.stopId !== bubbleStopId;
-    if (!isStep || tourView !== 'whole' || searching) return;
+    if (!isStep || searching) return;
     const stopId = bubbleStopId;
     const frame = requestAnimationFrame(() => {
       const container = paneRef.current;
@@ -810,7 +759,7 @@ function Graph({
       setViewport({ x: tx + dx, y: ty + dy, zoom }, { duration: 400 });
     });
     return () => cancelAnimationFrame(frame);
-  }, [tourKey, bubbleStopId, tourView, searching, getInternalNode, getViewport, setViewport]);
+  }, [tourKey, bubbleStopId, searching, getInternalNode, getViewport, setViewport]);
 
   // Link label size (the Aa control in the corner). React Flow measures a
   // label's background only when the label text changes, so on a size change
@@ -1319,7 +1268,7 @@ function Graph({
           </Controls>
           <EdgeMarkerDefs size={linkSize.symbol} />
           {/* A search with matches takes over the tour's spotlight, and its bubble. */}
-          {tourBubble && !searching && <StopBubble bubble={tourBubble} view={tourView} onToggleView={toggleTourView} />}
+          {tourBubble && !searching && <StopBubble bubble={tourBubble} />}
           {/* Add Waypoint lives on the canvas too, so it stays reachable when
               the waypoint panel is collapsed (e.g. while a tour is selected). */}
           <div

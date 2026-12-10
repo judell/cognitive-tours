@@ -7,8 +7,8 @@ import { keepPositions } from './keep-positions';
 // out of view. Emphasis moves along the path: visited stops at full
 // strength, the walked links a heavier trail, the current → next link the
 // bridge in amber, a dotted guide where consecutive stops have no link.
-// "Follow the stop" is the Oct 20 camera, kept behind the bubble's toggle
-// and remembered per browser.
+// This is the only tour view: the Oct 20 follow-the-stop camera, kept
+// behind a toggle on Dec 9, was removed on Dec 10.
 
 keepPositions(test);
 
@@ -122,7 +122,8 @@ test('the whole tour stays in frame as you step; the path is drawn as trail, bri
   await page.getByLabel('Tour:').selectOption({ label: name });
   const bubble = page.getByTestId('tour-bubble');
   await expect(bubble).toContainText('Stop 1 of 3');
-  await expect(bubble.getByRole('button', { name: 'Follow the stop' })).toBeVisible();
+  // The bubble offers no view toggle.
+  await expect(bubble.getByRole('button', { name: 'Follow the stop' })).toHaveCount(0);
 
   // Selecting the tour fits every stop into the visible part of the map.
   await settled(page);
@@ -199,37 +200,23 @@ test('a step pans only when the stop is out of view, and only as far as needed; 
   expect(bubbleBox.x + bubbleBox.width).toBeLessThanOrEqual(area.right + 1);
 });
 
-test('Follow the stop centres each stop at a readable zoom and is remembered; Whole tour fits again', async ({ page, request }) => {
+test('a browser that once chose the follow view gets the whole tour like any other', async ({ page, request }) => {
   const labels = [`Ov F1 ${rand()}`, `Ov F2 ${rand()}`, `Ov F3 ${rand()}`];
   const ids = await addWaypoints(request, labels);
   const name = await addTour(request, ids);
 
+  // The Dec 9 preference key is no longer read.
+  await page.addInitScript(() => localStorage.setItem('cognitiveTours.tourView', 'follow'));
   await page.goto('/');
   await page.getByLabel('Tour:').selectOption({ label: name });
   const bubble = page.getByTestId('tour-bubble');
+  await expect(bubble).toContainText('Stop 1 of 3');
+  await expect(bubble.getByRole('button', { name: 'Whole tour' })).toHaveCount(0);
   await settled(page);
   expect((await camera(page))!.zoom).toBeLessThan(1);
-
-  // Follow: today's zoom-in on the stop (1.0 to 1.5).
-  await bubble.getByRole('button', { name: 'Follow the stop' }).click();
-  await expect(bubble.getByRole('button', { name: 'Whole tour' })).toBeVisible();
-  await expect.poll(async () => (await camera(page))!.zoom).toBeGreaterThanOrEqual(1);
-  // In follow view the other stops recede evenly, as before.
-  await expect(page.locator('.react-flow__node', { hasText: labels[2] })).toHaveAttribute('style', /opacity: 0\.85/);
-  expect(await page.evaluate(() => localStorage.getItem('cognitiveTours.tourView'))).toBe('follow');
-
-  // A reload keeps the follow view.
-  await page.reload();
-  await page.getByLabel('Tour:').selectOption({ label: name });
-  await expect(bubble.getByRole('button', { name: 'Whole tour' })).toBeVisible();
-  await expect.poll(async () => (await camera(page))!.zoom).toBeGreaterThanOrEqual(1);
-
-  // Back to the whole tour: every stop in frame again.
-  await bubble.getByRole('button', { name: 'Whole tour' }).click();
-  await expect(bubble.getByRole('button', { name: 'Follow the stop' })).toBeVisible();
-  await settled(page);
   for (const label of labels) expect(await inView(page, label), `${label} in view`).toBe(true);
-  expect(await page.evaluate(() => localStorage.getItem('cognitiveTours.tourView'))).toBe('whole');
+  // Unreached stops sit at 60%, the whole-tour emphasis.
+  await expect(page.locator('.react-flow__node', { hasText: labels[2] })).toHaveAttribute('style', /opacity: 0\.6/);
 });
 
 test('the tour header is one line: the name, and an eye that opens the description in a dialog', async ({ page, request }) => {

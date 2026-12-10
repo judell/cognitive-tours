@@ -1,5 +1,5 @@
 @AGENTS.md
-Last updated: December 9 2026
+Last updated: December 10 2026
 
 # CLAUDE.md — The Cognitive Bridge
 > This file is the cognitive layer — the bridge between intent (Spec Kit), 
@@ -94,9 +94,9 @@ create yourself repair your own cognitive debt. AI is a scaffold, not a substitu
   replaces "selecting a tour fits the whole tour" above: the whole-tour 
   fit is now the overview toggle. Since Dec 9 the focus (and every fit) 
   centres in the part of the map not under the floating panel; see "The 
-  panel floats over the map". **Since Dec 9 this is the alternative, 
-  "Follow the stop", not the default:** see "The whole tour stays in 
-  frame" below ✅
+  panel floats over the map". **Since Dec 9 this was the alternative, 
+  "Follow the stop", not the default, and on Dec 10 it was removed from 
+  this instance:** see "The whole tour stays in frame" below ✅
 - Tour title/description given their own non-overlapping row above the 
   graph ✅ (The header and tour bar became one row on Dec 9; this tour 
   title row stays, below it, during a tour. Since Dec 9 it is one line, 
@@ -609,15 +609,18 @@ create yourself repair your own cognitive debt. AI is a scaffold, not a substitu
   picture." Studio's agent, on the same screenshot: "Each stop is a 
   close-up with no establishing shot... The map holds still; only 
   emphasis moves." **This reverses two owner decisions for this 
-  instance**, Oct 20's camera-follows-the-stop and the Dec 7 centring, 
-  and keeps both behind the toggle, so the owner can see the two 
-  readings side by side; her maps are smaller than the pipeline where 
-  the close-ups broke down. **Two tour views**, remembered per browser 
-  (localStorage `cognitiveTours.tourView`, `whole` | `follow`, default 
-  `whole`; `TourView` in `WaypointGraph.tsx`, where the state now lives: 
-  the app no longer has `tourOverview`). The bubble's toggle reads 
-  **Follow the stop** in the whole-tour view and **Whole tour** in the 
-  follow view (it was Show whole tour / Back to stop). **Whole tour:** 
+  instance**, Oct 20's camera-follows-the-stop and the Dec 7 centring. 
+  On Dec 9 both were kept behind a toggle in the bubble (**Follow the 
+  stop** / **Whole tour**, remembered per browser in localStorage 
+  `cognitiveTours.tourView`), so the owner could see the two readings 
+  side by side; her maps are smaller than the pipeline where the 
+  close-ups broke down. **On Dec 10 the toggle and the follow view were 
+  removed** (Jon: "get rid of the follow the stop button"): the whole 
+  tour is the only view, the bubble's top row is **Stop N of M** alone, 
+  `TourView` and the localStorage key are gone from `WaypointGraph.tsx` 
+  (a browser that stored `follow` is simply not read), and the two 
+  readings now sit side by side only in git history (commit `68b761e` 
+  has both). The app no longer has `tourOverview`. **The whole tour:** 
   selecting a tour, and Resume, fit every stop once (the existing fit, 
   into the part of the map not under the panel, with the right padding 
   for a rightmost stop's bubble) and the map then holds still. Next and 
@@ -627,13 +630,13 @@ create yourself repair your own cognitive debt. AI is a scaffold, not a substitu
   visible part of the canvas; then it pans the least distance on each 
   axis that brings it in, at the same zoom, animated 400 ms. A pan or 
   zoom by hand is never undone by a step (a step that isn't out of view 
-  does nothing). **Follow the stop** is the Oct 20 behaviour, 
-  unchanged: each stop centred at zoom 1.0 to 1.5, lifted for the 
-  bubble, other stops at 85%. **Emphasis, in the whole-tour view:** the 
+  does nothing). (Until Dec 10, **Follow the stop** was the Oct 20 
+  behaviour, unchanged: each stop centred at zoom 1.0 to 1.5, lifted 
+  for the bubble, other stops at 85%.) **Emphasis:** the 
   current stop keeps its ring and 1.2× scale; stops already visited 
   stay at full strength (the trail); stops not yet reached sit at 60%; 
-  non-tour waypoints at 20% as before. **The path is drawn, in both 
-  views:** the link between each pair of consecutive stops walked so far 
+  non-tour waypoints at 20% as before. **The path is drawn:** the 
+  link between each pair of consecutive stops walked so far 
   (either way round) is the trail, class `ct-trail`, half again as 
   thick, with its label; the link from the current stop to the next is 
   the bridge, class `ct-bridge`, in the narrative's amber (`#d97706`, 
@@ -742,9 +745,9 @@ create yourself repair your own cognitive debt. AI is a scaffold, not a substitu
   instead; the top bar's Exit stays red). Hidden while the tour is suspended and while a search has 
   matches; it stays in Show whole tour. The camera's stop focus puts the 
   stop a fifth of the view above the middle, to leave room for it. 
-  (Since Dec 9 the toggle reads **Follow the stop** / **Whole tour**, 
-  whole tour is the default and the centring belongs to the follow view; 
-  see "The whole tour stays in frame".) 
+  (Since Dec 9 the whole tour is the default and the centring belonged 
+  to the follow view; since Dec 10 the toggle is gone and the top row 
+  is the stop count alone; see "The whole tour stays in frame".) 
   **The Tour Controls panel is gone:** the one right-hand panel 
   (`WaypointDetail.tsx`) is headed **About this waypoint** whenever it 
   shows one, stays open during a tour showing the current stop, in 
