@@ -1,5 +1,5 @@
 @AGENTS.md
-Last updated: December 7 2026
+Last updated: December 9 2026
 
 # CLAUDE.md — The Cognitive Bridge
 > This file is the cognitive layer — the bridge between intent (Spec Kit), 
@@ -374,6 +374,38 @@ create yourself repair your own cognitive debt. AI is a scaffold, not a substitu
   this") and chose deletes only for a first version; tour deletes and 
   undo for edits and moves are left for later. Covered by 
   `tests/undo.spec.ts` ✅
+
+- **Select several waypoints and delete them as one** (Dec 9; 
+  `WaypointGraph.tsx`, `CognitiveToursApp.tsx`). Shift+drag a box on 
+  the map, or ⌘/Ctrl-click to add one (React Flow's defaults; until now 
+  the box drew and then nothing stayed selected, because each node's 
+  selected flag came only from the panel's single selection). The 
+  panel's selected waypoint is always part of the batch, so everything 
+  highlighted is what the bar acts on. With two or more selected, a 
+  **selection bar** at the bottom of the canvas reads "N waypoints 
+  selected", with **Delete** and **Clear**. Delete asks first ("Delete 
+  N waypoints, their M links and their S stops in K tours?", Keep / 
+  Delete); tours themselves stay, even with no stops; if the current 
+  tour stop is in the batch the tour ends (a single delete of the 
+  current stop just moves the tour on). One undo entry for the batch: 
+  "Deleted N waypoints. Undo", or ⌘/Ctrl-Z, restoring waypoints first, 
+  then links (one between two deleted waypoints needs both back), then 
+  each tour's stops at their old indexes. Escape clears the selection 
+  (capture phase, so it never leaves a tour); so does a click on empty 
+  canvas or on a waypoint outside the group. React Flow covers a 
+  multi-selection with a drag rectangle, so the group moves together 
+  (every position saves) and a click on a waypoint *inside* it lands 
+  on the rectangle, not the waypoint. **Also fixed on the way:** the 
+  graph rebuilds its node list from the waypoints on every change, and 
+  a node without `measured` makes React Flow forget that node's size 
+  until it re-measures; WebKit (Bram's app pane) didn't, so a box 
+  selected every waypoint there and dragging logged "node is not 
+  initialized". The graph now keeps each node's measured size (from 
+  React Flow's `dimensions` changes) and passes it back. Verified in 
+  Chromium and WebKit. Asked for while clearing a 15-waypoint 
+  first-tours draft from a Bram Studio map ("the user innovation 
+  toolkit angle. I want that feature."). Not included: bulk edit, bulk 
+  tour deletion. Covered by `tests/batch-delete.spec.ts` ✅
 
 - **"New to you only" in the filter panel** (Nov 10; `TourBar.tsx`). 
   A checkbox at the top of the panel, "New to you only (N)", shows 
@@ -765,7 +797,8 @@ create yourself repair your own cognitive debt. AI is a scaffold, not a substitu
 - **Vercel Git connection can silently disconnect.** If pushes stop triggering deploys (commits show on `origin/main` via `git log`, but nothing new appears in Vercel's Deployments tab), check Project Settings → Git in Vercel. It may show "Connect Git" instead of a connected repo. Fix: reconnect via "Adjust GitHub App Permissions" if the repo isn't listed, then "Connect."
 - **Undo for deletes only, and no multi-user conflict protection** — 
   since Nov 10, deleting a waypoint or a link can be undone (Undo toast 
-  or Ctrl/⌘-Z, this page view only), but edits, moves and tour deletes 
+  or Ctrl/⌘-Z, this page view only; since Dec 9 a batch delete from the 
+  selection bar too, as one entry), but edits, moves and tour deletes 
   can't, and there is no locking. With multiple users, concurrent edits 
   can overwrite each other silently. Back up /api/data before 
   collaborative sessions.

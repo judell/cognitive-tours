@@ -171,6 +171,10 @@ interface WaypointGraphProps {
   onConnect: (connection: { source: string; target: string; label?: string }) => void;
   onDeleteEdge: (id: string) => void;
   onDeleteWaypoint: (id: string) => void;
+  /** The selection bar's Delete: several waypoints as one action, undone as one. */
+  onDeleteWaypoints: (ids: string[]) => void;
+  /** How many tour stops, in how many tours, these waypoints have (for the confirm). */
+  countTourStops: (ids: string[]) => { stops: number; tours: number };
   onNodePositionChange: (id: string, position: { x: number; y: number }) => void;
   onAddWaypointClick: () => void;
   filterState: FilterState;
@@ -213,6 +217,8 @@ function Graph({
   onEditWaypoint,
   onConnect,
   onDeleteEdge,
+  onDeleteWaypoints,
+  countTourStops,
   onNodePositionChange,
   onAddWaypointClick,
   filterState,
@@ -232,6 +238,17 @@ function Graph({
   tourBubble,
 }: WaypointGraphProps) {
   const [selectedEdgeId, setSelectedEdgeId] = useState<string | null>(null);
+  // Several waypoints at once: Shift+drag a box, or ⌘/Ctrl-click to add one
+  // (React Flow's defaults). The panel's single selection is always part of
+  // it, so everything highlighted is what the selection bar acts on.
+  const [multiSelected, setMultiSelected] = useState<Set<string>>(() => new Set());
+  const [confirmingDelete, setConfirmingDelete] = useState(false);
+  // Each node's measured size, fed back into the node list below. The list
+  // is rebuilt from the waypoints on every change, and React Flow takes a
+  // node without `measured` as not yet measured: it then has no size for
+  // dragging (its "node is not initialized" warning) or for the selection
+  // box, which in WebKit (Bram's pane) made a box select every waypoint.
+  const [measured, setMeasured] = useState<Map<string, { width: number; height: number }>>(() => new Map());
   const { getNodesBounds, setViewport, setCenter, getInternalNode, getViewport, screenToFlowPosition, getNodes } = useReactFlow();
   const paneRef = useRef<HTMLDivElement>(null);
   const controlsRef = useRef<HTMLDivElement>(null);
@@ -378,14 +395,40 @@ function Graph({
               isCurrentMatch,
               isNew: (isNewWaypoint?.(w) ?? false) || !!justCreatedIds?.includes(w.id),
             },
-            selected: w.id === selectedWaypointId,
+            selected: multiSelected.has(w.id) || w.id === selectedWaypointId,
+            measured: measured.get(w.id),
             // Draw the enlarged current stop above neighbours it grows into.
             zIndex: isCurrentStop || isCurrentMatch ? 1000 : undefined,
             style: opacity !== undefined ? { opacity } : undefined,
           };
         }),
-    [waypoints, selectedWaypointId, activeTourWaypointIds, hiddenNodeIds, searching, currentMatchId, matchIds, isNewWaypoint, justCreatedIds]
+    [waypoints, selectedWaypointId, multiSelected, measured, activeTourWaypointIds, hiddenNodeIds, searching, currentMatchId, matchIds, isNewWaypoint, justCreatedIds]
   );
+
+  // What the selection bar acts on: the box or ⌘-click selection plus the
+  // panel's selected waypoint, visible ones only.
+  const batchIds = useMemo(() => {
+    const ids = new Set(multiSelected);
+    if (selectedWaypointId) ids.add(selectedWaypointId);
+    return [...ids].filter(id => !hiddenNodeIds.has(id) && waypoints.some(w => w.id === id));
+  }, [multiSelected, selectedWaypointId, hiddenNodeIds, waypoints]);
+  const clearBatch = useCallback(() => {
+    setMultiSelected(new Set());
+    setConfirmingDelete(false);
+  }, []);
+
+  // Escape clears a multi-selection before anything else sees it (capture
+  // phase, so the app's Escape never ends a tour because of it).
+  useEffect(() => {
+    if (batchIds.length < 2) return;
+    const handler = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      e.stopPropagation();
+      clearBatch();
+    };
+    window.addEventListener('keydown', handler, true);
+    return () => window.removeEventListener('keydown', handler, true);
+  }, [batchIds.length, clearBatch]);
 
   const nodesRef = useRef(nodes);
   nodesRef.current = nodes;
@@ -565,6 +608,32 @@ function Graph({
 
   const onNodesChange = useCallback(
     (changes: NodeChange[]) => {
+      const sizes = changes.filter(c => c.type === 'dimensions' && c.dimensions);
+      if (sizes.length > 0) {
+        setMeasured(prev => {
+          let next: typeof prev | null = null;
+          for (const c of sizes) {
+            if (c.type !== 'dimensions' || !c.dimensions) continue;
+            const was = prev.get(c.id);
+            if (was && was.width === c.dimensions.width && was.height === c.dimensions.height) continue;
+            (next ??= new Map(prev)).set(c.id, { width: c.dimensions.width, height: c.dimensions.height });
+          }
+          return next ?? prev;
+        });
+      }
+      const selects = changes.filter(c => c.type === 'select');
+      if (selects.length > 0) {
+        setMultiSelected(prev => {
+          const next = new Set(prev);
+          for (const c of selects) {
+            if (c.type !== 'select') continue;
+            if (c.selected) next.add(c.id);
+            else next.delete(c.id);
+          }
+          return next;
+        });
+        setConfirmingDelete(false);
+      }
       changes.forEach(change => {
         if (change.type === 'position' && change.position) {
           onNodePositionChange(change.id, change.position);
@@ -753,6 +822,69 @@ function Graph({
               </div>
             )}
           </div>
+          {batchIds.length >= 2 && (
+            <div
+              data-testid="selection-bar"
+              role="toolbar"
+              aria-label="Selected waypoints"
+              className="absolute bottom-6 left-1/2 -translate-x-1/2 z-10 flex items-center gap-3 rounded-lg bg-white border border-gray-300 px-4 py-2 text-sm shadow-lg"
+            >
+              <span className="font-medium text-gray-800">{batchIds.length} waypoints selected</span>
+              <button
+                onClick={() => setConfirmingDelete(true)}
+                className="px-3 py-1 border border-red-300 text-red-600 rounded hover:bg-red-50"
+              >
+                Delete
+              </button>
+              <button onClick={clearBatch} className="px-3 py-1 border rounded hover:bg-gray-50">
+                Clear
+              </button>
+            </div>
+          )}
+          {confirmingDelete && batchIds.length >= 2 && (() => {
+            const n = batchIds.length;
+            const idSet = new Set(batchIds);
+            const links = edges.filter(e => idSet.has(e.source) || idSet.has(e.target)).length;
+            const { stops, tours } = countTourStops(batchIds);
+            const parts = [`${n} waypoints`];
+            if (links > 0) parts.push(`their ${links} link${links === 1 ? '' : 's'}`);
+            if (stops > 0) parts.push(`their ${stops} stop${stops === 1 ? '' : 's'} in ${tours} tour${tours === 1 ? '' : 's'}`);
+            const question =
+              parts.length === 1 ? `Delete ${parts[0]}?` : `Delete ${parts.slice(0, -1).join(', ')} and ${parts.at(-1)}?`;
+            return (
+              <div className="absolute inset-0 z-20 flex items-center justify-center bg-black/20">
+                <div
+                  role="alertdialog"
+                  aria-labelledby="batch-delete-question"
+                  className="bg-white rounded-xl shadow-xl p-5 flex flex-col gap-4 max-w-sm"
+                >
+                  <p id="batch-delete-question" className="text-sm text-gray-800">
+                    {question}
+                    {stops > 0 && <span className="block mt-1 text-gray-500">The tours themselves stay.</span>}
+                    <span className="block mt-1 text-gray-500">You can undo this for a while afterwards.</span>
+                  </p>
+                  <div className="flex gap-2 justify-end">
+                    <button
+                      autoFocus
+                      onClick={() => setConfirmingDelete(false)}
+                      className="px-4 py-1.5 text-sm border rounded hover:bg-gray-50"
+                    >
+                      Keep
+                    </button>
+                    <button
+                      onClick={() => {
+                        onDeleteWaypoints(batchIds);
+                        clearBatch();
+                      }}
+                      className="px-4 py-1.5 text-sm bg-red-600 text-white rounded hover:bg-red-700"
+                    >
+                      Delete
+                    </button>
+                  </div>
+                </div>
+              </div>
+            );
+          })()}
           {pendingConnection && (
             <div className="absolute inset-0 z-20 flex items-center justify-center bg-black/20">
               <div className="bg-white rounded-xl shadow-xl p-5 flex flex-col gap-3 w-72">

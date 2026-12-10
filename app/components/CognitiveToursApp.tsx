@@ -36,15 +36,36 @@ type UndoEntry =
       stops: { tourId: string; tourName: string; index: number; stop: TourStop }[];
       saved: Promise<boolean>;
     }
+  // A batch delete (the selection bar): one entry, undone as one.
+  | {
+      kind: 'waypoints';
+      key: number;
+      waypoints: Waypoint[];
+      edges: WaypointEdge[];
+      stops: { tourId: string; tourName: string; index: number; stop: TourStop }[];
+      saved: Promise<boolean>;
+    }
   | { kind: 'edge'; key: number; edge: WaypointEdge; from: string; to: string; saved: Promise<boolean> };
 
 const UNDO_LIMIT = 20;
 const UNDO_TOAST_MS = 10_000;
 
 function undoMessage(entry: UndoEntry): string {
+  if (entry.kind === 'waypoints') return `Deleted ${entry.waypoints.length} waypoints.`;
   return entry.kind === 'waypoint'
     ? `Deleted ${entry.waypoint.label}.`
     : `Deleted link ${entry.from} → ${entry.to}.`;
+}
+
+type StopEntry = { tourId: string; tourName: string; index: number; stop: TourStop };
+
+// Each deleted waypoint's stop in each tour, with its old index, for undo.
+function stopsOf(tours: Tour[], ids: Set<string>): StopEntry[] {
+  return tours.flatMap(t =>
+    t.stops.flatMap((stop, index) =>
+      ids.has(stop.waypointId) ? [{ tourId: t.id, tourName: t.name, index, stop }] : [],
+    ),
+  );
 }
 
 // Ctrl/⌘-Z belongs to text undo while you're typing.
@@ -298,7 +319,11 @@ export default function CognitiveToursApp() {
         setActiveTourId(prev => (prev && !data.tours.some(t => t.id === prev) ? null : prev));
         // A delete someone undid or redid elsewhere: don't let undo duplicate it.
         undoStackRef.current = undoStackRef.current.filter(e =>
-          e.kind === 'waypoint' ? !waypointIds.has(e.waypoint.id) : !edgeIds.has(e.edge.id),
+          e.kind === 'waypoint'
+            ? !waypointIds.has(e.waypoint.id)
+            : e.kind === 'waypoints'
+              ? !e.waypoints.some(w => waypointIds.has(w.id))
+              : !edgeIds.has(e.edge.id),
         );
       } catch {
         // Offline or a hiccup: keep what's shown; the next return tries again.
@@ -476,15 +501,73 @@ export default function CognitiveToursApp() {
           key: undoKey,
           waypoint: deleted,
           edges: removedEdges,
-          stops: tours.flatMap(t => {
-            const index = t.stops.findIndex(s => s.waypointId === id);
-            return index < 0 ? [] : [{ tourId: t.id, tourName: t.name, index, stop: t.stops[index] }];
-          }),
+          stops: stopsOf(tours, new Set([id])),
           saved,
         });
       }
     },
     [waypoints, edges, tours, clearErrorAfterDelay, pushUndo, dropUndo],
+  );
+
+  // Batch delete (the selection bar): the selected waypoints, every link
+  // touching them and their stops in every tour, as one action with one undo
+  // entry. Tours themselves stay, even if left with no stops. If the current
+  // tour stop is among them, the tour ends.
+  const deleteWaypoints = useCallback(
+    (ids: string[]) => {
+      const idSet = new Set(ids);
+      const deleted = waypoints.filter(w => idSet.has(w.id));
+      if (deleted.length === 0) return;
+      const waypointSnapshot = waypoints;
+      const edgeSnapshot = edges;
+      const tourSnapshot = tours;
+      const removedEdges = edges.filter(e => idSet.has(e.source) || idSet.has(e.target));
+      const modifiedTours = tours
+        .filter(t => t.stops.some(s => idSet.has(s.waypointId)))
+        .map(t => ({ ...t, stops: t.stops.filter(s => !idSet.has(s.waypointId)) }));
+      const stops = stopsOf(tours, idSet);
+      const undoKey = ++undoKeyRef.current;
+
+      setWaypoints(prev => prev.filter(w => !idSet.has(w.id)));
+      setEdges(prev => prev.filter(e => !idSet.has(e.source) && !idSet.has(e.target)));
+      setTours(prev =>
+        prev.map(t =>
+          t.stops.some(s => idSet.has(s.waypointId))
+            ? { ...t, stops: t.stops.filter(s => !idSet.has(s.waypointId)) }
+            : t,
+        ),
+      );
+      setSelectedWaypointId(prev => (prev && idSet.has(prev) ? null : prev));
+      if (currentStopWaypointId && idSet.has(currentStopWaypointId)) setActiveTourId(null);
+
+      const saved = (async () => {
+        try {
+          await Promise.all(deleted.map(w => apiFetch(`/api/waypoints/${w.id}`, { method: 'DELETE' })));
+          await Promise.all(removedEdges.map(e => apiFetch(`/api/edges/${e.id}`, { method: 'DELETE' })));
+          await Promise.all(
+            modifiedTours.map(t =>
+              apiFetch(`/api/tours/${t.id}`, {
+                method: 'PUT',
+                headers: JSON_HEADERS,
+                body: JSON.stringify({ stops: t.stops }),
+              }),
+            ),
+          );
+          return true;
+        } catch {
+          setWaypoints(waypointSnapshot);
+          setEdges(edgeSnapshot);
+          setTours(tourSnapshot);
+          dropUndo(undoKey);
+          setErrorMessage('Failed to delete waypoints.');
+          clearErrorAfterDelay();
+          return false;
+        }
+      })();
+
+      pushUndo({ kind: 'waypoints', key: undoKey, waypoints: deleted, edges: removedEdges, stops, saved });
+    },
+    [waypoints, edges, tours, currentStopWaypointId, clearErrorAfterDelay, pushUndo, dropUndo],
   );
 
   // T022
@@ -668,6 +751,107 @@ export default function CognitiveToursApp() {
     [edges, waypoints, clearErrorAfterDelay],
   );
 
+  // Put back what a batch delete removed: the waypoints first (same ids),
+  // then the links (one between two deleted waypoints needs both back), then
+  // each tour's stops at their old indexes, ascending. Restores what it can
+  // and says what it couldn't.
+  const restoreWaypoints = useCallback(
+    (entry: Extract<UndoEntry, { kind: 'waypoints' }>) => {
+      const back = entry.waypoints.filter(w => !waypoints.some(x => x.id === w.id));
+      if (back.length === 0) return;
+      const backIds = new Set(back.map(w => w.id));
+      const present = new Set([...waypoints.map(w => w.id), ...backIds]);
+      const problems: string[] = [];
+
+      const linksBack = entry.edges.filter(
+        e => present.has(e.source) && present.has(e.target) && !edges.some(x => x.id === e.id),
+      );
+      const linksGone = entry.edges.length - linksBack.length;
+      if (linksGone > 0) problems.push(`${linksGone} link${linksGone === 1 ? '' : 's'}`);
+
+      // Each tour's new stop list, with every restored stop spliced in at its
+      // old index, lowest first.
+      const tourStops = Object.values(
+        entry.stops.reduce<Record<string, StopEntry[]>>((acc, s) => {
+          (acc[s.tourId] ??= []).push(s);
+          return acc;
+        }, {}),
+      ).flatMap(group => {
+        const { tourId, tourName } = group[0];
+        const tour = tours.find(t => t.id === tourId);
+        if (!tour) {
+          problems.push(`stops in "${tourName}" (that tour is gone)`);
+          return [];
+        }
+        const stops = [...tour.stops];
+        for (const { index, stop } of [...group].sort((a, b) => a.index - b.index)) {
+          if (!backIds.has(stop.waypointId) || stops.some(s => s.waypointId === stop.waypointId)) continue;
+          stops.splice(Math.min(index, stops.length), 0, stop);
+        }
+        return stops.length === tour.stops.length ? [] : [{ tourId, tourName, stops }];
+      });
+
+      const removeStopsFrom = (tourIds: string[]) =>
+        setTours(prev =>
+          prev.map(t =>
+            tourIds.includes(t.id) ? { ...t, stops: t.stops.filter(s => !backIds.has(s.waypointId)) } : t,
+          ),
+        );
+
+      markWaypointsSeen([...backIds]);
+      markStopsSeen(tourStops.flatMap(ts => ts.stops.filter(s => backIds.has(s.waypointId)).map(s => stopKey(ts.tourId, s.waypointId))));
+      setWaypoints(prev => [...prev, ...back]);
+      setEdges(prev => [...prev, ...linksBack]);
+      setTours(prev =>
+        prev.map(t => {
+          const ts = tourStops.find(x => x.tourId === t.id);
+          return ts ? { ...t, stops: ts.stops } : t;
+        }),
+      );
+
+      void (async () => {
+        if (!(await entry.saved)) return;
+        const results = await Promise.allSettled(
+          back.map(w => apiFetch('/api/waypoints', { method: 'POST', headers: JSON_HEADERS, body: JSON.stringify(w) })),
+        );
+        const failed = new Set(back.filter((_, i) => results[i].status === 'rejected').map(w => w.id));
+        if (failed.size > 0) {
+          setWaypoints(prev => prev.filter(w => !failed.has(w.id)));
+          problems.push(`${failed.size} waypoint${failed.size === 1 ? '' : 's'}`);
+        }
+        const linksOk = linksBack.filter(e => !failed.has(e.source) && !failed.has(e.target));
+        setEdges(prev => prev.filter(e => !linksBack.includes(e) || linksOk.includes(e)));
+
+        const linkResults = await Promise.allSettled(
+          linksOk.map(e => apiFetch('/api/edges', { method: 'POST', headers: JSON_HEADERS, body: JSON.stringify(e) })),
+        );
+        const linksFailed = linksOk.filter((_, i) => linkResults[i].status === 'rejected');
+        if (linksFailed.length > 0) {
+          setEdges(prev => prev.filter(e => !linksFailed.some(l => l.id === e.id)));
+          problems.push(`${linksFailed.length} link${linksFailed.length === 1 ? '' : 's'}`);
+        }
+
+        const stopsOk = tourStops.map(ts => ({ ...ts, stops: ts.stops.filter(s => !failed.has(s.waypointId)) }));
+        const stopResults = await Promise.allSettled(
+          stopsOk.map(ts =>
+            apiFetch(`/api/tours/${ts.tourId}`, { method: 'PUT', headers: JSON_HEADERS, body: JSON.stringify({ stops: ts.stops }) }),
+          ),
+        );
+        const stopsFailed = stopsOk.filter((_, i) => stopResults[i].status === 'rejected');
+        if (stopsFailed.length > 0) {
+          removeStopsFrom(stopsFailed.map(ts => ts.tourId));
+          problems.push(...stopsFailed.map(ts => `stops in "${ts.tourName}"`));
+        }
+
+        if (problems.length > 0) {
+          setErrorMessage(`Restored ${back.length - failed.size} of ${back.length} waypoints, but not ${problems.join(', ')}.`);
+          clearErrorAfterDelay();
+        }
+      })();
+    },
+    [waypoints, edges, tours, markWaypointsSeen, markStopsSeen, clearErrorAfterDelay],
+  );
+
   // Undo the most recent delete still on the stack (toast button or Ctrl/⌘-Z).
   const undoLast = useCallback(() => {
     const entry = undoStackRef.current.at(-1);
@@ -675,8 +859,9 @@ export default function CognitiveToursApp() {
     undoStackRef.current = undoStackRef.current.slice(0, -1);
     setUndoToast(null);
     if (entry.kind === 'waypoint') restoreWaypoint(entry);
+    else if (entry.kind === 'waypoints') restoreWaypoints(entry);
     else restoreEdge(entry);
-  }, [restoreWaypoint, restoreEdge]);
+  }, [restoreWaypoint, restoreWaypoints, restoreEdge]);
 
   // T024
   const createTour = useCallback(
@@ -1030,6 +1215,15 @@ export default function CognitiveToursApp() {
               onConnect={addEdge}
               onDeleteEdge={deleteEdge}
               onDeleteWaypoint={deleteWaypoint}
+              onDeleteWaypoints={deleteWaypoints}
+              countTourStops={ids => {
+                const idSet = new Set(ids);
+                const withStops = tours.filter(t => t.stops.some(s => idSet.has(s.waypointId)));
+                return {
+                  stops: withStops.reduce((n, t) => n + t.stops.filter(s => idSet.has(s.waypointId)).length, 0),
+                  tours: withStops.length,
+                };
+              }}
               onNodePositionChange={onNodePositionChange}
               onAddWaypointClick={openCreateForm}
               filterState={filterState}
