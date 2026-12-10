@@ -9,7 +9,6 @@ import {
   ControlButton,
   Controls,
   Handle,
-  MarkerType,
   NodeToolbar,
   Position,
   useReactFlow,
@@ -58,14 +57,30 @@ const HANDLE_SPOTS: { id: HandleId; position: Position; style: React.CSSProperti
 ];
 const HANDLE_CLASS = '!bg-gray-400';
 
-// Link label sizes the Aa control cycles through (React Flow's default is
-// 10px), remembered per browser.
-const LINK_LABEL_SIZES = [10, 13, 16] as const;
+// The Aa control's three steps, remembered per browser as the label size
+// (React Flow's default label is 10px). The line's stroke and the end
+// symbols' size follow the same step, so bigger labels mean bigger symbols;
+// the first step is already half again the size the symbols were first drawn
+// at (12px on a 1px line), which read as tiny at the zoom a whole map needs.
+// (24/30/36 was tried first and read as too big: "one font size smaller".)
+const LINK_SIZE_STEPS = [
+  { label: 10, symbol: 18, stroke: 2 },
+  { label: 13, symbol: 24, stroke: 2.5 },
+  { label: 16, symbol: 30, stroke: 3 },
+] as const;
+type LinkSizeStep = (typeof LINK_SIZE_STEPS)[number];
+const LINK_LABEL_SIZES: readonly number[] = LINK_SIZE_STEPS.map(s => s.label);
 const LINK_LABEL_SIZE_KEY = 'cognitiveTours.linkLabelSize';
+function linkSizeStep(labelSize: number): LinkSizeStep {
+  return LINK_SIZE_STEPS.find(s => s.label === labelSize) ?? LINK_SIZE_STEPS[0];
+}
+function nextLinkLabelSize(labelSize: number): number {
+  return LINK_LABEL_SIZES[(LINK_LABEL_SIZES.indexOf(labelSize) + 1) % LINK_LABEL_SIZES.length];
+}
 function storedLinkLabelSize(): number {
   if (typeof window === 'undefined') return LINK_LABEL_SIZES[0];
   const n = Number(window.localStorage.getItem(LINK_LABEL_SIZE_KEY));
-  return (LINK_LABEL_SIZES as readonly number[]).includes(n) ? n : LINK_LABEL_SIZES[0];
+  return LINK_LABEL_SIZES.includes(n) ? n : LINK_LABEL_SIZES[0];
 }
 
 // Plain CSS for React Flow's own class names. Tailwind's arbitrary variants
@@ -120,19 +135,19 @@ const nodeTypes: NodeTypes = { waypointNode: WaypointNode as React.ComponentType
 
 // React Flow's default edge stroke; the end symbols are filled with it.
 const EDGE_STROKE = '#b1b1b7';
+const ARROW_MARKER_ID = 'ct-marker-arrow';
 const DIAMOND_MARKER_ID = 'ct-marker-diamond';
 const CIRCLE_MARKER_ID = 'ct-marker-circle';
 
 /**
- * The symbol at one end of a link. An arrow is React Flow's own closed
- * arrowhead; a diamond or circle names one of the <marker> definitions in
- * EdgeMarkerDefs (React Flow wraps a string in url('#…')). Unset: nothing,
+ * The symbol at one end of a link: the id of one of the <marker> definitions
+ * in EdgeMarkerDefs (React Flow wraps a string in url('#…')). Unset: nothing,
  * as every link drew until now.
  */
 function markerFor(kind: EdgeMarker | undefined): Edge['markerEnd'] {
   switch (kind) {
     case 'arrow':
-      return { type: MarkerType.ArrowClosed, color: EDGE_STROKE };
+      return ARROW_MARKER_ID;
     case 'diamond':
       return DIAMOND_MARKER_ID;
     case 'circle':
@@ -143,38 +158,37 @@ function markerFor(kind: EdgeMarker | undefined): Edge['markerEnd'] {
 }
 
 /**
- * The two custom end symbols, defined once inside the canvas. Each marker's
- * reference point is its outer tip, so the symbol sits on the line and
- * touches the waypoint, like the arrowhead; auto-start-reverse turns it
- * round at a link's start.
+ * The three end symbols, defined once inside the canvas and drawn at `size`
+ * px (the Aa step's symbol size; the viewBox stays 24 so the shapes scale).
+ * userSpaceOnUse: the size is in canvas px, whatever the line's width.
+ * Each marker's reference point is its outer tip, so the symbol sits on the
+ * line and touches the waypoint; auto-start-reverse turns it round at a
+ * link's start. The arrow is drawn here rather than with React Flow's own
+ * arrowhead, whose glyph fills only a quarter of its marker box: at the same
+ * box size it would be a third the size of the diamond. Its stroke is round
+ * and wider than the line at every step, so the line's end hides under the
+ * tip.
  */
-function EdgeMarkerDefs() {
+function EdgeMarkerDefs({ size }: { size: number }) {
+  const common = {
+    viewBox: '0 0 24 24',
+    markerWidth: size,
+    markerHeight: size,
+    markerUnits: 'userSpaceOnUse',
+    refY: 12,
+    orient: 'auto-start-reverse',
+  } as const;
   return (
     <svg aria-hidden="true" style={{ position: 'absolute', width: 0, height: 0 }}>
       <defs>
-        <marker
-          id={DIAMOND_MARKER_ID}
-          viewBox="0 0 12 12"
-          markerWidth="12"
-          markerHeight="12"
-          markerUnits="userSpaceOnUse"
-          refX="11"
-          refY="6"
-          orient="auto-start-reverse"
-        >
-          <path d="M6 1 L11 6 L6 11 L1 6 Z" fill={EDGE_STROKE} />
+        <marker id={ARROW_MARKER_ID} {...common} refX="21">
+          <path d="M5 5 L21 12 L5 19 Z" fill={EDGE_STROKE} stroke={EDGE_STROKE} strokeWidth="3" strokeLinejoin="round" />
         </marker>
-        <marker
-          id={CIRCLE_MARKER_ID}
-          viewBox="0 0 12 12"
-          markerWidth="12"
-          markerHeight="12"
-          markerUnits="userSpaceOnUse"
-          refX="10.5"
-          refY="6"
-          orient="auto-start-reverse"
-        >
-          <circle cx="6" cy="6" r="4.5" fill={EDGE_STROKE} />
+        <marker id={DIAMOND_MARKER_ID} {...common} refX="22">
+          <path d="M12 2 L22 12 L12 22 L2 12 Z" fill={EDGE_STROKE} />
+        </marker>
+        <marker id={CIRCLE_MARKER_ID} {...common} refX="21">
+          <circle cx="12" cy="12" r="9" fill={EDGE_STROKE} />
         </marker>
       </defs>
     </svg>
@@ -653,8 +667,9 @@ function Graph({
   // has loaded, so there is no server render to disagree with.
   const [linkLabelSize, setLinkLabelSize] = useState<number>(() => storedLinkLabelSize());
   const [relabelling, setRelabelling] = useState(false);
+  const linkSize = linkSizeStep(linkLabelSize);
   const cycleLinkLabelSize = useCallback(() => {
-    const next = LINK_LABEL_SIZES[(LINK_LABEL_SIZES.indexOf(linkLabelSize as 10 | 13 | 16) + 1) % LINK_LABEL_SIZES.length];
+    const next = nextLinkLabelSize(linkLabelSize);
     window.localStorage.setItem(LINK_LABEL_SIZE_KEY, String(next));
     setLinkLabelSize(next);
     setRelabelling(true);
@@ -685,10 +700,14 @@ function Graph({
             className: dimmed ? 'ct-dimmed' : undefined,
             markerStart: markerFor(e.startMarker),
             markerEnd: markerFor(e.endMarker),
-            style: e.lineStyle === 'dashed' ? { strokeDasharray: '6 4' } : undefined,
+            // The Aa step's stroke; dashes four strokes long, gaps two and a half.
+            style: {
+              strokeWidth: linkSize.stroke,
+              strokeDasharray: e.lineStyle === 'dashed' ? `${linkSize.stroke * 4} ${linkSize.stroke * 2.5}` : undefined,
+            },
           };
         }),
-    [edges, activeTourWaypointIds, selectedEdgeId, hiddenNodeIds, searching, matchIds, linkLabelSize, relabelling]
+    [edges, activeTourWaypointIds, selectedEdgeId, hiddenNodeIds, searching, matchIds, linkLabelSize, linkSize, relabelling]
   );
 
   const [pendingConnection, setPendingConnection] = useState<LinkEnds | null>(null);
@@ -1006,10 +1025,11 @@ function Graph({
         >
           <Background />
           <Controls>
-            {/* Link label size: 10 → 13 → 16 px and round again, remembered per browser. */}
+            {/* Link size: labels 10 → 13 → 16 px and round again, lines and
+                symbols with them, remembered per browser. */}
             <ControlButton
               onClick={cycleLinkLabelSize}
-              title={`Link labels: ${linkLabelSize}px. Click for ${LINK_LABEL_SIZES[(LINK_LABEL_SIZES.indexOf(linkLabelSize as 10 | 13 | 16) + 1) % LINK_LABEL_SIZES.length]}px`}
+              title={`Link labels ${linkLabelSize}px, symbols ${linkSize.symbol}px. Click for ${nextLinkLabelSize(linkLabelSize)}px labels`}
               aria-label="Link label size"
               data-testid="link-label-size"
               data-size={linkLabelSize}
@@ -1017,7 +1037,7 @@ function Graph({
               <span style={{ fontSize: 11, fontWeight: 700, lineHeight: 1 }}>Aa</span>
             </ControlButton>
           </Controls>
-          <EdgeMarkerDefs />
+          <EdgeMarkerDefs size={linkSize.symbol} />
           {/* A search with matches takes over the tour's spotlight, and its bubble. */}
           {tourBubble && !searching && <StopBubble bubble={tourBubble} />}
           {/* Add Waypoint lives on the canvas too, so it stays reachable when

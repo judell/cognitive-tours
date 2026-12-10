@@ -466,6 +466,17 @@ create yourself repair your own cognitive debt. AI is a scaffold, not a substitu
   background only when its text changes, so the labels are left out for 
   one frame on a size change and come back at the new size (Jon, Dec 9: 
   "a very concise affordance to increase the font of all the labels"). 
+  **Lines and symbols are bigger, and follow Aa** (Dec 9, 
+  `bigger-link-symbols`): every link is 2 px wide and the end symbols 
+  18 px, half again their first size (12 px on a 1 px line; Jon: "The 
+  arrows are so tiny as to be illegible, they need to be much bigger"; 
+  24/30/36 was tried first and, seen live, "should be font size smaller 
+  at each setting"), and the three Aa steps carry symbol sizes 18/24/30 
+  and strokes 2/2.5/3 from the same stored setting (`LINK_SIZE_STEPS`); dashes 
+  scale too (`8 5` at 2 px). The arrow is now our own `<marker>` like 
+  the diamond and circle (`userSpaceOnUse`, so the size is in canvas 
+  px): React Flow's arrowhead fills a quarter of its box, so at the 
+  same box it would be a third the diamond's size. 
   **Next's dev-tools badge is off** (`devIndicators: false` in 
   `next.config.ts`): the "N" button sat bottom-left on top of those 
   corner controls and swallowed their clicks ("I have no idea what this 
