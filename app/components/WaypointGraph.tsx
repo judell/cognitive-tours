@@ -335,7 +335,10 @@ interface WaypointGraphProps {
   onSearchChange: (q: string) => void;
   tourName?: string;
   tourDescription?: string;
-  panelCollapsed?: boolean;
+  /** Width in px of the map's right edge hidden under the floating waypoint
+   *  panel (or its collapse tab). The camera centres in the rest, and the
+   *  corner controls move left by this much. */
+  panelCovered?: number;
   /** While a tour is active: true fits every stop, false follows the current stop. */
   tourOverview?: boolean;
   /** Filled in by the graph: where a new waypoint should go, in map coordinates (null while the map isn't shown). */
@@ -381,7 +384,7 @@ function Graph({
   onSearchChange,
   tourName,
   tourDescription,
-  panelCollapsed,
+  panelCovered = 0,
   tourOverview = false,
   placementRef,
   isNewWaypoint,
@@ -594,6 +597,12 @@ function Graph({
       ? selectedWaypointId
       : null;
   const hasBubble = !!tourBubble;
+  // The camera reads the covered width through a ref: opening or collapsing
+  // the panel must leave the camera where it is, not re-fit.
+  const coveredRef = useRef(panelCovered);
+  useEffect(() => {
+    coveredRef.current = panelCovered;
+  }, [panelCovered]);
   // Clearing a search leaves the camera where the search put it.
   const searchHadFocusRef = useRef(false);
 
@@ -618,9 +627,11 @@ function Graph({
       raf2 = requestAnimationFrame(() => {
         const container = paneRef.current;
         if (!container) return;
-        const width = container.clientWidth;
+        // The part of the canvas not under the floating panel.
+        const covered = coveredRef.current;
+        const width = container.clientWidth - covered;
         const height = container.clientHeight;
-        if (width === 0 || height === 0) return;
+        if (width <= 0 || height === 0) return;
 
         if (focusId) {
           // Center the current stop (or search match) at a readable zoom: zoom
@@ -635,7 +646,10 @@ function Graph({
             // A tour stop sits above the middle, leaving room below for its
             // speech bubble.
             const lift = !currentMatchId && hasBubble ? (height * 0.2) / zoom : 0;
-            setCenter(x + w / 2, y + h / 2 + lift, { zoom, duration: 400 });
+            // setCenter centres on the whole canvas; aim half the covered
+            // width to the right so the stop lands mid-way across the
+            // visible part.
+            setCenter(x + w / 2 + covered / (2 * zoom), y + h / 2 + lift, { zoom, duration: 400 });
             return;
           }
         }
@@ -646,9 +660,15 @@ function Graph({
         const bounds = getNodesBounds(ids);
         if (bounds.width === 0 && bounds.height === 0) return;
 
+        // A tour's overview leaves room below the last row for a stop's
+        // bubble, and on the right for half of one (the 400 px bubble is
+        // centred under its stop), so a rightmost stop's bubble controls
+        // don't end up under the floating panel.
         const padding = tourKey
-          ? ({ top: '10%', bottom: '30%', left: '5%', right: '5%' } as const)
+          ? { top: '10%' as const, bottom: '30%' as const, left: '5%' as const, right: `${Math.max(width * 0.05, 216)}px` as const }
           : ({ top: '8%', bottom: '8%', left: '5%', right: '5%' } as const);
+        // Fitted into the visible width, measured from the canvas's left
+        // edge, so it's centred in the uncovered part.
         const viewport = getViewportForBounds(bounds, width, height, 0.05, 1.5, padding);
         setViewport(viewport, { duration: 400 });
       });
@@ -658,7 +678,7 @@ function Graph({
       cancelAnimationFrame(raf1);
       cancelAnimationFrame(raf2);
     };
-  }, [tourKey, followStopId, currentMatchId, hasBubble, filterState, panelCollapsed, getNodesBounds, setViewport, setCenter, getInternalNode, getViewport]);
+  }, [tourKey, followStopId, currentMatchId, hasBubble, filterState, getNodesBounds, setViewport, setCenter, getInternalNode, getViewport]);
 
   // Link label size (the Aa control in the corner). React Flow measures a
   // label's background only when the label text changes, so on a size change
@@ -812,15 +832,22 @@ function Graph({
         return;
       }
       if (!container || measured.length === 0) return;
+      // Centre in the part of the canvas not under the floating panel.
+      const covered = coveredRef.current;
+      const width = container.clientWidth - covered;
+      if (width <= 0) return;
       if (measured.length === 1) {
         const node = getInternalNode(measured[0])!;
         const { x, y } = node.internals.positionAbsolute;
         const zoom = Math.min(1.5, Math.max(1, getViewport().zoom));
-        setCenter(x + (node.measured.width ?? 0) / 2, y + (node.measured.height ?? 0) / 2, { zoom, duration: 400 });
+        setCenter(x + (node.measured.width ?? 0) / 2 + covered / (2 * zoom), y + (node.measured.height ?? 0) / 2, {
+          zoom,
+          duration: 400,
+        });
       } else {
         const bounds = getNodesBounds(measured);
         const pad = { top: '15%', bottom: '15%', left: '10%', right: '10%' } as const;
-        setViewport(getViewportForBounds(bounds, container.clientWidth, container.clientHeight, 0.05, 1.5, pad), { duration: 400 });
+        setViewport(getViewportForBounds(bounds, width, container.clientHeight, 0.05, 1.5, pad), { duration: 400 });
       }
     };
     frame = requestAnimationFrame(attempt);
@@ -948,7 +975,12 @@ function Graph({
   );
 
   const tourHeader = tourName && (
-    <div data-testid="tour-header" className="shrink-0 bg-white border-b border-gray-200 px-4 py-3 text-center">
+    <div
+      data-testid="tour-header"
+      className="shrink-0 bg-white border-b border-gray-200 px-4 py-3 text-center"
+      // Centred in the part of the row not under the floating panel.
+      style={panelCovered ? { paddingRight: panelCovered + 16 } : undefined}
+    >
       <h2 className="text-2xl font-bold text-gray-900">{tourName}</h2>
       {tourDescription?.trim() && (
         <p className="text-gray-600 mt-1">
@@ -1042,7 +1074,12 @@ function Graph({
           {tourBubble && !searching && <StopBubble bubble={tourBubble} />}
           {/* Add Waypoint lives on the canvas too, so it stays reachable when
               the waypoint panel is collapsed (e.g. while a tour is selected). */}
-          <div ref={controlsRef} className="absolute top-3 right-3 z-10 flex gap-2">
+          <div
+            ref={controlsRef}
+            className="absolute top-3 right-3 z-10 flex gap-2"
+            // Left of the floating panel, so + Add Waypoint and the search stay reachable.
+            style={panelCovered ? { right: panelCovered + 12 } : undefined}
+          >
             <button
               onClick={onAddWaypointClick}
               data-testid="canvas-add-waypoint"
@@ -1098,6 +1135,8 @@ function Graph({
               role="toolbar"
               aria-label="Selected waypoints"
               className="absolute bottom-6 left-1/2 -translate-x-1/2 z-10 flex items-center gap-3 rounded-lg bg-white border border-gray-300 px-4 py-2 text-sm shadow-lg"
+              // Centred in the part of the canvas not under the floating panel.
+              style={panelCovered ? { left: `calc((100% - ${panelCovered}px) / 2)` } : undefined}
             >
               <span className="font-medium text-gray-800">{batchIds.length} waypoints selected</span>
               <button
@@ -1122,7 +1161,7 @@ function Graph({
             const question =
               parts.length === 1 ? `Delete ${parts[0]}?` : `Delete ${parts.slice(0, -1).join(', ')} and ${parts.at(-1)}?`;
             return (
-              <div className="absolute inset-0 z-20 flex items-center justify-center bg-black/20">
+              <div className="absolute inset-0 z-20 flex items-center justify-center bg-black/20" style={panelCovered ? { right: panelCovered } : undefined}>
                 <div
                   role="alertdialog"
                   aria-labelledby="batch-delete-question"
@@ -1156,7 +1195,7 @@ function Graph({
             );
           })()}
           {pendingConnection && (
-            <div className="absolute inset-0 z-20 flex items-center justify-center bg-black/20">
+            <div className="absolute inset-0 z-20 flex items-center justify-center bg-black/20" style={panelCovered ? { right: panelCovered } : undefined}>
               <div className="bg-white rounded-xl shadow-xl p-5 flex flex-col gap-3 w-72">
                 <p className="text-sm font-medium text-gray-800">Add a label to this connection</p>
                 <input

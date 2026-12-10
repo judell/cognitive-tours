@@ -50,6 +50,10 @@ type UndoEntry =
 
 const UNDO_LIMIT = 20;
 const UNDO_TOAST_MS = 10_000;
+/** How much of the map's right edge the floating panel covers, in px: the
+ *  w-96 panel, or the w-8 "Waypoints «" tab when collapsed. The graph keeps
+ *  its camera and corner controls in the uncovered part. */
+const PANEL_COVERED = { open: 384, collapsed: 32 } as const;
 
 function undoMessage(entry: UndoEntry): string {
   if (entry.kind === 'waypoints') return `Deleted ${entry.waypoints.length} waypoints.`;
@@ -367,8 +371,11 @@ export default function CognitiveToursApp() {
       // The panel shows a waypoint or a link, never both; empty canvas clears both.
       setSelectedEdgeId(null);
       // Clicking a waypoint always shows it in the panel, even if the panel
-      // was collapsed.
-      if (id !== null) setPanelCollapsed(false);
+      // was collapsed. Clicking away (empty canvas) collapses it to its tab
+      // rather than showing the "Getting oriented" text (Jon, Dec 9: "When I
+      // click away from a box, I would like the waypoint panel to stay
+      // closed"); the tab opens it again.
+      setPanelCollapsed(id === null);
       // During a tour, clicking another node suspends the tour rather than
       // ending it (the bubble goes; the panel offers Resume tour), and
       // clicking the current stop again resumes it.
@@ -493,6 +500,9 @@ export default function CognitiveToursApp() {
         ),
       );
       setSelectedWaypointId(prev => (prev === id ? null : prev));
+      // Deleting what the panel showed closes the panel (in a tour the tour
+      // moves on to the next stop, which the panel then shows).
+      if (selectedWaypointId === id && !activeTour) setPanelCollapsed(true);
 
       const saved = (async () => {
         try {
@@ -530,7 +540,7 @@ export default function CognitiveToursApp() {
         });
       }
     },
-    [waypoints, edges, tours, clearErrorAfterDelay, pushUndo, dropUndo],
+    [waypoints, edges, tours, selectedWaypointId, activeTour, clearErrorAfterDelay, pushUndo, dropUndo],
   );
 
   // Batch delete (the selection bar): the selected waypoints, every link
@@ -562,6 +572,7 @@ export default function CognitiveToursApp() {
         ),
       );
       setSelectedWaypointId(prev => (prev && idSet.has(prev) ? null : prev));
+      if (selectedWaypointId && idSet.has(selectedWaypointId)) setPanelCollapsed(true);
       if (currentStopWaypointId && idSet.has(currentStopWaypointId)) setActiveTourId(null);
 
       const saved = (async () => {
@@ -591,7 +602,7 @@ export default function CognitiveToursApp() {
 
       pushUndo({ kind: 'waypoints', key: undoKey, waypoints: deleted, edges: removedEdges, stops, saved });
     },
-    [waypoints, edges, tours, currentStopWaypointId, clearErrorAfterDelay, pushUndo, dropUndo],
+    [waypoints, edges, tours, currentStopWaypointId, selectedWaypointId, clearErrorAfterDelay, pushUndo, dropUndo],
   );
 
   // Why a link can't have these ends: a self-loop, or a second link between
@@ -1097,11 +1108,35 @@ export default function CognitiveToursApp() {
       if (e.key !== 'Escape') return;
       if (form.open || tourEditorOpen || isTyping() || document.querySelector('[role="dialog"], [role="alertdialog"]')) return;
       e.stopPropagation();
-      guardPanelEdit(() => setSelectedEdgeId(null));
+      guardPanelEdit(() => {
+        setSelectedEdgeId(null);
+        // Outside a tour the panel closes (click-away); in a suspended tour
+        // it stays, offering Resume tour.
+        if (!activeTourId) setPanelCollapsed(true);
+      });
     };
     window.addEventListener('keydown', handler, true);
     return () => window.removeEventListener('keydown', handler, true);
-  }, [hasSelectedEdge, form.open, tourEditorOpen, guardPanelEdit]);
+  }, [hasSelectedEdge, activeTourId, form.open, tourEditorOpen, guardPanelEdit]);
+
+  // Outside a tour, Escape with a waypoint selected and nothing else to do
+  // clears it and closes the panel, like a click on empty canvas. Bubble
+  // phase on document, so the graph's capture-phase Escape (which clears a
+  // multi-selection and stops the event) wins when there is one.
+  const hasSelectedWaypoint = selectedWaypointId !== null;
+  useEffect(() => {
+    if (!hasSelectedWaypoint || hasSelectedEdge || activeTourId) return;
+    const handler = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      if (form.open || tourEditorOpen || isTyping() || document.querySelector('[role="dialog"], [role="alertdialog"]')) return;
+      guardPanelEdit(() => {
+        setSelectedWaypointId(null);
+        setPanelCollapsed(true);
+      });
+    };
+    document.addEventListener('keydown', handler);
+    return () => document.removeEventListener('keydown', handler);
+  }, [hasSelectedWaypoint, hasSelectedEdge, activeTourId, form.open, tourEditorOpen, guardPanelEdit]);
 
   // Ctrl/⌘-Z undoes the most recent delete, except while typing or with a
   // form, the tour editor, or a dialog (skills panel, Start here) open.
@@ -1339,8 +1374,12 @@ export default function CognitiveToursApp() {
           {errorMessage}
         </div>
       )}
-      <div className="flex flex-1 overflow-hidden">
-        <div data-start-here="map" className="flex-1 relative overflow-hidden">
+      {/* The map fills the row; the panel floats over its right edge (below),
+          so opening, collapsing or closing it never resizes the canvas. The
+          map area isolates its stacking context, so React Flow's own z-indexes
+          (node toolbars, the stop bubble) stay under the panel. */}
+      <div className="relative flex flex-1 overflow-hidden">
+        <div data-start-here="map" className="flex-1 relative overflow-hidden isolate">
           {showingMarkdown ? (
             <TourMarkdownView tour={activeTour} waypoints={waypoints} activeStepIndex={activeTourStep} />
           ) : (
@@ -1378,7 +1417,7 @@ export default function CognitiveToursApp() {
               onSearchChange={setSearchQuery}
               tourName={activeTour?.name}
               tourDescription={activeTour?.description}
-              panelCollapsed={panelCollapsed}
+              panelCovered={PANEL_COVERED[panelCollapsed ? 'collapsed' : 'open']}
               tourOverview={tourOverview}
               placementRef={placementRef}
               isNewWaypoint={isNewWaypoint}
@@ -1392,7 +1431,7 @@ export default function CognitiveToursApp() {
         </div>
         {!showingMarkdown && (
           panelCollapsed ? (
-            <div className="w-8 border-l border-gray-200 bg-white shrink-0 flex flex-col items-center pt-3">
+            <div className="absolute inset-y-0 right-0 z-10 w-8 border-l border-gray-200 bg-white shadow-[-4px_0_12px_rgba(0,0,0,0.08)] flex flex-col items-center pt-3">
               <button
                 onClick={() => setPanelCollapsed(false)}
                 title="Expand waypoint panel"
@@ -1402,7 +1441,10 @@ export default function CognitiveToursApp() {
               </button>
             </div>
           ) : (
-            <div data-testid="about-this-waypoint" className="w-96 border-l border-gray-200 bg-white overflow-hidden shrink-0">
+            <div
+              data-testid="about-this-waypoint"
+              className="absolute inset-y-0 right-0 z-10 w-96 border-l border-gray-200 bg-white shadow-[-4px_0_12px_rgba(0,0,0,0.08)] overflow-hidden"
+            >
               {selectedEdge ? (
                 <LinkDetail
                   // A fresh panel per link, so an in-place edit never carries over.

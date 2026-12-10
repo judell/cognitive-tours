@@ -88,9 +88,12 @@ test.describe('red halo on new waypoints and stops', () => {
     await page.reload();
 
     const pane = (await page.locator('.react-flow__pane').boundingBox())!;
+    // The panel floats over the map's right edge: the visible part ends at it.
+    const panel = await page.getByTestId('about-this-waypoint').boundingBox();
+    const visibleWidth = panel ? panel.x - pane.x : pane.width;
     const inView = async (label: string) => {
       const box = await page.locator('.react-flow__node', { hasText: label }).boundingBox();
-      return !!box && box.x >= pane.x && box.x + box.width <= pane.x + pane.width && box.y >= pane.y && box.y + box.height <= pane.y + pane.height;
+      return !!box && box.x >= pane.x && box.x + box.width <= pane.x + visibleWidth && box.y >= pane.y && box.y + box.height <= pane.y + pane.height;
     };
     // Fitted to the two: both in view, and far apart on screen (zoomed in
     // further than the whole map would be).
@@ -99,7 +102,7 @@ test.describe('red halo on new waypoints and stops', () => {
       const box = (await page.locator('.react-flow__node', { hasText: a }).boundingBox())!;
       const other = (await page.locator('.react-flow__node', { hasText: b }).boundingBox())!;
       return Math.abs(other.x - box.x);
-    }, { timeout: 5000 }).toBeGreaterThan(pane.width * 0.5);
+    }, { timeout: 5000 }).toBeGreaterThan(visibleWidth * 0.5);
   });
 
   test('"New to you only" in the filter panel shows just the haloed waypoints, and unticks itself', async ({ page, request }) => {

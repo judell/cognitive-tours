@@ -116,11 +116,15 @@ test.describe('create a waypoint', () => {
 
     const node = page.locator('.react-flow__node', { hasText: waypointLabel });
     await expect(node.locator('[data-new]')).toHaveAttribute('data-new', 'true');
-    // Centred: the map zooms to it (animated, so poll).
+    // Centred: the map zooms to it (animated, so poll). The panel floats over
+    // the map's right edge, so "centred" means mid-way across the part of
+    // the pane left of it.
     const pane = (await page.locator('.react-flow__pane').boundingBox())!;
+    const panel = (await page.getByTestId('about-this-waypoint').boundingBox())!;
+    const centreX = (pane.x + panel.x) / 2;
     await expect.poll(async () => {
       const b = (await node.boundingBox())!;
-      return Math.abs(b.x + b.width / 2 - (pane.x + pane.width / 2)) + Math.abs(b.y + b.height / 2 - (pane.y + pane.height / 2));
+      return Math.abs(b.x + b.width / 2 - centreX) + Math.abs(b.y + b.height / 2 - (pane.y + pane.height / 2));
     }, { timeout: 5000 }).toBeLessThan(40);
 
     // A click (selecting it) and opening the form don't clear the glow;
@@ -555,10 +559,14 @@ test.describe('tour stop focus', () => {
     const current = page.locator('[data-current-stop="true"]');
     await expect(current).toHaveCount(1);
 
+    // The panel floats over the map's right edge; the stop is centred in the
+    // part of the pane left of it.
+    const panel = page.getByTestId('about-this-waypoint');
     const centred = async () => {
       const p = (await pane.boundingBox())!;
       const n = (await current.boundingBox())!;
-      const dx = Math.abs(n.x + n.width / 2 - (p.x + p.width / 2)) / p.width;
+      const visible = ((await panel.boundingBox())?.x ?? p.x + p.width) - p.x;
+      const dx = Math.abs(n.x + n.width / 2 - (p.x + visible / 2)) / visible;
       // The stop sits a fifth of the pane above the middle, leaving room
       // below it for its speech bubble.
       const dy = Math.abs(n.y + n.height / 2 - (p.y + p.height * 0.3)) / p.height;
@@ -889,6 +897,8 @@ test.describe('full links as file paths', () => {
       await form.locator('select').selectOption('User Need');
       await form.getByPlaceholder(/MyComponent\.tsx/).fill(link);
       await form.getByRole('button', { name: 'Save' }).click();
+      // The map pans to the new waypoint; the next one is placed once it's still.
+      await mapSettled(page);
     }
 
     await page.getByText(labels[0]).click();

@@ -109,10 +109,11 @@ test.describe('link panel', () => {
     await expect(panel.getByTestId('link-label')).toHaveText('uses');
     await expect.poll(async () => (await getData(request)).edges.find(e => e.id === edgeId)?.label).toBe('uses');
 
-    // Escape with nothing being edited clears the link selection.
+    // Escape with nothing being edited clears the link selection and closes
+    // the panel to its tab (click-away keeps the panel closed).
     await page.keyboard.press('Escape');
     await expect(panel).toHaveCount(0);
-    await expect(page.getByRole('heading', { name: 'Waypoint panel' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Waypoints «' })).toBeVisible();
   });
 
   test('Reverse swaps the two ends on the server', async ({ page, request }) => {

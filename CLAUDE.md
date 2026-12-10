@@ -92,7 +92,9 @@ create yourself repair your own cognitive debt. AI is a scaffold, not a substitu
   tour" in Tour Controls switches to the fit-all-stops view ("Back to 
   stop" returns); stepping always returns to following. Note this 
   replaces "selecting a tour fits the whole tour" above: the whole-tour 
-  fit is now the overview toggle ✅
+  fit is now the overview toggle. Since Dec 9 the focus (and every fit) 
+  centres in the part of the map not under the floating panel; see "The 
+  panel floats over the map" ✅
 - Tour title/description given their own non-overlapping row above the 
   graph ✅ (The header and tour bar became one row on Dec 9; this tour 
   title row stays, below it, during a tour.)
@@ -545,6 +547,53 @@ create yourself repair your own cognitive debt. AI is a scaffold, not a substitu
   panel (still pops below its button, white) and its click-away, the 
   tour editor popup, Escape rules and every handler are unchanged. 
   Covered by `tests/basic.spec.ts` ("one-row header") ✅
+
+- **The panel floats over the map** (Dec 9; `CognitiveToursApp.tsx`, 
+  `WaypointGraph.tsx`). About this waypoint / About this link was a 
+  384 px column beside the map in the same flex row, so opening it took 
+  that width from the canvas: the map reflowed and the camera re-fitted 
+  on every click and collapse, and in a tour each step could shift the 
+  whole picture. Jon, Dec 9: "I don't like the waypoint panel popping 
+  open to the right and squishing the diagram", asking for a modal. 
+  **An overlay, not the modal he first asked for:** during a tour the 
+  panel shows each stop as you step, and in-place editing lives in it, so 
+  a dialog that covers the map and must be dismissed at every stop would 
+  get in the way of the two things the panel is for; the squish, not the 
+  panel, was the problem. Now the map fills the whole row at all times 
+  and the panel (same `w-96`, white, left border and shadow, `z-10` in 
+  the row) is positioned absolutely over the map's right edge, full 
+  height of the map area; the collapsed **Waypoints «** tab (2 rem) 
+  floats the same way. The map area is `isolate`, so React Flow's own 
+  z-indexes (the stop bubble, node toolbars) stay under the panel, and 
+  the `fixed z-40/z-50` modals stay above it. Opening, closing or 
+  collapsing never changes the canvas's size, and never re-fits the 
+  camera. **The camera treats the covered strip as covered** 
+  (`panelCovered` prop, 384 open / 32 collapsed, read through a ref so a 
+  toggle leaves the camera where it is): every fit uses the visible 
+  width, measured from the canvas's left edge, and stop, search and 
+  new-waypoint focus aim `covered / (2 × zoom)` to the right of the 
+  target so it lands mid-way across the uncovered part; the "fifth above 
+  the middle" rule for the bubble is unchanged, and Show whole tour pads 
+  the right by at least half a bubble (216 px) so a rightmost stop's 
+  bubble controls aren't under the panel. The top-right **+ Add 
+  Waypoint** and search box, the bottom-centre selection bar, the two 
+  delete-confirmation overlays and the tour title row's centring all 
+  shift left by the covered width. No dimming: the panel is opaque and 
+  simply hides the strip under it. **Clicking away closes it** (Jon, 
+  Dec 9: "When I click away from a box, I would like the waypoint panel 
+  to stay closed, not to show me the introductory pane"): a click on 
+  empty canvas, Escape with a link or a waypoint selected outside a tour 
+  (in a tour Escape still exits the tour, and clearing a link there keeps 
+  the panel with its Resume tour), and 
+  deleting the selected waypoint (outside a tour; in a tour the next stop 
+  takes its place) all collapse the panel to its **Waypoints «** tab 
+  instead of showing the "Getting oriented" text, which is still there 
+  when you click the tab with nothing selected; the first load still 
+  opens on it. Selecting a waypoint or link, and switching tours, expand 
+  the panel as before. Panel content, in-place editing, collapse, the 
+  link panel and the markdown view (which still replaces the map) are 
+  otherwise unchanged. Covered by `tests/floating-panel.spec.ts` and 
+  `tests/link-panel.spec.ts` ✅
 
 - **"New to you only" in the filter panel** (Nov 10; `TourBar.tsx`). 
   A checkbox at the top of the panel, "New to you only (N)", shows 

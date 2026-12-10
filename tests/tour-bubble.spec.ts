@@ -152,7 +152,19 @@ test('clicking the current stop shows it in the panel, and resumes a suspended t
   await expect(bubble).toBeVisible();
 
   // Suspend by clicking a waypoint outside the tour, then click the stop again.
-  const other = page.locator('.react-flow__node').filter({ hasNotText: a.label }).filter({ hasNotText: b.label }).filter({ hasNotText: c.label }).first();
+  // The panel floats over the map's right edge, so pick one in view and
+  // left of it (a forced click on a covered node would land on the panel).
+  const others = page.locator('.react-flow__node').filter({ hasNotText: a.label }).filter({ hasNotText: b.label }).filter({ hasNotText: c.label });
+  const pane = (await page.locator('.react-flow__pane').boundingBox())!;
+  const panelBox = (await panel.boundingBox())!;
+  let other = others.first();
+  for (const candidate of await others.all()) {
+    const box = await candidate.boundingBox();
+    if (box && box.x >= pane.x && box.x + box.width <= panelBox.x && box.y >= pane.y && box.y + box.height <= pane.y + pane.height) {
+      other = candidate;
+      break;
+    }
+  }
   await other.click({ force: true });
   await expect(bubble).toHaveCount(0);
   await page.locator('.react-flow__node', { hasText: a.label }).first().click({ force: true });
