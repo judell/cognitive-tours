@@ -4,6 +4,8 @@ export type WaypointType =
   | 'Feature'
   | 'ADR'
   | 'Code Component'
+  | 'Operation'
+  | 'Model'
   | 'Test'
   | 'Risk'
   | 'AI Instruction'
@@ -16,6 +18,8 @@ export const WAYPOINT_TYPES: WaypointType[] = [
   'Feature',
   'ADR',
   'Code Component',
+  'Operation',
+  'Model',
   'Test',
   'Risk',
   'AI Instruction',

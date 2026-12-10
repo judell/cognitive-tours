@@ -1,16 +1,19 @@
-import { Archive, Bot, CircleHelp, Code, Flag, FlaskConical, Puzzle, Scale, TriangleAlert, User } from 'lucide-react';
+import { Archive, Bot, Brain, CircleHelp, Code, Flag, FlaskConical, Puzzle, Scale, TriangleAlert, User, Workflow } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import type { WaypointType } from './types';
 
 // One icon per waypoint type, beside WAYPOINT_COLORS, so types can be told
 // apart without colour (colour-blind readers, black-and-white printouts).
 // Chosen with the user on Nov 5 from a mockup of three placements.
+// Operation and Model (Dec 9): a unit of runtime work, and the model it uses.
 export const WAYPOINT_ICONS: Record<WaypointType, LucideIcon> = {
   'Goal':           Flag,
   'User Need':      User,
   'Feature':        Puzzle,
   'ADR':            Scale,
   'Code Component': Code,
+  'Operation':      Workflow,
+  'Model':          Brain,
   'Test':           FlaskConical,
   'Risk':           TriangleAlert,
   'AI Instruction': Bot,

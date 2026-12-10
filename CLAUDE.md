@@ -407,6 +407,25 @@ create yourself repair your own cognitive debt. AI is a scaffold, not a substitu
   toolkit angle. I want that feature."). Not included: bulk edit, bulk 
   tour deletion. Covered by `tests/batch-delete.spec.ts` ✅
 
+- **Two more waypoint types, Operation and Model** (Dec 9; 
+  `app/lib/types.ts`, `waypoint-colors.ts`, `waypoint-icons.tsx`, 
+  `TourBar.tsx`). An **Operation** is a unit of runtime work with an 
+  input and an output (transcribe, align words to audio, identify 
+  speakers), performed by a script or binary; a **Model** is the 
+  downloaded artifact an operation runs on (whisper large-v3, Parakeet). 
+  Operation is teal with a workflow icon, Model indigo with a brain; 
+  both are in the Technical Layer preset. The convention for an 
+  Operation's description is *In:*, *Out:*, *Run by:*; no schema change 
+  (the type is a string in the database) and existing waypoints are 
+  untouched. Added for a map of Bram Studio, a speech pipeline, where 
+  the five things it does to audio were filed as Code Components, which 
+  says where they live, not what they do, and the models they use had 
+  no type at all. The plugin skills still list the original ten types; 
+  teaching them the new two is a follow-up (plugin version bump). This 
+  is also evidence for the open question of whether the type list 
+  should be configurable per site. Intended edges are in the ontology 
+  section below ✅
+
 - **"New to you only" in the filter panel** (Nov 10; `TourBar.tsx`). 
   A checkbox at the top of the panel, "New to you only (N)", shows 
   only the waypoints with a red halo (new to this browser and not yet 
@@ -830,6 +849,11 @@ Margaret-Anne's intended ontology — not fully implemented yet:
 - **Test** — linked to features they validate
 - **Risk** — linked to features or ADRs
 - **Open Question** — unresolved issues
+- **Operation** (Dec 9) — a unit of runtime work with an input and an 
+  output, performed by a Code Component (a script, binary or subprocess); 
+  describe it as *In:*, *Out:*, *Run by:*
+- **Model** (Dec 9) — a trained model an Operation uses, a downloaded 
+  artifact rather than code (name, size, where it lives)
 - **Todo** — work to be done (not yet implemented as a type)
 
 **Intended edge semantics but not enforced:**
@@ -844,6 +868,12 @@ Margaret-Anne's intended ontology — not fully implemented yet:
   implementation detail)
 - Test → validates → Feature
 - Risk → threatens → Feature or ADR
+- Operation → feeds → Operation (one's output is the next's input)
+- Operation → alternative to → Operation (two ways to do the same work)
+- Code Component → performs → Operation
+- Operation → uses → Model
+- ADR → leads to → Operation or Model (the choice of an aligner or a 
+  model is a decision)
 
 **Not done**
 - **SDR as waypoint type** — Social Decision Records (team/social decisions, 
