@@ -108,7 +108,10 @@ auto-layout, as before).
   *on* a diagram when it lives there, appears there or opens it; links,
   tour stops and drawing all use that one definition.
 - A door stop's "Continue in", which carried a story down a level, was
-  removed on Dec 10; a story that crosses levels is not yet one tour.
+  removed on Dec 10. Since Dec 11 a tour may cross levels: it starts on,
+  and is listed under, its own diagram, its stops may be on any diagram,
+  and stepping onto a stop elsewhere goes there (the breadcrumb and `?d=`
+  follow); moving between diagrams no longer ends a tour.
 - Every site needs the migration on its Turso database before the next
   release to `stable` (CLAUDE.md, "Applying a schema migration to
   production").

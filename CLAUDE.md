@@ -1060,7 +1060,9 @@ create yourself repair your own cognitive debt. AI is a scaffold, not a substitu
   (`diagramId` sent) and the editor's stop picker offers only its 
   waypoints (alphabetical, as before); selecting a tour never changes 
   diagram, and descending or ascending ends the active tour (a tour 
-  moved off the diagram by a teammate ends on the next refresh). 
+  moved off the diagram by a teammate ends on the next refresh; since 
+  Dec 11 a diagram change no longer ends a tour, see "A tour can cross 
+  diagrams"). 
   `pickStartHereTourId(tours, name, diagramId)` takes the diagram's 
   tours, so `NEXT_PUBLIC_START_HERE_TOUR`, the Intro and the open-on-tour 
   launch apply to the root on launch and to a child when deep-linked to 
@@ -1679,7 +1681,8 @@ create yourself repair your own cognitive debt. AI is a scaffold, not a substitu
   the red banner says so; if the door can't be saved the diagram is 
   deleted again (`DELETE /api/diagrams/<id>`) and the banner says so. The 
   new door glows red on the parent until it has a description; the active 
-  tour ends on the descent, as on any diagram change. 
+  tour ended on the descent, as on any diagram change, until Dec 11 
+  ("A tour can cross diagrams"). 
   `createDiagramWithDoor` sits after `createWaypoint`, not right after 
   `createDiagram` as drafted, because it lists `createWaypoint` among its 
   dependencies and that is declared between the two. **An empty diagram 
@@ -2048,6 +2051,37 @@ create yourself repair your own cognitive debt. AI is a scaffold, not a substitu
   untouched). With the setting off the card and form are unchanged. The 
   on-state has no Playwright test (the suite's `.env.test` can't set it); 
   it was checked headless against a scratch copy with the setting on ✅
+
+- **A tour can cross diagrams** (Dec 11, `tour-across-diagrams`; 
+  `db-mappers.ts`, the tour routes, `CognitiveToursApp.tsx`, 
+  `WaypointGraph.tsx`, `TourBar.tsx`; ADR 009). Jon, on "Transcribe and 
+  compare" on Podcast, whose stop 2 is the door to Transcription: "this 
+  tour needs to continue in the diagram that opens from 2". A tour still 
+  starts on, and is listed under, its own diagram (`Tour.diagramId`), but 
+  **its stops may be on any diagram**: the server accepts any existing 
+  waypoint as a stop (and, as always, one whose waypoint was deleted: a 
+  delete leaves its stop rows so undo can restore them). **The tour survives 
+  moving:** a double-click on a door, the breadcrumb, Back and Forward, 
+  the Diagrams menu and Also on keep it active, and its title line stays 
+  above the map; only None, another tour or deleting it ends it. **Prev 
+  and Next cross for you:** onto a stop not on the diagram shown (not 
+  living, appearing or framed there) they go to that stop's home diagram 
+  (`?d=` pushed, so Back returns) with its card open as the current 
+  stop. Each diagram marks the stops on it with their tour-wide numbers 
+  (badge, rings, trail, bridge; the stop-1 glow only where stop 1 is). 
+  **Add to tour** on any diagram appends to the active tour (the frame box 
+  goes first only on the tour's own diagram's door). The **Tours menu** 
+  lists an active tour from another diagram at the top, checked, "<name> 
+  (from <diagram>)", and so does the header's Tour: selector. Known limits: 
+  Export tour and the Markdown view title such a tour with the diagram 
+  shown, not its own; Make a diagram still refuses a selection holding a 
+  stop of a tour on this diagram, which no longer strictly matters. Edit tour and Export tour resolve stops from every 
+  waypoint (Edit tour's picker still offers the diagram's own). No schema 
+  change. Covered by `tests/diagrams-api.spec.ts` (a stop on another 
+  diagram accepted) and `tests/diagrams.spec.ts` (Next from a door stop 
+  lands in the child on the next stop, Prev returns; descending keeps the 
+  tour; Add to tour in the child appends; the Tours menu's "(from …)"; 
+  None ends it) ✅
 
 ### What is NOT yet built
 - File content preview in detail panel

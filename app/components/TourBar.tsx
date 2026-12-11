@@ -43,6 +43,13 @@ interface TourBarProps {
    */
   frameWaypoint?: Waypoint | null;
   /**
+   * Every waypoint of the site (Dec 11, tour-across-diagrams): a tour's stops
+   * may be on any diagram, so the editor's stop rows and Export tour resolve
+   * labels from all of them. The picker still offers only `frameWaypoint` and
+   * `waypoints`.
+   */
+  allWaypoints?: Waypoint[];
+  /**
    * The diagram shown, when it isn't the root (Dec 10, diagram-navigation):
    * Export full map then exports this diagram, titled with its name.
    */
@@ -102,6 +109,7 @@ export default function TourBar({
   onDeleteTour,
   waypoints,
   frameWaypoint = null,
+  allWaypoints,
   diagramName = null,
   isNewStop,
   onStopSeen,
@@ -133,10 +141,12 @@ export default function TourBar({
   // Hidden types, plus one for "New to you only" when it's on.
   const hiddenCount = WAYPOINT_TYPES.filter(t => !filterState[t]).length + (newOnly ? 1 : 0);
 
-  // What a tour's stops can be: the diagram's waypoints and its frame box.
+  // Where a tour's stops are looked up: every waypoint of the site when
+  // given (a stop may be on any diagram), else the diagram's waypoints and
+  // its frame box.
   const stopWaypoints = useMemo(
-    () => (frameWaypoint ? [frameWaypoint, ...waypoints] : waypoints),
-    [frameWaypoint, waypoints],
+    () => allWaypoints ?? (frameWaypoint ? [frameWaypoint, ...waypoints] : waypoints),
+    [allWaypoints, frameWaypoint, waypoints],
   );
   const sortedTours = useMemo(
     () => [...tours].sort((a, b) => a.name.localeCompare(b.name)),

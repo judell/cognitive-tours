@@ -185,17 +185,21 @@ test.describe('diagrams API', () => {
     expect(unchanged?.target).toBe(c.id);
   });
 
-  test('a tour with a stop off its diagram is refused, naming the stop', async ({ request }) => {
+  // A tour may run across diagrams (Dec 11, tour-across-diagrams): a stop may
+  // be any waypoint, on any diagram; one that doesn't exist is refused.
+  test('a tour may have stops on other diagrams', async ({ request }) => {
     const other = await makeDiagram(request);
     const a = await makeWaypoint(request, 'Stop on map');
     const b = await makeWaypoint(request, 'Stop elsewhere', { diagramId: other.id });
     made.waypoints.push(a.id, b.id);
 
+    const mixedId = `t-test-${rand()}`;
     const mixed = await request.post('/api/tours', {
-      data: { id: `t-test-${rand()}`, name: 'Mixed', description: '', stops: [{ waypointId: a.id }, { waypointId: b.id }] },
+      data: { id: mixedId, name: 'Mixed', description: '', stops: [{ waypointId: a.id }, { waypointId: b.id }] },
     });
-    expect(mixed.status()).toBe(400);
-    expect((await mixed.json()).error).toMatch(/Stop 2 \(Stop elsewhere\)/);
+    expect(mixed.status(), await mixed.text()).toBe(200);
+    made.tours.push(mixedId);
+    expect((await mixed.json()).diagramId).toBe('d-map');
 
     expect((await request.post('/api/tours', {
       data: { id: `t-test-${rand()}`, name: 'Nowhere', description: '', stops: [], diagramId: `d-nope-${rand()}` },
@@ -206,11 +210,12 @@ test.describe('diagrams API', () => {
     expect(ok.status()).toBe(200);
     made.tours.push(tourId);
     expect((await ok.json()).diagramId).toBe('d-map');
-    // Adding a stop from another diagram, or moving the tour away from its stops, is refused.
-    expect((await request.put(`/api/tours/${tourId}`, { data: { stops: [{ waypointId: a.id }, { waypointId: b.id }] } })).status()).toBe(400);
-    expect((await request.put(`/api/tours/${tourId}`, { data: { diagramId: other.id } })).status()).toBe(400);
-    // Moving the tour with a stop list that is on the new diagram is fine.
-    const moved = await request.put(`/api/tours/${tourId}`, { data: { diagramId: other.id, stops: [{ waypointId: b.id }] } });
+    // Adding a stop from another diagram is accepted.
+    const added = await request.put(`/api/tours/${tourId}`, { data: { stops: [{ waypointId: a.id }, { waypointId: b.id }] } });
+    expect(added.status(), await added.text()).toBe(200);
+    expect((await getData(request)).tours.find(t => t.id === tourId)?.stops.map(s => s.waypointId)).toEqual([a.id, b.id]);
+    // Moving the tour to another diagram keeps its stops wherever they are.
+    const moved = await request.put(`/api/tours/${tourId}`, { data: { diagramId: other.id } });
     expect(moved.status()).toBe(200);
     expect((await moved.json()).diagramId).toBe(other.id);
   });
@@ -218,7 +223,7 @@ test.describe('diagrams API', () => {
   // The door that opens a diagram is a member of it (Dec 11, frame-box-as-stop):
   // a tour of the diagram may include it, and a link may join it to a
   // waypoint inside. Nothing else from outside.
-  test('the door that opens a diagram may be a stop of its tour; another diagram\'s waypoint still may not', async ({ request }) => {
+  test('the door that opens a diagram may be a stop of its tour, and (since tour-across-diagrams) so may another diagram\'s waypoint', async ({ request }) => {
     const below = await makeDiagram(request);
     const door = await makeWaypoint(request, 'Door stop', { opensDiagramId: below.id });
     const inside = await makeWaypoint(request, 'Inside stop', { diagramId: below.id });
@@ -236,14 +241,14 @@ test.describe('diagrams API', () => {
     expect(put.status(), await put.text()).toBe(200);
     expect((await getData(request)).tours.find(t => t.id === tourId)?.stops.map(s => s.waypointId)).toEqual([inside.id, door.id]);
 
-    const refused = await request.put(`/api/tours/${tourId}`, { data: { stops: [{ waypointId: door.id }, { waypointId: rootside.id }] } });
-    expect(refused.status()).toBe(400);
-    expect((await refused.json()).error).toMatch(/Stop 2 \(Rootside stop\)/);
-    const refusedPost = await request.post('/api/tours', {
-      data: { id: `t-test-${rand()}`, name: 'Outside', description: '', diagramId: below.id, stops: [{ waypointId: rootside.id }] },
+    const across = await request.put(`/api/tours/${tourId}`, { data: { stops: [{ waypointId: door.id }, { waypointId: rootside.id }] } });
+    expect(across.status(), await across.text()).toBe(200);
+    const outsideId = `t-test-${rand()}`;
+    const outside = await request.post('/api/tours', {
+      data: { id: outsideId, name: 'Outside', description: '', diagramId: below.id, stops: [{ waypointId: rootside.id }] },
     });
-    expect(refusedPost.status()).toBe(400);
-    expect((await refusedPost.json()).error).toMatch(/Stop 1 \(Rootside stop\)/);
+    expect(outside.status(), await outside.text()).toBe(200);
+    made.tours.push(outsideId);
   });
 
   test('a link may join a waypoint to the door that opens its diagram, on create and on reconnect; to any other outside waypoint it may not', async ({ request }) => {
@@ -393,10 +398,8 @@ test.describe('diagrams API', () => {
     made.waypoints.push(local.id, visitor.id);
 
     const stops = [{ waypointId: local.id }, { waypointId: visitor.id }];
-    const refused = await request.post('/api/tours', { data: { id: `t-test-${rand()}`, name: 'Visit', description: '', diagramId: other.id, stops } });
-    expect(refused.status()).toBe(400);
-    expect((await refused.json()).error).toMatch(/Stop 2 \(Visiting stop\)/);
-
+    // (Refused without the appearance until Dec 11, tour-across-diagrams: a
+    // stop may now be on any diagram.)
     expect((await makeAppearance(request, visitor.id, other.id)).status()).toBe(201);
     const tourId = `t-test-${rand()}`;
     const created = await request.post('/api/tours', { data: { id: tourId, name: 'Visit', description: '', diagramId: other.id, stops } });

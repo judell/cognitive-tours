@@ -408,6 +408,12 @@ interface WaypointGraphProps {
   onSelectTour?: (id: string | null) => void;
   onCreateTour?: (name: string) => void;
   onDeleteTour?: (id: string) => void;
+  /**
+   * The name of the active tour's own diagram when that isn't the diagram
+   * shown (Dec 11, tour-across-diagrams): the tour is then in `tours` too, and
+   * the menu lists it first, checked, as "<name> (from <diagram>)".
+   */
+  activeTourFrom?: string | null;
   /** Told when the menu opens or closes, so the card's Escape yields to it. */
   onTourMenuOpenChange?: (open: boolean) => void;
   /**
@@ -501,6 +507,7 @@ function Graph({
   coveredRef,
   tours = NO_TOURS,
   activeTourId = null,
+  activeTourFrom = null,
   onSelectTour,
   onCreateTour,
   onDeleteTour,
@@ -916,8 +923,12 @@ function Graph({
         // is fitted, tour or no tour (Jon: "make the diagram fit at launch"):
         // the diagram is the unit of reading there, and a tour's stops may be
         // only part of it. Elsewhere a tour fits its stops, as since Dec 9.
-        const fitTour = !!tourKey && !MINIMAL_MAP;
-        const ids = fitTour ? tourKey.split(',') : nodesRef.current.map(n => n.id);
+        // A tour may run across diagrams (Dec 11, tour-across-diagrams): only
+        // its stops drawn here are fitted, and with none here the diagram is.
+        const shownIds = new Set(nodesRef.current.map(n => n.id));
+        const stopsHere = tourKey && !MINIMAL_MAP ? tourKey.split(',').filter(id => shownIds.has(id)) : [];
+        const fitTour = stopsHere.length > 0;
+        const ids = fitTour ? stopsHere : [...shownIds];
         if (ids.length === 0) return;
 
         const bounds = getNodesBounds(ids);
@@ -1323,7 +1334,13 @@ function Graph({
   const [newTourName, setNewTourName] = useState('');
   const [confirmingTourDelete, setConfirmingTourDelete] = useState(false);
   const tourMenuRef = useRef<HTMLDivElement>(null);
-  const sortedTours = useMemo(() => [...tours].sort((a, b) => a.name.localeCompare(b.name)), [tours]);
+  // Alphabetical; an active tour from another diagram first.
+  const sortedTours = useMemo(() => {
+    const sorted = [...tours].sort((a, b) => a.name.localeCompare(b.name));
+    const i = activeTourFrom ? sorted.findIndex(t => t.id === activeTourId) : -1;
+    return i < 0 ? sorted : [sorted[i], ...sorted.slice(0, i), ...sorted.slice(i + 1)];
+  }, [tours, activeTourId, activeTourFrom]);
+  const tourMenuLabel = (t: Tour) => (t.id === activeTourId && activeTourFrom ? `${t.name} (from ${activeTourFrom})` : t.name);
   const activeTour = tours.find(t => t.id === activeTourId) ?? null;
   const closeTourMenu = useCallback(() => {
     setTourMenuOpen(false);
@@ -1840,7 +1857,7 @@ function Graph({
                           aria-checked={t.id === activeTourId}
                           data-testid="tour-menu-item"
                           data-tour-id={t.id}
-                          title={t.name}
+                          title={tourMenuLabel(t)}
                           onClick={() => {
                             onSelectTour?.(t.id);
                             closeTourMenu();
@@ -1848,7 +1865,7 @@ function Graph({
                           className={`${MENU_ITEM_CLASS} ${t.id === activeTourId ? 'font-medium text-gray-900' : 'text-gray-800'}`}
                         >
                           <span className="w-4 shrink-0">{t.id === activeTourId && <Check size={14} aria-hidden="true" />}</span>
-                          <span className="truncate">{t.name}</span>
+                          <span className="truncate">{tourMenuLabel(t)}</span>
                         </button>
                       ))}
                     </>

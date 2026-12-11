@@ -1,7 +1,7 @@
 import { requireEditPasscode } from '@/app/lib/edit-passcode';
 import { prisma } from '@/app/lib/db';
 import { Prisma } from '@/app/generated/prisma/client';
-import { stopOffDiagram, toTour } from '@/app/lib/db-mappers';
+import { toTour } from '@/app/lib/db-mappers';
 import type { Tour } from '@/app/lib/types';
 
 export async function PUT(
@@ -13,8 +13,8 @@ export async function PUT(
   const { id } = await params;
   try {
     const body = (await request.json()) as Partial<Tour>;
-    // The tour's diagram must exist, and every stop (the new list, or the
-    // current one when only the diagram changes) must be on it.
+    // The tour's diagram must exist, and every stop in a new list must be a
+    // waypoint (on any diagram since Dec 11, tour-across-diagrams).
     if (body.diagramId !== undefined || body.stops !== undefined) {
       const current = await prisma.tour.findUnique({ where: { id }, include: { waypoints: true } });
       if (!current) return Response.json({ error: 'Tour not found' }, { status: 404 });
@@ -24,17 +24,6 @@ export async function PUT(
           return Response.json({ error: `Unknown diagram ${body.diagramId}` }, { status: 400 });
         }
       }
-      const diagramId = body.diagramId ?? current.diagramId;
-      const stops = body.stops ?? [...current.waypoints].sort((a, b) => a.order - b.order);
-      const stopIds = stops.map(s => s.waypointId);
-      const offDiagram = stopOffDiagram(stops, diagramId, await prisma.waypoint.findMany({
-        where: { id: { in: stopIds } },
-        select: { id: true, label: true, diagramId: true, opensDiagramId: true },
-      }), await prisma.appearance.findMany({
-        where: { waypointId: { in: stopIds }, diagramId },
-        select: { waypointId: true, diagramId: true },
-      }));
-      if (offDiagram) return Response.json({ error: offDiagram }, { status: 400 });
     }
     const row = await prisma.$transaction(async (tx) => {
       if (body.stops !== undefined) {

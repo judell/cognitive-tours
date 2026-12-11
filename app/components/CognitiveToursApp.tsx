@@ -565,7 +565,6 @@ export default function CognitiveToursApp() {
     appearingIdsRef.current = appearingIds;
   }, [appearingIds]);
   const diagramTours = useMemo(() => tours.filter(t => diagramOf(t) === currentDiagramId), [tours, currentDiagramId]);
-  const otherTourCount = tours.length - diagramTours.length;
   const diagramNameOf = useCallback(
     (id: string): string | null => diagrams.find(d => d.id === id)?.name ?? null,
     [diagrams],
@@ -619,6 +618,17 @@ export default function CognitiveToursApp() {
   // A link deleted meanwhile (with its waypoint, say) simply stops showing.
   const selectedEdge = edges.find(e => e.id === selectedEdgeId) ?? null;
   const activeTour = tours.find(t => t.id === activeTourId) ?? null;
+  // A tour runs across diagrams (Dec 11, tour-across-diagrams): while one from
+  // another diagram is active, the selector and the Tours menu list it with
+  // the diagram's own tours (the menu first, as "<name> (from <diagram>)"),
+  // so what is running can be seen, edited and ended from anywhere.
+  const activeTourFrom =
+    activeTour && diagramOf(activeTour) !== currentDiagramId ? diagramNameOf(diagramOf(activeTour)) ?? diagramOf(activeTour) : null;
+  const listedTours = useMemo(
+    () => (activeTour && diagramOf(activeTour) !== currentDiagramId ? [activeTour, ...diagramTours] : diagramTours),
+    [activeTour, currentDiagramId, diagramTours],
+  );
+  const otherTourCount = tours.length - listedTours.length;
   const activeTourLength = activeTour?.stops.length ?? 0;
   const showingMarkdown = markdownViewOpen && !!activeTour;
 
@@ -730,10 +740,9 @@ export default function CognitiveToursApp() {
         const edgeIds = new Set(data.edges.map(e => e.id));
         setSelectedWaypointId(prev => (prev && !waypointIds.has(prev) ? null : prev));
         setSelectedEdgeId(prev => (prev && !edgeIds.has(prev) ? null : prev));
-        // A tour deleted elsewhere, or moved off the diagram shown, ends.
-        setActiveTourId(prev =>
-          prev && !data.tours.some(t => t.id === prev && diagramOf(t) === currentDiagramIdRef.current) ? null : prev,
-        );
+        // A tour deleted elsewhere ends. (Until Dec 11 one moved off the
+        // diagram shown did too; a tour now runs across diagrams.)
+        setActiveTourId(prev => (prev && !data.tours.some(t => t.id === prev) ? null : prev));
         // A delete someone undid or redid elsewhere: don't let undo duplicate it.
         undoStackRef.current = undoStackRef.current.filter(e =>
           e.kind === 'waypoint'
@@ -837,16 +846,19 @@ export default function CognitiveToursApp() {
   // with that door selected and its card closed; up to a diagram on the path
   // keeps the path descended; anywhere else (Forward, a deep link) the path
   // is computed from the first door that opens each diagram. The active tour
-  // ends (a tour belongs to its diagram, since doors-and-tours-per-diagram);
-  // the search clears; the type filters stay. The graph remounts for the new
+  // stays (Dec 11, tour-across-diagrams: a tour may run across diagrams; from
+  // doors-and-tours-per-diagram until then a diagram change ended it); the
+  // search clears; the type filters stay. The graph remounts for the new
   // diagram (its key), which fits it to the window.
   // The breadcrumb and a double-click on a door ask "Save your changes?" first
   // (navigateTo, below); Back and Forward don't, like a reload.
   // `selectId` (Dec 10, feature-diagrams): land with that waypoint selected
   // instead of a door, for travelling to a waypoint on its own diagram.
+  // `open` (Dec 11): open `selectId`'s card there too (Prev or Next onto a
+  // stop on another diagram).
   const goToDiagram = useCallback(
-    (id: string, opts: { push?: boolean; doorId?: string; selectId?: string } = {}) => {
-      const { push = true, doorId, selectId } = opts;
+    (id: string, opts: { push?: boolean; doorId?: string; selectId?: string; open?: boolean } = {}) => {
+      const { push = true, doorId, selectId, open = false } = opts;
       if (!diagrams.some(d => d.id === id)) {
         setErrorMessage("That diagram doesn't exist any more.");
         clearErrorAfterDelay();
@@ -871,23 +883,16 @@ export default function CognitiveToursApp() {
       } else {
         path = diagramPathTo(id, waypoints.map(w => ({ diagramId: diagramOf(w), opensDiagramId: w.opensDiagramId })));
       }
-      if (activeTour) {
-        setActiveTourId(null);
-        setActiveTourStepRaw(0);
-        setMarkdownViewOpen(false);
-        setLastReadStopId(null);
-        setTourVisited(false);
-      }
       setSelectedWaypointId(selectId ?? selectDoor);
       setSelectedEdgeId(null);
-      setDialogOpen(false);
+      setDialogOpen(open && !!selectId);
       setSearchQuery('');
       setCreatedFocus(null);
       setCurrentDiagramId(id);
       setDiagramPathIds(path);
       if (push) window.history.pushState(null, '', `${window.location.pathname}${diagramSearch(id)}`);
     },
-    [diagrams, currentDiagramId, diagramPathIds, waypoints, activeTour, clearErrorAfterDelay],
+    [diagrams, currentDiagramId, diagramPathIds, waypoints, clearErrorAfterDelay],
   );
   const navigateTo = useCallback(
     (id: string, opts?: { doorId?: string; selectId?: string }) => guardPanelEdit(() => goToDiagram(id, opts)),
@@ -1933,14 +1938,33 @@ export default function CognitiveToursApp() {
 
   // Prev / Next in the dialog, and the Start here arrow: open a stop by its
   // index. The dialog stays open; the graph pans only if the stop is off
-  // screen.
+  // screen. A tour may run across diagrams (Dec 11, tour-across-diagrams):
+  // a stop not on the diagram shown is opened on its home diagram, which the
+  // app goes to (?d= pushed, so Back returns). On the diagram shown means
+  // living or appearing here; the frame box counts only on the tour's own
+  // diagram (a tour that opens with the door), so Prev from a stop inside a
+  // door onto the door goes back up to where the door lives.
   const openStop = useCallback(
     (index: number) => {
-      const stop = activeTour?.stops[index];
+      if (!activeTour) return;
+      const stop = activeTour.stops[index];
       if (!stop) return;
-      guardPanelEdit(() => selectWaypoint(stop.waypointId, true));
+      const id = stop.waypointId;
+      const waypoint = waypoints.find(w => w.id === id);
+      const here =
+        diagramWaypoints.some(w => w.id === id) ||
+        (id === frameWaypoint?.id && diagramOf(activeTour) === currentDiagramId);
+      if (here || !waypoint) {
+        guardPanelEdit(() => selectWaypoint(id, true));
+        return;
+      }
+      guardPanelEdit(() => {
+        goToDiagram(diagramOf(waypoint), { selectId: id, open: true });
+        setActiveTourStepRaw(index);
+        setTourVisited(true);
+      });
     },
-    [activeTour, guardPanelEdit, selectWaypoint],
+    [activeTour, waypoints, diagramWaypoints, frameWaypoint, currentDiagramId, guardPanelEdit, selectWaypoint, goToDiagram],
   );
 
   // The dialog's stepping row, when the open waypoint is a stop of the tour.
@@ -1961,7 +1985,8 @@ export default function CognitiveToursApp() {
 
   // Stops are defined from the card (Dec 10, tour-icon): during a tour, a
   // waypoint of this diagram that is not a stop offers Add to tour, a stop
-  // offers Remove from tour. The frame box counts as one of this diagram's
+  // offers Remove from tour, whichever diagram the tour belongs to (Dec 11,
+  // tour-across-diagrams). The frame box counts as one of this diagram's
   // waypoints (Dec 11, frame-box-as-stop: the door is a member of the diagram
   // it opens). Neither on a link's card. The card renders only.
   const isFrameSelected = !!selectedWaypoint && selectedWaypoint.id === frameWaypoint?.id;
@@ -1975,15 +2000,16 @@ export default function CognitiveToursApp() {
         : 'add'
       : null;
   // Appends the open waypoint as the last stop; the frame box goes first
-  // instead (Dec 11): the door is the establishing shot, and a minimal map
-  // has no reordering. A PUT replaces the whole stop list, so every other
+  // instead (Dec 11) when the tour is this diagram's own: the door is the
+  // establishing shot, and a minimal map has no reordering. In a tour from
+  // another diagram the frame box is appended like any waypoint. A PUT replaces the whole stop list, so every other
   // stop goes back with its narrative unchanged. The card then reads Stop N
   // of M for it (it is the open stop), so the first stop's glow goes as if
   // it had been clicked.
   const addToTour = useCallback(() => {
     if (!activeTour || !selectedWaypoint) return;
     const stop = { waypointId: selectedWaypoint.id };
-    if (isFrameSelected) {
+    if (isFrameSelected && diagramOf(activeTour) === currentDiagramId) {
       updateTour(activeTour.id, { stops: [stop, ...activeTour.stops] });
       setActiveTourStepRaw(0);
     } else {
@@ -1991,7 +2017,7 @@ export default function CognitiveToursApp() {
       setActiveTourStepRaw(activeTour.stops.length);
     }
     setTourVisited(true);
-  }, [activeTour, selectedWaypoint, isFrameSelected, updateTour]);
+  }, [activeTour, selectedWaypoint, isFrameSelected, currentDiagramId, updateTour]);
   // Drops the open stop; asks first only if it has a narrative. The tour
   // stays active and the card stays open on the waypoint, now not a stop
   // (as a single delete of the current stop just moves the tour on).
@@ -2286,7 +2312,7 @@ export default function CognitiveToursApp() {
             walkthrough and the plugin's commands with this site filled in. The span is the
             walkthrough's ring target, so it stays a box; it wraps on its own like any pill. */}
         <TourBar
-          tours={diagramTours}
+          tours={listedTours}
           otherTourCount={otherTourCount}
           activeTourId={activeTourId}
           onSelectTour={id => guardPanelEdit(() => selectTour(id))}
@@ -2296,6 +2322,7 @@ export default function CognitiveToursApp() {
           // Home waypoints only: Export full map lists what lives here.
           waypoints={homeWaypoints}
           frameWaypoint={frameWaypoint}
+          allWaypoints={waypoints}
           diagramName={exportDiagramName}
           isNewStop={isNewStop}
           onStopSeen={(tourId, waypointId) => markStopsSeen([stopKey(tourId, waypointId)])}
@@ -2395,8 +2422,9 @@ export default function CognitiveToursApp() {
               focusRequest={focusRequestHere}
               fitRequest={fitRequest}
               coveredRef={cardRef}
-              tours={diagramTours}
+              tours={listedTours}
               activeTourId={activeTourId}
+              activeTourFrom={activeTourFrom}
               onSelectTour={id => guardPanelEdit(() => selectTour(id))}
               onCreateTour={createTourFromMenu}
               onDeleteTour={deleteTour}

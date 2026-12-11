@@ -504,7 +504,7 @@ test('Delete diagram is refused while the diagram holds anything, and once empty
   // with the child gone this may be a one-diagram site again, with no breadcrumb row.)
 });
 
-test('the Tour: selector lists the current diagram\'s tours only; a tour never changes diagram; leaving the diagram ends it', async ({ page, request }) => {
+test('the Tour: selector lists the current diagram\'s tours only; a tour never changes diagram; leaving the diagram keeps it', async ({ page, request }) => {
   const { diagramId, diagramName, doorLabel, insideId, insideLabel } = await makeChild(request);
   const childTour = await makeTour(request, diagramId, [{ waypointId: insideId }]);
   const plural = (n: number) => `${n} tour${n === 1 ? '' : 's'} on other diagrams`;
@@ -556,11 +556,16 @@ test('the Tour: selector lists the current diagram\'s tours only; a tour never c
   await editor.getByRole('button', { name: 'Cancel' }).click();
   await expect(editor).toHaveCount(0);
 
-  // Going up (the breadcrumb's ancestor link) ends the tour; the root's selector is back to None.
+  // Going up (the breadcrumb's ancestor link) keeps the tour (Dec 11,
+  // tour-across-diagrams): the root's selector lists it, selected, and its
+  // title stays; its one stop isn't on the root, so no badge. None ends it.
   await page.getByTestId('breadcrumb-item').click();
   await expect(node(page, doorLabel)).toBeVisible();
-  await expect(select).toHaveValue('');
+  await expect(select).toHaveValue(childTour.id);
+  await expect(page.locator('#tour-header-name')).toHaveText(childTour.name);
   await expect(page.getByTestId('stop-badge')).toHaveCount(0);
+  await select.selectOption('');
+  await expect(page.locator('#tour-header-name')).toHaveCount(0);
   await expect(select.locator(`option[value="${childTour.id}"]`)).toHaveCount(0);
 });
 
@@ -595,6 +600,83 @@ test('the Tours menu lists only the current diagram\'s tours, and selecting one 
   await expect(page.getByTestId('tour-header')).toContainText(childTour.name);
   expect(diagramInUrl(page)).toBe(diagramId);
   await expect(node(page, insideLabel).getByTestId('stop-badge')).toHaveText('1');
+});
+
+// A tour runs across diagrams (Dec 11, tour-across-diagrams): its stops may
+// be on any diagram; Prev and Next onto a stop on another diagram go there
+// with its card open; a diagram change keeps the tour; Add to tour on another
+// diagram appends; the Tours menu lists the running tour "(from <diagram>)".
+test('a tour runs across diagrams: Next goes down to the next stop and Prev back up; descending keeps the tour; Add to tour there appends; the Tours menu lists it; None ends it', async ({ page, request }) => {
+  const { diagramId, doorId, doorLabel, insideId, insideLabel } = await makeChild(request);
+  const extraId = `w-nav-extra-${Date.now()}-${rand()}`;
+  const extraLabel = `Extra ${extraId.slice(-6)}`;
+  const extra = await request.post('/api/waypoints', {
+    data: { id: extraId, label: extraLabel, type: 'Feature', description: 'Also on the child.', diagramId, position: { x: 400, y: 100 } },
+  });
+  expect(extra.ok(), await extra.text()).toBeTruthy();
+  made.waypoints.push(extraId);
+  const tour = await makeTour(request, 'd-map', [{ waypointId: doorId }, { waypointId: insideId }]);
+  const dialog = page.getByTestId('waypoint-dialog');
+  const stopCount = dialog.getByTestId('dialog-stop-count');
+  const tourName = page.locator('#tour-header-name');
+
+  await page.goto('/');
+  await expect(page.locator('.react-flow').first()).toBeVisible();
+  await page.getByTestId('tour-menu').click();
+  await page.getByTestId('tour-menu-popover').locator(`[data-tour-id="${tour.id}"]`).click();
+  await expect(tourName).toHaveText(tour.name);
+
+  // Stop 1, the door, on the root; Next goes down to stop 2 with its card open.
+  await open(page, doorLabel);
+  await expect(stopCount).toHaveText('Stop 1 of 2');
+  await dialog.getByTestId('dialog-next').click();
+  await expect.poll(() => diagramInUrl(page)).toBe(diagramId);
+  await expect(dialog.getByRole('heading', { name: insideLabel })).toBeVisible();
+  await expect(stopCount).toHaveText('Stop 2 of 2');
+  await expect(tourName).toHaveText(tour.name);
+  await expect(node(page, insideLabel).getByTestId('stop-badge')).toHaveText('2');
+  await expect(node(page, insideLabel).locator('[data-current-stop="true"]')).toHaveCount(1);
+
+  // Prev goes back up to the door, where it lives.
+  await dialog.getByTestId('dialog-prev').click();
+  await expect.poll(() => diagramInUrl(page)).toBeNull();
+  await expect(dialog.getByRole('heading', { name: doorLabel })).toBeVisible();
+  await expect(stopCount).toHaveText('Stop 1 of 2');
+  await expect(tourName).toHaveText(tour.name);
+
+  // A double-click on the door descends and keeps the tour, its title still shown.
+  await page.keyboard.press('Escape');
+  await expect(dialog).toHaveCount(0);
+  await doubleClick(page, doorLabel);
+  await expect.poll(() => diagramInUrl(page)).toBe(diagramId);
+  await expect(node(page, insideLabel)).toBeVisible();
+  await expect(tourName).toHaveText(tour.name);
+  await expect(node(page, insideLabel).getByTestId('stop-badge')).toHaveText('2');
+
+  // Add to tour on a waypoint of the child appends it to the root's tour.
+  await mapSettled(page);
+  await node(page, extraLabel).click();
+  await expect(dialog.getByRole('heading', { name: extraLabel })).toBeVisible();
+  const more = dialog.getByTestId('section-more');
+  if ((await more.getAttribute('aria-expanded')) !== 'true') await more.click();
+  await dialog.getByTestId('add-to-tour').click();
+  await expect(stopCount).toHaveText('Stop 3 of 3');
+  await expect(node(page, extraLabel).getByTestId('stop-badge')).toHaveText('3');
+  await expect.poll(async () => (await data(request)).tours.find(t => t.id === tour.id) as unknown as { stops: { waypointId: string }[] })
+    .toMatchObject({ stops: [{ waypointId: doorId }, { waypointId: insideId }, { waypointId: extraId }] });
+  await page.keyboard.press('Escape');
+  await expect(dialog).toHaveCount(0);
+
+  // The Tours menu on the child lists the running tour, checked, "(from <root>)"; None ends it.
+  await page.getByTestId('tour-menu').click();
+  const menu = page.getByTestId('tour-menu-popover');
+  const running = menu.locator(`[data-tour-id="${tour.id}"]`);
+  await expect(running).toContainText(`${tour.name} (from `);
+  await expect(running).toHaveAttribute('aria-checked', 'true');
+  await menu.locator('[data-tour-id=""]').click();
+  await expect(tourName).toHaveCount(0);
+  await expect(page.getByTestId('stop-badge')).toHaveCount(0);
+  expect(diagramInUrl(page)).toBe(diagramId);
 });
 
 // The "Continue in <diagram>" test went with the card's door row (Dec 10, feature-diagrams third round: "get rid of the second row that begins with--Opens:").

@@ -51,30 +51,11 @@ export function diagramsOn(w: OnDiagramRow, appearances: AppearanceKey[] = []): 
   return on;
 }
 
-/**
- * Every stop of a tour is on the tour's diagram (Dec 10): its home, an
- * appearance there (Dec 11), or the door that opens it (Dec 11: the frame box
- * is the diagram's own waypoint drawn inside it, so a tour may begin with it).
- * Given the stops, the waypoint rows they point at and those waypoints'
- * appearances, returns the 400 message for the first stop that is none of
- * these, or null. A stop at a waypoint that isn't among the rows (one that
- * doesn't exist) is let through, as before.
- */
-export function stopOffDiagram(
-  stops: { waypointId: string }[],
-  diagramId: string,
-  rows: (OnDiagramRow & Pick<DbWaypoint, 'label'>)[],
-  appearances: AppearanceKey[] = [],
-): string | null {
-  const byId = new Map(rows.map(w => [w.id, w]));
-  for (let i = 0; i < stops.length; i++) {
-    const w = byId.get(stops[i].waypointId);
-    if (w && !diagramsOn(w, appearances).has(diagramId)) {
-      return `Stop ${i + 1} (${w.label}) is on diagram ${w.diagramId}, not the tour's diagram ${diagramId}`;
-    }
-  }
-  return null;
-}
+// A tour's stops may be on any diagram (Dec 11, tour-across-diagrams: a tour
+// starts on its own diagram and may continue down through a door and back
+// up). Until then every stop had to be on the tour's diagram. A stop whose
+// waypoint no longer exists is accepted, as it always was: a waypoint delete
+// leaves its stop rows so undo can restore them.
 
 /**
  * A link belongs where its ends are: it may join two waypoints that are both
