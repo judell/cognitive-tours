@@ -878,7 +878,9 @@ create yourself repair your own cognitive debt. AI is a scaffold, not a substitu
   naming the stop). **The stranded-link rule:** moving a waypoint to 
   another diagram (`PUT` with `diagramId`) is allowed even with links; a 
   link whose ends end up on different diagrams is kept in the data and 
-  drawn on no diagram (the client draws only links with both ends present), 
+  drawn on no diagram (the client draws only links with both ends present; 
+  Dec 10, later: drawn as a stub standing for the other end, see "The 
+  child is the parent box opened" below), 
   so a rebuild through the API can move waypoints in any order and the 
   links reappear as their ends arrive. **Reads:** `/api/data` adds 
   `diagrams: [{id, name, createdAt}]`, each waypoint carries `diagramId` 
@@ -914,12 +916,17 @@ create yourself repair your own cognitive debt. AI is a scaffold, not a substitu
   it to the window: the graph is keyed on the diagram id, so it remounts 
   and React Flow's first fit runs, which is the legibility rule in practice 
   (a diagram is sized to read without zooming). **Doors:** a waypoint whose 
-  `opensDiagramId` names a diagram shows a small corner marker, lucide 
+  `opensDiagramId` names a diagram showed a small corner marker, lucide 
   `ArrowDownRight` in a round amber badge at its bottom-right 
   (`data-testid="door-marker"`, `aria-label="Opens <name>"`; the stop 
-  number keeps the top-left), and its card's header gets an amber **Open 
-  <diagram name>** button (`dialog-open-diagram`) that descends; a 
-  waypoint that isn't a door has neither. Double-click is still edit 
+  number keeps the top-left) **until later on Dec 10, when the marker was 
+  removed** (`feature-diagrams` feedback: "get rid of orange/white 
+  arrows"; a door is told by its card's door row and by what a 
+  double-click does), and its card's header gets an amber **Open 
+  <diagram name>** button (`dialog-open-diagram`) that descends (the 
+  whole door row went later on Dec 10 too; see the third round of 
+  `feature-diagrams` below); a 
+  waypoint that isn't a door has no door row. Double-click is still edit 
   (until later the same day: since `minimal-map` Part A a double-click on 
   a door descends and on anything else does nothing; see "Double-click 
   descends; a plain breadcrumb trail"). 
@@ -1027,13 +1034,18 @@ create yourself repair your own cognitive debt. AI is a scaffold, not a substitu
   nodes), found by the tests; it resets its menu and rename state when 
   the nav changes instead. A `breadcrumbMenu` ReactNode prop on 
   `WaypointGraph` would be the straight way; a follow-up. **The door's 
-  card** has a door row under the header (`dialog-door-row`): **Opens: 
+  card** had a door row under the header (`dialog-door-row`): **Opens: 
   <name>** (`dialog-opens`), **Open** (`dialog-open-diagram`, which read 
   "Open <name>" until now) and, for a door that is a stop of the tour, 
   **Continue in <name>** (`dialog-continue-in`), which descends and, if 
   the child has exactly one tour, starts it at stop 1 with the card open 
   (`continueThrough`); otherwise it just descends. Going Up afterwards 
-  doesn't resume the parent's tour (a later item if wanted). **A tour 
+  doesn't resume the parent's tour (a later item if wanted). **Removed 
+  later on Dec 10** (`feature-diagrams`, third round; Jon: "get rid of 
+  the second row that begins with--Opens:"): the row, its four testids, 
+  `DialogDoor`, the `door` prop and `continueThrough` are gone, a 
+  double-click on the door is the way down, and the Continue in test 
+  went with it. **A tour 
   belongs to its diagram:** the **Tour:** dropdown lists the current 
   diagram's tours only (`diagramTours`), the empty choice reads **None 
   (show this diagram)**, and when tours exist elsewhere a greyed, 
@@ -1064,7 +1076,7 @@ create yourself repair your own cognitive debt. AI is a scaffold, not a substitu
   root's refusal is in `tests/diagrams-api.spec.ts`); the scoped dropdown 
   and the counted rest, the picker, 
   the titled markdown view and export, Up ending the tour; Continue in 
-  with one child tour and with two), `tests/start-here.spec.ts` (the 
+  with one child tour and with two, until that test went with the row), `tests/start-here.spec.ts` (the 
   Intro on a deep-linked child selects the child's tour and stays there) 
   and `tests/tour-dialog.spec.ts` (the empty choice; the tour's name, 
   not the whole row, leaves on None, since the row holds the breadcrumb 
@@ -1100,7 +1112,8 @@ create yourself repair your own cognitive debt. AI is a scaffold, not a substitu
   testids are unchanged, so `DiagramMenu`'s portal and its click-to-rename 
   on `breadcrumb-current` work as before, and the row still shows only 
   with more than one diagram or a tour running. Unchanged: data, API, the 
-  door marker, the card's door row and Continue in, `?d=`, the 
+  door marker, the card's door row and Continue in (all three gone 
+  later on Dec 10), `?d=`, the 
   single-click grace. Covered by `tests/diagrams.spec.ts` ("double-click 
   on a door descends; on any other waypoint it does nothing", with a 
   person-style double-click as in basic.spec; every former Up click is 
@@ -1302,7 +1315,192 @@ create yourself repair your own cognitive debt. AI is a scaffold, not a substitu
   since a tour's stops may be only part of the diagram (Podcast's models 
   are no stop); with the setting off a tour still fits its stops as 
   since Dec 9. Checked headless on this instance: all 11 Overview 
-  waypoints inside the canvas at launch, stop 1 glowing ✅
+  waypoints inside the canvas at launch, stop 1 glowing ✅ 
+  (Dec 10, later: the setting also shapes the waypoint card: no 
+  narrative bar, Description always open and editable, no Notes, More 
+  collapsed; see the third round of `feature-diagrams` below.)
+
+- **The child is the parent box opened; links that leave a diagram are 
+  stubs; a Product type** (Dec 10, `feature-diagrams`; 
+  `WaypointGraph.tsx`, `CognitiveToursApp.tsx`, `app/lib/types.ts`, 
+  `waypoint-colors.ts`, `waypoint-icons.tsx`, `TourBar.tsx`). After 
+  `f452619` a child diagram showed only the waypoints filed on it: the 
+  door that opened it was not in it, so the Podcast diagram was ten 
+  operations with nothing saying what they were inside, and a link whose 
+  other end was on another diagram was kept in the data and drawn 
+  nowhere. Jon, Dec 10: "Our introductory view is going to be initially 
+  the green box and the two purple boxes. The green box is going to be a 
+  new type called product. And what we are calling goals in purple boxes 
+  are going to be features... Each of the purple boxes, when double 
+  clicked, will expand to show the items that are connected below them." 
+  And: "fill the canvas with a nested diagram... double clicking purple 
+  yields a nested diagram that looks like what we see here, but will have 
+  more we'll add later." This item builds rules 2 and 3 of ADR 009 
+  (`docs/adr/009-nested-diagrams.md`, from the review of SHriMP, leveled 
+  DFDs, IDEF0 and C4); rules 1, 4 and 5 are the Dec 10 items above. 
+  **The frame box** (rule 2, "the child is the parent box opened"): the 
+  waypoint whose `opensDiagramId` is the diagram shown is drawn in it as 
+  the same waypoint, not a copy (one React Flow node per id; it is not 
+  otherwise on this diagram), `data-testid="frame-box"`, 
+  `data-frame-box="true"`: its type chip and label under a heavier dark 
+  border (`border-[3px] !border-slate-700`), centred above 
+  the diagram's waypoints (x at the mean centre of the waypoints, its top 
+  160 px above the topmost, from React Flow's measured sizes; recomputed 
+  as waypoints load or move), `draggable: false` and `connectable: 
+  false`, its position never saved (the graph drops position changes for 
+  it, so a drag on it never PUTs). Its links to waypoints in the diagram 
+  now have both ends present and are drawn, so the needs' "reached 
+  through" links to the Podcast feature appear. A single click opens its 
+  card as for any waypoint, without the door row (it opens the diagram 
+  you are in); **a double-click on it goes up** to the breadcrumb's 
+  parent through `onGoToDiagram`, the ancestor link's handler, so the 
+  door comes back selected. It belongs to the parent's data: 
+  `diagramWaypoints` doesn't include it, so the stop picker, Export full 
+  map, the batch selection and make-room leave it out, and a tour's 
+  stops are the tour's own. Of several doors opening one diagram, the 
+  one on the breadcrumb's parent, else the first (`frameWaypoint`). The 
+  root, which nothing opens, has none. **Stubs** (rule 3, "balance 
+  across the boundary"): a link with exactly one end on the diagram 
+  shown, the other on another diagram and not the frame box, is drawn to 
+  a stub: a view-only node `stub-<waypointId>` (`isStubId`, like 
+  `isGuideEdgeId`; never in the data), `data-testid="external-stub"`, 
+  small and grey (`bg-slate-100 border-slate-300 text-slate-600`), the 
+  external waypoint's label (`external-stub-label`, cut at 40 
+  characters) and in smaller type "On <diagram>" 
+  (`external-stub-diagram`); one per external waypoint however many 
+  links reach it; a row 160 px below the bottommost waypoint, left to 
+  right by the x of their inside ends, 200 px apart; `draggable`, 
+  `selectable` and `connectable` false. The link keeps its label and is 
+  dimmed (`ct-dimmed`); its end on the stub can't be dragged elsewhere 
+  (the stub has one hidden handle, and the stored attachment point at 
+  that end is dropped). A click on a stub shows a small card at the 
+  canvas's top-left (`stub-card`: type, label, "On <diagram>", **Go** 
+  `stub-go`, ✕; Escape or a canvas click closes it; nothing editable); 
+  **a double-click on a stub, or Go, travels** to that waypoint's 
+  diagram with it selected and no card open (`travelTo` → `goToDiagram` 
+  with a new `selectId` option; `?d=` pushed; the breadcrumb path is 
+  the one descended if the diagram is on it, else computed from doors). 
+  An external whose inside ends are all filtered out has no stub, and 
+  its links aren't drawn. **One link is no stub:** from a door here to a 
+  waypoint inside the diagram it opens (the needs' links to the Podcast 
+  feature, seen from the root). That is the child's own link, drawn 
+  there to its frame box; a stub under each door for every inner 
+  waypoint would fill the root Jon wants at three boxes. The app splits the links (`diagramEdges` and 
+  `externals` in `CognitiveToursApp.tsx`); the graph rewrites a stub 
+  end's node id and guards every handler (position changes, drag end, 
+  connect, reconnect, click, double-click) so a stub id never reaches 
+  the API. The `/api/data` shape and the server's stranded-link rule are 
+  unchanged: this is rendering. **Product** (`'Product'` after Goal in 
+  `WAYPOINT_TYPES`): the thing being made, the root of a map; fuchsia 
+  (`bg-fuchsia-200 border-fuchsia-600 text-fuchsia-950`; emerald, a shade 
+  apart from Feature's light green, for the first round that day), lucide 
+  `Package`, in the Intent Layer 
+  preset; the form's type list, the filter panel and its legend follow 
+  `WAYPOINT_TYPES`. No schema change (the type is a string). 
+  **Unchanged:** data, API and schema, the breadcrumb, 
+  `?d=`, the card, the tour path, the link panel (a frame link's Reverse 
+  or reconnect is refused by the server as a link across diagrams and 
+  rolls back), undo, make-room, the red halos, the markdown view. 
+  **Not here:** the draft's part 4, rebuilding the Studio map to the new 
+  shape (data, through the API; the orchestrator's); teaching the plugin 
+  skills the Product type. Covered by `tests/diagrams.spec.ts` (the 
+  frame box with the door's label, type and link, no marker, above the 
+  waypoints; one stub naming the root waypoint and "On Map", below, its 
+  link dimmed with its label; neither in + New Tour's picker nor in 
+  Export full map; a drag on the frame makes no PUT and moves nothing; 
+  the stub's card; double-click on the frame goes up; double-click on 
+  the stub lands on the root with the waypoint selected) ✅ 
+  **Second round, from feedback on the applied item** (Dec 10, three 
+  screenshots; Jon: "make product a different color from feature. get 
+  rid of orange/white arrows. make waypoint title editable. get rid of 
+  podcast pipeline whatever that is and the ghosts in the podcast view. 
+  make a create waypoint feature accessed from a new icon above the 
+  stack. roll it all into this item."). **Product is fuchsia** 
+  (`bg-fuchsia-200 border-fuchsia-600 text-fuchsia-950`): emerald sat too 
+  close to Feature's light green beside it on a root. **The door badge is 
+  gone** (`door-marker`, the amber round `ArrowDownRight`, and the node 
+  data's `opensDiagram` and the graph's `diagramName` prop that fed it): 
+  a door is told by what a double-click does and by the frame box inside; 
+  `tests/diagrams.spec.ts` now asserts the marker's absence and read the 
+  card's door row (`dialog-opens`) instead, until the third round below 
+  removed the row. **The title is editable in 
+  place** (`WaypointDetail.tsx`): the card's `h2` 
+  (`data-testid="waypoint-label"`) becomes a one-line box on click 
+  (`label-input`, `edit-label` around it, Save / Cancel; Enter saves, 
+  Escape cancels and never leaves a tour, the text areas' capture-phase 
+  pattern), whitespace-only is refused (Save disabled, Enter inert), it 
+  saves only `label` through the same `onSaveField` → `updateWaypoint` 
+  path (`PUT /api/waypoints/<id>`), and the "Save your changes?" guard 
+  covers it like description and notes (one `editing` state for the three 
+  fields); while editing, an `sr-only` `h2` keeps `waypoint-dialog-title` 
+  so the card stays labelled. The frame box's card is the same waypoint, 
+  so its title edits too. **A New waypoint icon above the stack** 
+  (`WaypointGraph.tsx`): a round white 26 px button, lucide `SquarePlus`, 
+  `data-testid="create-waypoint"`, title and `aria-label` "New waypoint", 
+  above React Flow's bottom-left controls (+ − fit lock) and the Aa 
+  button; one `Panel` holds both (the `Controls` panel is made a static 
+  flex child, `!static !m-0`), so they stack at one left edge. It opens 
+  the same create form as the top-right **+ Add Waypoint** 
+  (`onAddWaypointClick`), so the waypoint lands on the current diagram at 
+  the last click, else the cursor, else mid-view, and it renders on every 
+  site, a minimal map included, where it is the only way to add (the 
+  top-right button stays hidden there). **Data, not code:** the parked 
+  "Podcast pipeline" diagram, its ten operations, five models and its 
+  tour were deleted through the API (a copy is in the session 
+  scratchpad, `studio-before-pipeline-delete-*.json`); the 20 links the 
+  waypoint deletes left dangling were removed by hand, since a waypoint 
+  delete does not remove its links from the bulk load (noted; the 
+  stranded links were the "ghosts"). With no link leaving Podcast there 
+  are no stubs; the stub rendering stays for when one does. Covered by 
+  `tests/edit-in-place.spec.ts` (title: Escape restores, blank refused, 
+  Enter saves, the node and a reload follow), `tests/basic.spec.ts` (the 
+  icon sits above the Aa button at its left edge, opens the form, and the 
+  saved waypoint is on the map) and the updated `tests/diagrams.spec.ts` ✅ 
+  **Third round, from feedback on the card** (Dec 10; Jon: "I don't 
+  know what that thing is in the yellow and orange box, but it can go 
+  away for now. In its place, editable description. Which is not 
+  collapsed. And then two collapsed items, notes and more. Actually for 
+  now, get rid of notes and we can bring them back if needed. in this 
+  view, get rid of the second row that begins with--Opens:"). **On 
+  every site, the card's door row is gone** (`WaypointDialog.tsx`): the 
+  "Opens: <name>" row with **Open** and **Continue in <name>**, its 
+  testids `dialog-door-row`, `dialog-opens`, `dialog-open-diagram` and 
+  `dialog-continue-in`, the `DialogDoor` type and `door` prop, and 
+  `continueThrough` in `CognitiveToursApp.tsx` (built earlier the same 
+  day, with no user yet); `descendThrough` stays, a double-click on the 
+  door is the one way down, and the card's header is **Stop N of M**, 
+  **Prev**, **Next** and **×** alone. **Under `MINIMAL_MAP` only** 
+  (`WaypointDetail.tsx`): the yellow box was the stop's docent narrative 
+  from Edit tour, and the card now shows no narrative bar 
+  (`docent-narrative-bar`), the **Description** always open and editable 
+  in place under a static heading (`section-description` stays on it, 
+  with no button, `aria-expanded` or chevron; "+ Add a description" as 
+  before), no **Notes** section at all, and **More** as before 
+  (collapsed by default, remembered; Edit and Delete under it). With the 
+  setting off the card is unchanged (narrative, Description expander 
+  with its no-narrative default, Notes, More), so the owner's docent 
+  mode and the suite are untouched; `useCardSections` is unchanged and 
+  simply bypassed for the description on a minimal map. Tests: 
+  `tests/diagrams.spec.ts` descends by the person-style double-click 
+  wherever it used the row, asserts the row's absence on a door's card 
+  and a plain one's, and the "Continue in" test is removed (a one-line 
+  comment says why); `tests/tour-dialog.spec.ts` used none of the 
+  testids, so it is unchanged. The on-state has no Playwright test (the 
+  suite's single `.env.test` can't set it); it was checked in a headless 
+  browser against a scratch copy with `NEXT_PUBLIC_MINIMAL_MAP=true` and 
+  `NEXT_PUBLIC_OPEN_ON_TOUR=true`: on stop 1 and, after Next, stop 2 of 
+  the first tour the card reads Stop N of 6 with Prev and Next, has no 
+  narrative bar and no door row, shows a static Description heading (a 
+  `div`, no `aria-expanded`, no chevron) with the text, no Notes 
+  section, More present and collapsed, and the in-place editor opens on 
+  a click; no page errors. One thing seen on the way, pre-existing and 
+  the same with the setting off: with a stop just clicked on the map, 
+  the first Escape in the description's text box is sometimes swallowed 
+  before React sees it (the window's capture listeners fire, the bubble 
+  ones don't; the second Escape cancels): the graph's capture-phase 
+  Escape that clears a selection (`WaypointGraph.tsx`) takes it while 
+  the clicked stop is still React Flow's selected node; not touched 
+  here. ✅
 
 ### What is NOT yet built
 - File content preview in detail panel
@@ -1610,6 +1808,9 @@ Margaret-Anne's intended ontology — not fully implemented yet:
 
 **Strategic level:**
 - **Goal** — the highest level "why" (e.g. "Mitigate and repair cognitive debt") — now implemented as a type ✅
+- **Product** (Dec 10) — the thing being made, the root of a map; its 
+  Features sit beside it on the root diagram and each opens the diagram 
+  below (see ADR 009)
 - **User Need** — specific needs that support goals
 
 **Tactical level:**
@@ -1628,6 +1829,7 @@ Margaret-Anne's intended ontology — not fully implemented yet:
 
 **Intended edge semantics but not enforced:**
 - Goal → motivates → User Need
+- Product → offers → Feature
 - User Need → supported by → Feature
 - Feature → contains → Feature
 - Feature → implemented by → Code Component
@@ -1746,6 +1948,7 @@ Full constitution: .specify/memory/constitution.md
 - **Triple Debt paper** — cognitive debt + intent debt + technical debt
 - **TagSEA** (2006) — predecessor, waypoints and routes in Eclipse: Storey, Cheng, Bull, Rigby, *Shared waypoints and social tagging to support collaboration in software development*, CSCW 2006, https://doi.org/10.1145/1180875.1180906
 - **Tours Eclipse plugin** (2006) — direct ancestor of tour concept: Cheng, Desmond, Storey, *Presentations by programmers for programmers*, ICSE 2007, https://doi.org/10.1109/ICSE.2007.67 (`docs/papers/tours-2006.pdf`)
+- **SHriMP views** (Storey, UVic) — nested graphs with fisheye zoom; the ancestor of this project's diagrams: see ADR 009
 - **Habitat engineering** — Russ Miles, *The Sovereign Engineer*, and the AI Literacy Superpowers plugin: environments that make good AI output the default (related; intent for the agent)
 - **Lattice** — Rahul Garg's open-source skills for AI coding assistants, from his martinfowler.com series on reducing friction in AI-assisted development (related; context for the agent)
 - **SpecStory** — saves AI coding conversations as Markdown ("Intent is the new source code"); captures intent automatically, without curation

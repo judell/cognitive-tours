@@ -9,6 +9,7 @@ import {
   ControlButton,
   Controls,
   Handle,
+  Panel,
   Position,
   useReactFlow,
   getViewportForBounds,
@@ -22,7 +23,7 @@ import {
   type NodeTypes,
   type NodeProps,
 } from '@xyflow/react';
-import { ArrowDownRight, Eye } from 'lucide-react';
+import { Eye, SquarePlus } from 'lucide-react';
 import type { Waypoint, WaypointEdge, FilterState, EdgeMarker, HandleId } from '@/app/lib/types';
 import { HANDLE_IDS } from '@/app/lib/types';
 import { WAYPOINT_COLORS } from '@/app/lib/waypoint-colors';
@@ -43,8 +44,18 @@ type WaypointNodeData = {
   isLastRead?: boolean;
   /** Stop 1 of a tour just selected, before any stop has been opened (Dec 10): a heavier ring and a pulsing glow, the way in. */
   isStartStop?: boolean;
-  /** A door (Dec 10): the name of the diagram this waypoint opens. A corner marker. */
-  opensDiagram?: string;
+  /**
+   * The frame box (Dec 10, feature-diagrams): the door that opens the diagram
+   * shown, drawn in it as its frame. A heavier border, not draggable; a
+   * double-click goes up.
+   */
+  isFrame?: boolean;
+};
+
+/** A stub (Dec 10, feature-diagrams): a waypoint on another diagram that a link from this one reaches. */
+type StubNodeData = {
+  waypoint: Waypoint;
+  diagramName: string;
 };
 
 /**
@@ -106,6 +117,20 @@ const BRIDGE_COLOR = '#d97706';
 const STOP_COLOR = '#f59e0b';
 const TOUR_GUIDE_PREFIX = 'tour-guide-';
 const isGuideEdgeId = (id: string) => id.startsWith(TOUR_GUIDE_PREFIX);
+// Stubs (Dec 10, feature-diagrams) are view-only nodes, `stub-<waypointId>`,
+// standing for a waypoint on another diagram; like the guides they are never
+// in the data, and every handler that could reach the API skips them.
+const STUB_PREFIX = 'stub-';
+const isStubId = (id: string) => id.startsWith(STUB_PREFIX);
+const stubIdFor = (waypointId: string) => `${STUB_PREFIX}${waypointId}`;
+const waypointIdOfStub = (id: string) => id.slice(STUB_PREFIX.length);
+// Where the frame box and the stubs sit: the frame's top this far above the
+// topmost waypoint, the stubs' row this far below the bottommost, one stub
+// every STUB_STEP px.
+const FRAME_GAP = 160;
+const STUB_GAP = 160;
+const STUB_STEP = 200;
+const STUB_LABEL_MAX = 40;
 // Margin kept around a stop when a step pans the whole-tour view.
 const STEP_MARGIN = 16;
 // How long a click on a waypoint waits for a second one before opening the
@@ -143,9 +168,17 @@ function WaypointNode({ data, selected }: NodeProps & { data: WaypointNodeData }
       data-tour-stop={isStop ? String(data.stopNumber) : undefined}
       data-last-read={data.isLastRead ? 'true' : undefined}
       data-start-stop={data.isStartStop ? 'true' : undefined}
+      data-testid={data.isFrame ? 'frame-box' : undefined}
+      data-frame-box={data.isFrame ? 'true' : undefined}
       // The Intro's "Step through a tour" step rings this stop.
       data-start-here={data.isStartStop ? 'tour-controls' : undefined}
-      title={data.isNew ? 'New: click it, or double-click to write its description' : undefined}
+      title={
+        data.isFrame
+          ? 'The diagram you are in. Double-click to go up'
+          : data.isNew
+            ? 'New: click it, or double-click to write its description'
+            : undefined
+      }
       // The stop you closed last: a dashed amber ring outside the border
       // (an outline, since ring is a box-shadow and has no dashed form).
       style={data.isLastRead && !data.isActiveTourStep ? { outline: `3px dashed ${STOP_COLOR}`, outlineOffset: 3 } : undefined}
@@ -153,8 +186,9 @@ function WaypointNode({ data, selected }: NodeProps & { data: WaypointNodeData }
       // opens the edit form without also zooming in. Wheel zoom still works.
       // Rings, strongest first: the open stop (or search match), the red
       // "new" halo, a batch selection, the glowing first stop of a tour just
-      // selected, then a tour stop's amber border.
-      className={`nopan px-3 py-2 rounded-lg border-2 transition-transform text-sm font-medium max-w-[180px] shadow-sm ${colorClass} ${
+      // selected, then a tour stop's amber border. The frame box keeps its
+      // type's colours under a heavier, dark border.
+      className={`nopan px-3 py-2 rounded-lg ${data.isFrame ? 'border-[3px] !border-slate-700' : 'border-2'} transition-transform text-sm font-medium max-w-[180px] shadow-sm ${colorClass} ${
         data.isActiveTourStep || data.isCurrentMatch
           ? 'scale-[1.2] ring-[6px] ring-offset-2 ring-blue-500 shadow-xl shadow-blue-500/60'
           : data.isNew
@@ -188,20 +222,10 @@ function WaypointNode({ data, selected }: NodeProps & { data: WaypointNodeData }
         <WaypointTypeIcon type={data.waypoint.type} />
         <span className="opacity-60">{data.waypoint.type}</span>
       </div>
+      {/* A door into another diagram carries no badge (the amber corner arrow
+          went Dec 10, feature-diagrams: "get rid of orange/white arrows"); a door
+          is told by what a double-click does, and by the frame box inside. */}
       <div className="leading-tight">{data.waypoint.label}</div>
-      {data.opensDiagram && (
-        // A door into another diagram: a small round amber badge in the
-        // bottom-right corner (the stop number has the top-left). Opening it
-        // is the card's Open button; this only marks the waypoint.
-        <span
-          data-testid="door-marker"
-          aria-label={`Opens ${data.opensDiagram}`}
-          title={`Opens the diagram "${data.opensDiagram}"`}
-          className="absolute -bottom-2 -right-2 w-5 h-5 rounded-full bg-amber-500 text-white flex items-center justify-center shadow-sm pointer-events-none"
-        >
-          <ArrowDownRight size={14} aria-hidden="true" />
-        </span>
-      )}
       {HANDLE_SPOTS.map(h => (
         <Handle key={h.id} type="source" id={h.id} position={h.position} style={h.style} className={HANDLE_CLASS} />
       ))}
@@ -209,7 +233,36 @@ function WaypointNode({ data, selected }: NodeProps & { data: WaypointNodeData }
   );
 }
 
-const nodeTypes: NodeTypes = { waypointNode: WaypointNode as React.ComponentType<NodeProps> };
+/**
+ * A stub (Dec 10, feature-diagrams; ADR 009 rule 3): a small grey box for a
+ * waypoint on another diagram that a link from this one reaches, with its
+ * label and, smaller, its diagram's name. Not selectable, draggable or
+ * connectable; a click shows a small card with Go, a double-click goes there.
+ * One handle of each type at the top, hidden, so a link can end on it (the
+ * link's stored attachment point is dropped for this end; see rfEdges).
+ */
+function StubNode({ data }: NodeProps & { data: StubNodeData }) {
+  const label = data.waypoint.label;
+  const shown = label.length > STUB_LABEL_MAX ? `${label.slice(0, STUB_LABEL_MAX - 1)}…` : label;
+  return (
+    <div
+      data-testid="external-stub"
+      data-stub-for={data.waypoint.id}
+      title={`${label} — on ${data.diagramName}. Double-click to go there`}
+      className="nopan px-2 py-1 rounded border border-slate-300 bg-slate-100 text-slate-600 text-xs max-w-[180px] shadow-sm cursor-pointer"
+    >
+      <Handle type="target" id="top" position={Position.Top} isConnectable={false} className="!opacity-0 !pointer-events-none" />
+      <Handle type="source" id="top" position={Position.Top} isConnectable={false} className="!opacity-0 !pointer-events-none" />
+      <div className="leading-tight" data-testid="external-stub-label">{shown}</div>
+      <div className="text-[10px] text-slate-500 truncate" data-testid="external-stub-diagram">On {data.diagramName}</div>
+    </div>
+  );
+}
+
+const nodeTypes: NodeTypes = {
+  waypointNode: WaypointNode as React.ComponentType<NodeProps>,
+  stubNode: StubNode as React.ComponentType<NodeProps>,
+};
 
 // React Flow's default edge stroke; the end symbols are filled with it.
 const EDGE_STROKE = '#b1b1b7';
@@ -295,7 +348,22 @@ const isHandleId = (id: string | null | undefined): id is HandleId =>
 
 interface WaypointGraphProps {
   waypoints: Waypoint[];
+  /**
+   * The links to draw: both ends in `waypoints`, or one end there and the
+   * other the frame box or an external waypoint (then drawn to its stub).
+   */
   edges: WaypointEdge[];
+  /**
+   * The frame box (Dec 10, feature-diagrams): the door that opens the diagram
+   * shown, drawn in it, centred above its waypoints, as the same waypoint
+   * (one React Flow node per id; it is not otherwise on this diagram). Null
+   * on the root, which nothing opens.
+   */
+  frameWaypoint?: Waypoint | null;
+  /** Waypoints on other diagrams that a link in `edges` reaches: one stub each, in a row below. */
+  externals?: { waypoint: Waypoint; diagramName: string }[];
+  /** A stub's double-click, or its card's Go: go to that waypoint's diagram with it selected. */
+  onTravelTo?: (waypointId: string) => void;
   selectedWaypointId: string | null;
   activeTourWaypointIds: string[];
   /**
@@ -305,8 +373,9 @@ interface WaypointGraphProps {
   onSelectWaypoint: (id: string | null, open: boolean) => void;
   /**
    * Double-clicking a node (Dec 10, minimal-map Part A): a door descends into
-   * the diagram it opens, as the card's Open does; any other waypoint does
-   * nothing (Edit is under the card's More). The handler decides.
+   * the diagram it opens (the one way down since the card's door row went,
+   * later on Dec 10); any other waypoint does nothing (Edit is under the
+   * card's More). The handler decides.
    */
   onDescendThrough: (id: string) => void;
   onConnect: (connection: LinkEnds & { label?: string }) => void;
@@ -336,12 +405,11 @@ interface WaypointGraphProps {
    * name is a link that goes up to that diagram; the current one is last, in
    * bold, and no link (a plain breadcrumb trail; the ↑ Up control went Dec 10).
    * The row shows when the site has more than one diagram, or during a tour
-   * (the tour's name joins it). `diagramName(id)` names the diagram a door opens.
+   * (the tour's name joins it).
    */
   diagramPath?: { id: string; name: string }[];
   diagramCount?: number;
   onGoToDiagram?: (id: string) => void;
-  diagramName?: (id: string) => string | null;
   /** During a tour: the index in activeTourWaypointIds of the stop open in
    *  the dialog, else of the stop closed last, else -1 (nothing walked yet).
    *  Stops before it are the trail walked so far; it → next is the bridge. */
@@ -377,9 +445,14 @@ const NEW_NODE_WIDTH = 180;
 const NEW_NODE_HEIGHT = 60;
 const NEW_NODE_MARGIN = 16;
 
+const NO_EXTERNALS: { waypoint: Waypoint; diagramName: string }[] = [];
+
 function Graph({
   waypoints,
   edges,
+  frameWaypoint = null,
+  externals = NO_EXTERNALS,
+  onTravelTo,
   selectedWaypointId,
   activeTourWaypointIds,
   onSelectWaypoint,
@@ -402,7 +475,6 @@ function Graph({
   diagramPath = [],
   diagramCount = 1,
   onGoToDiagram,
-  diagramName,
   tourStepIndex = -1,
   currentStopId = null,
   lastReadStopId = null,
@@ -546,11 +618,34 @@ function Graph({
     [matchIds, matchIndex, searchQuery, onSelectWaypoint]
   );
 
-  const nodes: Node[] = useMemo(
-    () =>
-      waypoints
-        .filter(w => !hiddenNodeIds.has(w.id))
-        .map(w => {
+  const frameId = frameWaypoint?.id ?? null;
+
+  // The stubs drawn: one per external waypoint with a link to a visible
+  // waypoint here, keyed by the external's id, with the x of its first inside
+  // end (the row's order). An external whose inside ends are all filtered
+  // out has no stub, and its links aren't drawn either.
+  const stubs = useMemo(() => {
+    const byId = new Map<string, { waypoint: Waypoint; diagramName: string; insideX: number }>();
+    const here = new Map(waypoints.map(w => [w.id, w]));
+    for (const ext of externals) {
+      for (const e of edges) {
+        const insideId = e.source === ext.waypoint.id ? e.target : e.target === ext.waypoint.id ? e.source : null;
+        if (!insideId || hiddenNodeIds.has(insideId)) continue;
+        const inside = here.get(insideId);
+        if (!inside) continue;
+        byId.set(ext.waypoint.id, {
+          ...ext,
+          insideX: inside.position.x + (measured.get(insideId)?.width ?? NEW_NODE_WIDTH) / 2,
+        });
+        break;
+      }
+    }
+    return byId;
+  }, [externals, edges, waypoints, hiddenNodeIds, measured]);
+
+  const nodes: Node[] = useMemo(() => {
+    const visible = waypoints.filter(w => !hiddenNodeIds.has(w.id));
+    const result: Node[] = visible.map(w => {
           // A search with matches takes over the tour's spotlight.
           const inTour = !searching && activeTourWaypointIds.length > 0;
           const isCurrentStop = inTour && w.id === currentStopId;
@@ -575,7 +670,6 @@ function Graph({
               stopNumber: stopIndex >= 0 ? stopIndex + 1 : undefined,
               isLastRead: inTour && w.id === lastReadStopId,
               isStartStop: inTour && highlightStartStop && stopIndex === 0,
-              opensDiagram: w.opensDiagramId ? diagramName?.(w.opensDiagramId) ?? undefined : undefined,
             },
             selected: multiSelected.has(w.id) || w.id === selectedWaypointId,
             measured: measured.get(w.id),
@@ -583,9 +677,68 @@ function Graph({
             zIndex: isCurrentStop || isCurrentMatch ? 1000 : undefined,
             style: opacity !== undefined ? { opacity } : undefined,
           };
-        }),
-    [waypoints, selectedWaypointId, multiSelected, measured, activeTourWaypointIds, currentStopId, lastReadStopId, highlightStartStop, hiddenNodeIds, searching, currentMatchId, matchIds, isNewWaypoint, justCreatedIds, diagramName]
-  );
+        });
+
+    // The frame box and the stubs are laid out from the diagram's own
+    // waypoints (the visible ones; all of them if every one is filtered
+    // out), with React Flow's measured sizes where it has them: the frame
+    // centred FRAME_GAP above the topmost, the stubs in a row STUB_GAP below
+    // the bottommost, left to right by the x of their inside ends. Both are
+    // recomputed as waypoints load or move, and never saved.
+    const extent = visible.length > 0 ? visible : waypoints;
+    if (extent.length > 0 && (frameWaypoint || stubs.size > 0)) {
+      const sizeOf = (id: string) => measured.get(id) ?? { width: NEW_NODE_WIDTH, height: NEW_NODE_HEIGHT };
+      let top = Infinity;
+      let bottom = -Infinity;
+      let sumCentreX = 0;
+      for (const w of extent) {
+        const s = sizeOf(w.id);
+        top = Math.min(top, w.position.y);
+        bottom = Math.max(bottom, w.position.y + s.height);
+        sumCentreX += w.position.x + s.width / 2;
+      }
+      const centreX = sumCentreX / extent.length;
+      const faded = searching ? { opacity: 0.2 } : undefined;
+      if (frameWaypoint) {
+        const s = sizeOf(frameWaypoint.id);
+        result.push({
+          id: frameWaypoint.id,
+          type: 'waypointNode',
+          position: { x: centreX - s.width / 2, y: top - FRAME_GAP },
+          data: {
+            waypoint: frameWaypoint,
+            isFrame: true,
+            isActiveTourStep: false,
+            isCurrentMatch: false,
+            isNew: false,
+          } satisfies WaypointNodeData,
+          draggable: false,
+          connectable: false,
+          selected: frameWaypoint.id === selectedWaypointId,
+          measured: measured.get(frameWaypoint.id),
+          style: faded,
+        });
+      }
+      const ordered = [...stubs.values()].sort((a, b) => a.insideX - b.insideX);
+      const rowWidth = ordered.length * STUB_STEP - (STUB_STEP - NEW_NODE_WIDTH);
+      ordered.forEach((stub, i) => {
+        const id = stubIdFor(stub.waypoint.id);
+        result.push({
+          id,
+          type: 'stubNode',
+          position: { x: centreX - rowWidth / 2 + i * STUB_STEP, y: bottom + STUB_GAP },
+          data: { waypoint: stub.waypoint, diagramName: stub.diagramName } satisfies StubNodeData,
+          draggable: false,
+          selectable: false,
+          connectable: false,
+          deletable: false,
+          measured: measured.get(id),
+          style: faded,
+        });
+      });
+    }
+    return result;
+  }, [waypoints, frameWaypoint, stubs, selectedWaypointId, multiSelected, measured, activeTourWaypointIds, currentStopId, lastReadStopId, highlightStartStop, hiddenNodeIds, searching, currentMatchId, matchIds, isNewWaypoint, justCreatedIds]);
 
   // Closing the dialog clears the app's selection without a click on the
   // canvas, so React Flow never hears that the node was deselected; drop it
@@ -809,12 +962,19 @@ function Graph({
     const pairKey = (a: string, b: string) => `${a}|${b}`;
     // Pairs with a link of their own (either way round); the rest get a guide.
     const linkedPairs = new Set<string>();
+    // A link that leaves the diagram ends on the external waypoint's stub
+    // (its stored attachment point at that end is dropped: the stub has one
+    // handle), and is dimmed like a non-tour link. One whose stub isn't
+    // drawn (its inside end filtered out) isn't drawn either.
+    const isExternal = (id: string) => externals.some(x => x.waypoint.id === id);
     const result: Edge[] = edges
       .filter(e => !hiddenNodeIds.has(e.source) && !hiddenNodeIds.has(e.target))
+      .filter(e => (!isExternal(e.source) || stubs.has(e.source)) && (!isExternal(e.target) || stubs.has(e.target)))
       .map(e => {
+        const toStub = isExternal(e.source) || isExternal(e.target);
         // Full strength only between two matches (or two tour stops).
         const lit = searching ? matchIds : activeTourWaypointIds;
-        let dimmed = lit.length > 0 && !(lit.includes(e.source) && lit.includes(e.target));
+        let dimmed = toStub || (lit.length > 0 && !(lit.includes(e.source) && lit.includes(e.target)));
         const forward = pairKey(e.source, e.target);
         const backward = pairKey(e.target, e.source);
         const isTrail = tourPath.trail.has(forward) || tourPath.trail.has(backward);
@@ -830,12 +990,15 @@ function Graph({
         const stroke = isBridge || isTrail ? linkSize.stroke * 1.5 : linkSize.stroke;
         return {
           id: e.id,
-          source: e.source,
-          target: e.target,
+          source: isExternal(e.source) ? stubIdFor(e.source) : e.source,
+          target: isExternal(e.target) ? stubIdFor(e.target) : e.target,
           // Unset: React Flow takes the first handle of each kind, right-middle -> left-middle.
-          sourceHandle: e.sourceHandle,
-          targetHandle: e.targetHandle,
-          label: dimmed || relabelling ? undefined : e.label,
+          sourceHandle: isExternal(e.source) ? undefined : e.sourceHandle,
+          targetHandle: isExternal(e.target) ? undefined : e.targetHandle,
+          // A stub's link keeps its label (dimmed with the line); its end on
+          // the stub can't be dragged elsewhere.
+          label: (dimmed && !toStub) || relabelling ? undefined : e.label,
+          reconnectable: toStub ? false : undefined,
           labelStyle: { fontSize: linkLabelSize },
           labelBgPadding: [linkLabelSize * 0.4, linkLabelSize * 0.2],
           selected: e.id === selectedEdgeId,
@@ -885,7 +1048,7 @@ function Graph({
       if (g) result.push(g);
     }
     return result;
-  }, [edges, activeTourWaypointIds, tourPath, selectedEdgeId, hiddenNodeIds, searching, matchIds, linkLabelSize, linkSize, relabelling]);
+  }, [edges, externals, stubs, activeTourWaypointIds, tourPath, selectedEdgeId, hiddenNodeIds, searching, matchIds, linkLabelSize, linkSize, relabelling]);
 
   const [pendingConnection, setPendingConnection] = useState<LinkEnds | null>(null);
   const [pendingLabel, setPendingLabel] = useState('');
@@ -912,6 +1075,9 @@ function Graph({
       const draggedEnd = reconnectingEndRef.current;
       reconnectingEndRef.current = null;
       if (!moved) return;
+      // Never onto a stub, and a stub's link isn't reconnectable (rfEdges);
+      // the frame box isn't connectable, so neither end can land on it.
+      if ([moved.source, moved.target, oldEdge.source, oldEdge.target].some(isStubId)) return;
       const oldSourceHandle = isHandleId(oldEdge.sourceHandle) ? oldEdge.sourceHandle : 'right';
       const oldTargetHandle = isHandleId(oldEdge.targetHandle) ? oldEdge.targetHandle : 'left';
       const ends: LinkEnds =
@@ -1011,8 +1177,16 @@ function Graph({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [focusKey, getInternalNode, getViewport, setCenter, getNodesBounds, setViewport]);
 
-  // Dropping a waypoint on others pushes them aside.
-  const onNodeDragStop = useCallback((_: React.MouseEvent, node: Node) => runMakeRoom([node.id]), [runMakeRoom]);
+  // Dropping a waypoint on others pushes them aside. The frame box and the
+  // stubs aren't draggable; should a drag end on one anyway, nothing moves
+  // and nothing is saved.
+  const onNodeDragStop = useCallback(
+    (_: React.MouseEvent, node: Node) => {
+      if (isStubId(node.id) || node.id === frameId) return;
+      runMakeRoom([node.id]);
+    },
+    [runMakeRoom, frameId]
+  );
 
   const onNodesChange = useCallback(
     (changes: NodeChange[]) => {
@@ -1043,12 +1217,13 @@ function Graph({
         setConfirmingDelete(false);
       }
       changes.forEach(change => {
-        if (change.type === 'position' && change.position) {
+        // The frame box's and the stubs' positions are computed, never saved.
+        if (change.type === 'position' && change.position && !isStubId(change.id) && change.id !== frameId) {
           onNodePositionChange(change.id, change.position);
         }
       });
     },
-    [onNodePositionChange]
+    [onNodePositionChange, frameId]
   );
 
   // React Flow's own selection changes: a click on a waypoint or the canvas
@@ -1070,6 +1245,10 @@ function Graph({
   // (a self-loop or duplicate is refused by the app with a message).
   const handleConnect = useCallback(
     (connection: Connection) => {
+      // Not to or from a stub or the frame box (neither is connectable; the
+      // server would refuse a link across diagrams anyway).
+      const ends = [connection.source, connection.target];
+      if (ends.some(id => !id || isStubId(id) || id === frameId)) return;
       if (connection.source && connection.target) {
         setPendingConnection({
           source: connection.source,
@@ -1080,7 +1259,7 @@ function Graph({
         setPendingLabel('');
       }
     },
-    []
+    [frameId]
   );
 
   const confirmConnect = useCallback(() => {
@@ -1104,8 +1283,33 @@ function Graph({
   useEffect(() => () => {
     if (clickTimerRef.current) clearTimeout(clickTimerRef.current);
   }, []);
+  // A stub's card (Dec 10): the external waypoint's label and diagram, with
+  // Go; nothing editable. Keyed by the waypoint's id; cleared by a click on
+  // the canvas, Escape or its ×.
+  const [stubCardId, setStubCardId] = useState<string | null>(null);
+  const stubCard = stubCardId ? stubs.get(stubCardId) ?? null : null;
+  useEffect(() => {
+    if (!stubCard) return;
+    const handler = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      e.stopPropagation();
+      setStubCardId(null);
+    };
+    window.addEventListener('keydown', handler, true);
+    return () => window.removeEventListener('keydown', handler, true);
+  }, [stubCard]);
+
   const onNodeClick = useCallback(
     (e: React.MouseEvent, node: Node) => {
+      if (isStubId(node.id)) {
+        // A stub: its card, at once (nothing can open over the stub). The
+        // second click of a double-click is the double-click handler's.
+        if (clickTimerRef.current) clearTimeout(clickTimerRef.current);
+        clickTimerRef.current = null;
+        if (e.detail <= 1) setStubCardId(waypointIdOfStub(node.id));
+        return;
+      }
+      setStubCardId(null);
       // Clicking a waypoint: the next new one goes just below it, not on it.
       const h = getInternalNode(node.id)?.measured.height ?? NEW_NODE_HEIGHT;
       const wNode = getInternalNode(node.id)?.measured.width ?? NEW_NODE_WIDTH;
@@ -1123,17 +1327,31 @@ function Graph({
     [onSelectWaypoint, searchQuery, onSearchChange, getInternalNode]
   );
 
+  // Double-click: a stub travels to its waypoint's diagram; the frame box
+  // goes up to the parent diagram, as the breadcrumb's ancestor link does;
+  // a door descends; anything else does nothing (onDescendThrough decides).
   const onNodeDoubleClick = useCallback(
     (_: React.MouseEvent, node: Node) => {
       if (clickTimerRef.current) clearTimeout(clickTimerRef.current);
       clickTimerRef.current = null;
+      if (isStubId(node.id)) {
+        setStubCardId(null);
+        onTravelTo?.(waypointIdOfStub(node.id));
+        return;
+      }
+      if (node.id === frameId) {
+        const parent = diagramPath[diagramPath.length - 2];
+        if (parent) onGoToDiagram?.(parent.id);
+        return;
+      }
       onDescendThrough(node.id);
     },
-    [onDescendThrough]
+    [onDescendThrough, onTravelTo, onGoToDiagram, frameId, diagramPath]
   );
 
   const onPaneClick = useCallback((e: React.MouseEvent) => {
     lastClickRef.current = screenToFlowPosition({ x: e.clientX, y: e.clientY });
+    setStubCardId(null);
     onSelectWaypoint(null, false);
     if (searchQuery) onSearchChange('');
   }, [onSelectWaypoint, searchQuery, onSearchChange, screenToFlowPosition]);
@@ -1329,19 +1547,38 @@ function Graph({
           deleteKeyCode={null}
         >
           <Background />
-          <Controls>
-            {/* Link size: labels 10 → 13 → 16 px and round again, lines and
-                symbols with them, remembered per browser. */}
-            <ControlButton
-              onClick={cycleLinkLabelSize}
-              title={`Link labels ${linkLabelSize}px, symbols ${linkSize.symbol}px. Click for ${nextLinkLabelSize(linkLabelSize)}px labels`}
-              aria-label="Link label size"
-              data-testid="link-label-size"
-              data-size={linkLabelSize}
+          {/* The bottom-left stack: New waypoint above React Flow's controls
+              (+ − fit lock) and the Aa button. One Panel holds both, so the
+              Controls' own panel is made a plain flex child (it is otherwise
+              absolutely positioned at the same corner). The create button is on
+              every site, a minimal map included (Dec 10, feature-diagrams: "make
+              a create waypoint feature accessed from a new icon above the stack";
+              there it is the only way to add). */}
+          <Panel position="bottom-left" className="flex flex-col items-start gap-2">
+            <button
+              type="button"
+              onClick={onAddWaypointClick}
+              data-testid="create-waypoint"
+              aria-label="New waypoint"
+              title="New waypoint"
+              className="flex items-center justify-center w-[26px] h-[26px] p-1 rounded-full bg-[#fefefe] hover:bg-[#f4f4f4] text-gray-800 shadow-[0_0_2px_1px_rgba(0,0,0,0.08)]"
             >
-              <span style={{ fontSize: 11, fontWeight: 700, lineHeight: 1 }}>Aa</span>
-            </ControlButton>
-          </Controls>
+              <SquarePlus size={18} aria-hidden="true" />
+            </button>
+            <Controls position="bottom-left" className="!static !m-0">
+              {/* Link size: labels 10 → 13 → 16 px and round again, lines and
+                  symbols with them, remembered per browser. */}
+              <ControlButton
+                onClick={cycleLinkLabelSize}
+                title={`Link labels ${linkLabelSize}px, symbols ${linkSize.symbol}px. Click for ${nextLinkLabelSize(linkLabelSize)}px labels`}
+                aria-label="Link label size"
+                data-testid="link-label-size"
+                data-size={linkLabelSize}
+              >
+                <span style={{ fontSize: 11, fontWeight: 700, lineHeight: 1 }}>Aa</span>
+              </ControlButton>
+            </Controls>
+          </Panel>
           <EdgeMarkerDefs size={linkSize.symbol} />
           {/* Add Waypoint lives on the canvas (the dialog shows one waypoint at a
               time). Not on a minimal map (Dec 10, NEXT_PUBLIC_MINIMAL_MAP): neither
@@ -1399,6 +1636,45 @@ function Graph({
               </div>
             )}
           </div>
+          )}
+          {stubCard && (
+            <div
+              data-testid="stub-card"
+              role="dialog"
+              aria-label={stubCard.waypoint.label}
+              className="absolute top-3 left-3 z-10 w-64 rounded-lg bg-white border border-gray-300 shadow-lg p-3 text-sm"
+            >
+              <div className="flex items-start justify-between gap-2">
+                <div className="min-w-0">
+                  <div className="flex items-center gap-1 text-xs text-gray-500">
+                    <WaypointTypeIcon type={stubCard.waypoint.type} />
+                    <span>{stubCard.waypoint.type}</span>
+                  </div>
+                  <div className="font-medium text-gray-900 leading-tight">{stubCard.waypoint.label}</div>
+                </div>
+                <button
+                  onClick={() => setStubCardId(null)}
+                  aria-label="Close"
+                  className="shrink-0 px-1 text-gray-400 hover:text-gray-700"
+                >
+                  ✕
+                </button>
+              </div>
+              <p className="mt-2 text-gray-700">
+                On <span className="font-medium">{stubCard.diagramName}</span>
+              </p>
+              <button
+                data-testid="stub-go"
+                onClick={() => {
+                  const id = stubCard.waypoint.id;
+                  setStubCardId(null);
+                  onTravelTo?.(id);
+                }}
+                className="mt-2 px-3 py-1 text-sm bg-blue-600 text-white rounded hover:bg-blue-700"
+              >
+                Go
+              </button>
+            </div>
           )}
           {batchIds.length >= 2 && (
             <div

@@ -68,6 +68,41 @@ test('edit a description in the panel; it is saved', async ({ page, request }) =
   }).toBe('New words, written in place.');
 });
 
+test('edit the title in place: Enter saves and the node follows, a reload keeps it; Escape restores; blank is refused', async ({ page, request }) => {
+  const { id, label } = await addWaypoint(request, { description: 'Titled.' });
+  const renamed = `${label} renamed`;
+  await page.goto('/');
+  const panel = await show(page, label);
+
+  // Escape puts the old title back and saves nothing.
+  await panel.getByTestId('waypoint-label').click();
+  const box = panel.getByTestId('label-input');
+  await expect(box).toHaveValue(label);
+  await box.fill('Not kept');
+  await box.press('Escape');
+  await expect(panel.getByTestId('waypoint-label')).toHaveText(label);
+  await expect(panel).toBeVisible();
+
+  // Whitespace only: Save is disabled and Enter does nothing.
+  await panel.getByTestId('waypoint-label').click();
+  await panel.getByTestId('label-input').fill('   ');
+  await expect(panel.getByRole('button', { name: 'Save', exact: true })).toBeDisabled();
+  await panel.getByTestId('label-input').press('Enter');
+  await expect(panel.getByTestId('label-input')).toBeVisible();
+
+  // Enter saves: the heading, the node on the map and the server all carry the new title.
+  await panel.getByTestId('label-input').fill(renamed);
+  await panel.getByTestId('label-input').press('Enter');
+  await expect(panel.getByRole('heading', { name: renamed })).toBeVisible();
+  await expect(page.locator('.react-flow__node', { hasText: renamed })).toBeVisible();
+  await expect.poll(async () => {
+    const { waypoints } = await (await request.get('/api/data')).json();
+    return waypoints.find((w: { id: string }) => w.id === id)?.label;
+  }).toBe(renamed);
+  await page.reload();
+  await expect(page.locator('.react-flow__node', { hasText: renamed })).toBeVisible();
+});
+
 test('Escape cancels an edit; Ctrl-Enter saves notes; an empty waypoint offers Add', async ({ page, request }) => {
   const { id, label } = await addWaypoint(request, { description: 'Kept.' });
   await page.goto('/');

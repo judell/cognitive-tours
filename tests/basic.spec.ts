@@ -71,6 +71,25 @@ test.describe('create a waypoint', () => {
     await expect(page.getByText(waypointLabel)).toBeVisible();
   });
 
+  test('the New waypoint icon above the bottom-left stack opens the form and the waypoint lands on the map', async ({ page }) => {
+    waypointLabel = `Playwright Icon Waypoint ${Date.now()}`;
+    await page.goto('/');
+    const icon = page.getByTestId('create-waypoint');
+    await expect(icon).toHaveAttribute('title', 'New waypoint');
+    // Above React Flow's zoom controls and the Aa button, at the same left edge.
+    const iconBox = (await icon.boundingBox())!;
+    const aaBox = (await page.getByTestId('link-label-size').boundingBox())!;
+    expect(iconBox.y + iconBox.height).toBeLessThanOrEqual(aaBox.y);
+    expect(Math.abs(iconBox.x - aaBox.x)).toBeLessThan(8);
+    await icon.click();
+    const form = page.locator('.fixed.inset-0.z-50');
+    await form.getByPlaceholder('Short descriptive title').fill(waypointLabel);
+    await form.locator('select').selectOption('Feature');
+    await form.getByRole('button', { name: 'Save' }).click();
+    await expect(form).toHaveCount(0);
+    await expect(page.locator('.react-flow__node', { hasText: waypointLabel })).toBeVisible();
+  });
+
   test('a new waypoint appears where the cursor was on the map', async ({ page, request }) => {
     waypointLabel = `Playwright Cursor Waypoint ${Date.now()}`;
     await page.goto('/');

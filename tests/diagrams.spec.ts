@@ -6,10 +6,11 @@ import { keepPositions } from './keep-positions';
 
 // Diagram navigation (diagram-navigation, Dec 10): a site is a tree of
 // diagrams and the app shows one at a time. A door (a waypoint whose
-// opensDiagramId names a child diagram) carries a corner marker; its card has
-// a door row ("Opens: <name>" and Open) that descends, and so does a
-// double-click on the door (minimal-map Part A, Dec 10; a double-click on any
-// other waypoint does nothing); a breadcrumb row above the map names the path,
+// opensDiagramId names a child diagram) is told by what a double-click does:
+// it descends (minimal-map Part A, Dec 10; a double-click on any other
+// waypoint does nothing). Its corner marker and its card's door row ("Opens:
+// <name>" with Open) both went later on Dec 10 (feature-diagrams feedback), so
+// the card of a door is a plain waypoint's card; a breadcrumb row above the map names the path,
 // each ancestor a link that goes back, landing with the door selected and its
 // card closed (the ↑ Up control went Dec 10). The URL carries the diagram as ?d=<id>, pushed
 // on every move, so Back goes up and a deep link or reload lands on the
@@ -20,8 +21,8 @@ import { keepPositions } from './keep-positions';
 // new one named after the waypoint; the breadcrumb's current diagram renames
 // in place and has a menu with Delete diagram (refused while it holds
 // anything); the Tour: selector lists the current diagram's tours only and a
-// tour never changes diagram; a door that is a stop offers Continue in
-// <diagram>, which descends and starts the child's one tour.
+// tour never changes diagram. (Continue in <diagram>, from a door that is a
+// stop, went with the door row on Dec 10.)
 
 keepPositions(test);
 
@@ -30,10 +31,16 @@ test.beforeEach(async ({ page }) => {
 });
 
 const rand = () => Math.random().toString(36).slice(2, 8);
-const made: { waypoints: string[]; diagrams: string[]; tours: string[] } = { waypoints: [], diagrams: [], tours: [] };
+const made: { waypoints: string[]; diagrams: string[]; tours: string[]; edges: string[] } = {
+  waypoints: [],
+  diagrams: [],
+  tours: [],
+  edges: [],
+};
 
 test.afterEach(async ({ request }) => {
   for (const id of made.tours.splice(0)) await request.delete(`/api/tours/${id}`);
+  for (const id of made.edges.splice(0)) await request.delete(`/api/edges/${id}`);
   for (const id of made.waypoints.splice(0)) await request.delete(`/api/waypoints/${id}`);
   for (const id of made.diagrams.splice(0)) await request.delete(`/api/diagrams/${id}`);
   // The rename test renames the root; make sure it reads "Map" again.
@@ -151,35 +158,36 @@ test('the URL helpers', () => {
   ]);
 });
 
-test('a door shows its marker; Open descends; the breadcrumb names both; the ancestor link returns with the door selected', async ({ page, request }) => {
+test('a door has no marker and its card no door row (Dec 10); a double-click descends; the breadcrumb names both; the ancestor link returns with the door selected', async ({ page, request }) => {
   const { diagramName, doorLabel, insideLabel } = await makeChild(request);
   await page.goto('/');
   await expect(page.locator('.react-flow').first()).toBeVisible();
 
-  // The root: the door with its marker, nothing from the child; the
-  // breadcrumb shows the root alone, no ancestor link and no Up control.
+  // The root: the door (no badge since Dec 10, feature-diagrams: a door is
+  // told by what a double-click does), nothing from the child; the breadcrumb shows the root alone, no ancestor link and no Up control.
   const door = node(page, doorLabel);
   await expect(door).toBeVisible();
-  await expect(door.getByTestId('door-marker')).toBeVisible();
+  await expect(door.getByTestId('door-marker')).toHaveCount(0);
   await expect(node(page, insideLabel)).toHaveCount(0);
   await expect(page.getByTestId('breadcrumb-current')).toHaveText('Map');
   await expect(page.getByTestId('breadcrumb-item')).toHaveCount(0);
   await expect(page.getByTestId('breadcrumb-up')).toHaveCount(0);
   expect(diagramInUrl(page)).toBeNull();
 
-  // Its card: a door row saying what it opens, with Open; a plain waypoint's card has no such row.
+  // Its card is a plain waypoint's: no door row (gone Dec 10, feature-diagrams
+  // third round); the way down is a double-click on the door.
   const dialog = await open(page, doorLabel);
-  await expect(dialog.getByTestId('dialog-opens')).toHaveText(`Opens: ${diagramName}`);
-  const openButton = dialog.getByTestId('dialog-open-diagram');
-  await expect(openButton).toHaveText('Open');
-  // Not a stop of a tour: nothing to continue in.
-  await expect(dialog.getByTestId('dialog-continue-in')).toHaveCount(0);
-  await openButton.click();
+  await expect(dialog.getByTestId('dialog-door-row')).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  await expect(page.getByTestId('waypoint-dialog')).toHaveCount(0);
+  await doubleClick(page, doorLabel);
 
   // The child: its waypoint, not the door; both names in the breadcrumb, the
   // current one last and bold; the URL names it; no card is open.
   await expect(node(page, insideLabel)).toBeVisible();
-  await expect(node(page, doorLabel)).toHaveCount(0);
+  // The door is on the child only as its frame box (feature-diagrams, Dec 10), without its marker.
+  await expect(node(page, doorLabel).getByTestId('frame-box')).toBeVisible();
+  await expect(node(page, doorLabel).getByTestId('door-marker')).toHaveCount(0);
   await expect(page.getByTestId('waypoint-dialog')).toHaveCount(0);
   const breadcrumb = page.getByTestId('breadcrumb');
   await expect(breadcrumb.getByTestId('breadcrumb-item')).toHaveText(['Map']);
@@ -192,10 +200,9 @@ test('a door shows its marker; Open descends; the breadcrumb names both; the anc
   expect(await breadcrumb.getByTestId('breadcrumb-current').evaluate(el => el.tagName)).toBe('SPAN');
   await expect(page.getByTestId('breadcrumb-up')).toHaveCount(0);
 
-  // A waypoint that isn't a door has no door row, and no marker.
+  // A waypoint that isn't a door: the same card, no door row, and no marker.
   const inside = await open(page, insideLabel);
   await expect(inside.getByTestId('dialog-door-row')).toHaveCount(0);
-  await expect(inside.getByTestId('dialog-open-diagram')).toHaveCount(0);
   await expect(node(page, insideLabel).getByTestId('door-marker')).toHaveCount(0);
   await page.keyboard.press('Escape');
   await expect(page.getByTestId('waypoint-dialog')).toHaveCount(0);
@@ -234,7 +241,9 @@ test('double-click on a door descends; on any other waypoint it does nothing', a
   // single click's pause was cancelled by the second click).
   await doubleClick(page, doorLabel);
   await expect(node(page, insideLabel)).toBeVisible();
-  await expect(node(page, doorLabel)).toHaveCount(0);
+  // The door is on the child only as its frame box (feature-diagrams, Dec 10), without its marker.
+  await expect(node(page, doorLabel).getByTestId('frame-box')).toBeVisible();
+  await expect(node(page, doorLabel).getByTestId('door-marker')).toHaveCount(0);
   await expect(page.getByTestId('breadcrumb').getByTestId('breadcrumb-item')).toHaveText(['Map']);
   await expect(page.getByTestId('breadcrumb-current')).toHaveText(diagramName);
   await expect.poll(() => diagramInUrl(page)).toBe(diagramId);
@@ -264,7 +273,9 @@ test('?d= deep-links to a diagram; the breadcrumb is computed from the door; the
   // A deep link lands on the child, with the path worked out from the door.
   await page.goto(`/?d=${diagramId}`);
   await expect(node(page, insideLabel)).toBeVisible();
-  await expect(node(page, doorLabel)).toHaveCount(0);
+  // The door is on the child only as its frame box (feature-diagrams, Dec 10), without its marker.
+  await expect(node(page, doorLabel).getByTestId('frame-box')).toBeVisible();
+  await expect(node(page, doorLabel).getByTestId('door-marker')).toHaveCount(0);
   await expect(page.getByTestId('breadcrumb').getByTestId('breadcrumb-item')).toHaveText(['Map']);
   await expect(page.getByTestId('breadcrumb-current')).toHaveText(diagramName);
   expect(diagramInUrl(page)).toBe(diagramId);
@@ -286,11 +297,10 @@ test('?d= deep-links to a diagram; the breadcrumb is computed from the door; the
   await expect(page.getByTestId('breadcrumb-current')).toHaveText(diagramName);
   expect(diagramInUrl(page)).toBe(diagramId);
 
-  // Descend through the door's card, then Back goes up.
+  // Descend by a double-click on the door, then Back goes up.
   await page.goForward();
   await expect(node(page, doorLabel)).toBeVisible();
-  const dialog = await open(page, doorLabel);
-  await dialog.getByTestId('dialog-open-diagram').click();
+  await doubleClick(page, doorLabel);
   await expect(node(page, insideLabel)).toBeVisible();
   await page.goBack();
   await expect(node(page, doorLabel)).toBeVisible();
@@ -354,7 +364,7 @@ test('+ Add Waypoint creates on the diagram shown, and Export full map is titled
   if (rootLabel) expect(text).not.toContain(`### ${rootLabel}`);
 });
 
-test('the form makes a door and a new diagram named after it; the card says what it opens', async ({ page, request }) => {
+test('the form makes a door and a new diagram named after it; a double-click opens it', async ({ page, request }) => {
   await page.goto('/');
   await expect(page.locator('.react-flow').first()).toBeVisible();
 
@@ -372,9 +382,10 @@ test('the form makes a door and a new diagram named after it; the card says what
   await form.getByRole('button', { name: 'Save' }).click();
   await expect(form).toHaveCount(0);
 
-  // The door appears with its marker, and the server has the diagram and the door into it.
+  // The door appears, unbadged (a door is told by what a double-click does),
+  // and the server has the diagram and the door into it.
   await expect(node(page, label)).toBeVisible();
-  await expect(node(page, label).getByTestId('door-marker')).toBeVisible();
+  await expect(node(page, label).getByTestId('door-marker')).toHaveCount(0);
   const ids = { diagram: '', waypoint: '' };
   await expect.poll(async () => {
     const { diagrams, waypoints } = await data(request);
@@ -387,13 +398,15 @@ test('the form makes a door and a new diagram named after it; the card says what
     return !!d && w?.opensDiagramId === d.id;
   }).toBe(true);
 
-  // The card's door row: Opens: <name>, Open (no Continue in: not a stop).
+  // The card has no door row (gone Dec 10, feature-diagrams third round); a
+  // double-click on the new door is the way down.
   const dialog = await open(page, label);
-  await expect(dialog.getByTestId('dialog-opens')).toHaveText(`Opens: ${label}`);
-  await expect(dialog.getByTestId('dialog-continue-in')).toHaveCount(0);
-  await dialog.getByTestId('dialog-open-diagram').click();
+  await expect(dialog.getByTestId('dialog-door-row')).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  await expect(page.getByTestId('waypoint-dialog')).toHaveCount(0);
+  await doubleClick(page, label);
 
-  // Open lands on the empty new diagram, named after the waypoint.
+  // It lands on the empty new diagram, named after the waypoint.
   await expect(page.getByText('Nothing on this diagram yet.')).toBeVisible();
   await expect(page.getByTestId('breadcrumb-current')).toHaveText(label);
   await expect.poll(() => diagramInUrl(page)).toBe(ids.diagram);
@@ -514,9 +527,8 @@ test('the Tour: selector lists the current diagram\'s tours only; a tour never c
   await expect(elsewhere).toBeDisabled();
   await expect.poll(async () => ({ names: await listed(), elsewhere: await elsewhere.textContent() })).toEqual(await expected('d-map'));
 
-  // On the child: its one tour, and the rest counted.
-  const dialog = await open(page, doorLabel);
-  await dialog.getByTestId('dialog-open-diagram').click();
+  // On the child (down by a double-click on the door): its one tour, and the rest counted.
+  await doubleClick(page, doorLabel);
   await expect(node(page, insideLabel)).toBeVisible();
   await expect(select.locator('option[value]:not([value=""])')).toHaveText([childTour.name]);
   await expect.poll(async () => ({ names: await listed(), elsewhere: await elsewhere.textContent() })).toEqual(await expected(diagramId));
@@ -551,46 +563,174 @@ test('the Tour: selector lists the current diagram\'s tours only; a tour never c
   await expect(select.locator(`option[value="${childTour.id}"]`)).toHaveCount(0);
 });
 
-test('Continue in <diagram> from a door stop descends and starts the child\'s one tour at stop 1', async ({ page, request }) => {
-  const { diagramId, diagramName, doorId, doorLabel, insideId, insideLabel } = await makeChild(request);
-  const rootTour = await makeTour(request, 'd-map', [{ waypointId: doorId, narrative: 'Through the door.' }]);
-  const childTour = await makeTour(request, diagramId, [{ waypointId: insideId }]);
+// The "Continue in <diagram>" test went with the card's door row (Dec 10, feature-diagrams third round: "get rid of the second row that begins with--Opens:").
 
-  await page.goto('/');
-  await page.getByLabel('Tour:').selectOption({ label: rootTour.name });
-  await page.locator('[data-start-stop="true"]').click();
-  const dialog = page.getByTestId('waypoint-dialog');
-  await expect(page.getByRole('dialog', { name: doorLabel })).toBeVisible();
-  await expect(page.getByTestId('dialog-stop-count')).toHaveText('Stop 1 of 1');
-  await expect(dialog.getByTestId('docent-narrative-bar')).toHaveText('Through the door.');
-  await expect(dialog.getByTestId('dialog-opens')).toHaveText(`Opens: ${diagramName}`);
-  const cont = dialog.getByTestId('dialog-continue-in');
-  await expect(cont).toContainText(`Continue in ${diagramName}`);
-  await cont.click();
+// The frame box and the stubs (feature-diagrams, Dec 10; ADR 009 rules 2 and
+// 3). The door that opens a diagram is drawn in it as its frame, the same
+// waypoint, centred above the diagram's waypoints, with its links to them; a
+// double-click on it goes up. A link with one end on another diagram is drawn
+// to a stub naming that waypoint and its diagram; a double-click on the stub
+// travels there with the waypoint selected. Neither is in the stop picker or
+// Export full map, and a drag on the frame saves nothing.
 
-  // On the child, in its one tour, with stop 1 open.
-  await expect(node(page, insideLabel)).toBeVisible();
-  await expect.poll(() => diagramInUrl(page)).toBe(diagramId);
-  await expect(page.locator('#tour-select')).toHaveValue(childTour.id);
-  await expect(page.getByRole('dialog', { name: insideLabel })).toBeVisible();
-  await expect(page.getByTestId('dialog-stop-count')).toHaveText('Stop 1 of 1');
-  await expect(page.locator('[data-current-stop="true"]')).toContainText(insideLabel);
-  await expect(page.locator('[data-start-stop="true"]')).toHaveCount(0);
+/**
+ * A child diagram with a door on the root and two waypoints inside; a root
+ * waypoint that is not the door; a link from one inside waypoint to the door
+ * and one from the other to the root waypoint. The server refuses a new link
+ * across diagrams, so the links are made while everything is on the root and
+ * the two waypoints are then moved to the child (the stranded-link rule).
+ */
+async function makeFramedChild(request: APIRequestContext) {
+  const child = await makeChild(request, { empty: true });
+  const suffix = `${Date.now()}-${rand()}`;
+  const row = -5000 - made.waypoints.length * 300;
+  const post = async (data: Record<string, unknown>) => {
+    const res = await request.post('/api/waypoints', { data });
+    expect(res.ok(), await res.text()).toBeTruthy();
+    made.waypoints.push(data.id as string);
+  };
+  const firstId = `w-nav-first-${suffix}`;
+  const firstLabel = `First ${suffix.slice(-6)}`;
+  const secondId = `w-nav-second-${suffix}`;
+  const secondLabel = `Second ${suffix.slice(-6)}`;
+  const rootsideId = `w-nav-rootside-${suffix}`;
+  const rootsideLabel = `Rootside ${suffix.slice(-6)}`;
+  await post({ id: firstId, label: firstLabel, type: 'User Need', description: 'Inside.', position: { x: 100, y: 100 } });
+  await post({ id: secondId, label: secondLabel, type: 'User Need', description: 'Inside too.', position: { x: 400, y: 100 } });
+  await post({ id: rootsideId, label: rootsideLabel, type: 'Operation', description: 'On the root, not a door.', position: { x: row, y: -3900 } });
 
-  // Going up afterwards doesn't resume the parent's tour.
-  await page.keyboard.press('Escape');
-  await page.getByTestId('breadcrumb-item').click();
-  await expect(node(page, doorLabel)).toBeVisible();
-  await expect(page.locator('#tour-select')).toHaveValue('');
+  const link = async (id: string, source: string, target: string, label: string) => {
+    const res = await request.post('/api/edges', { data: { id, source, target, label } });
+    expect(res.ok(), await res.text()).toBeTruthy();
+    made.edges.push(id);
+  };
+  const toDoorId = `e-nav-door-${suffix}`;
+  const crossId = `e-nav-cross-${suffix}`;
+  await link(toDoorId, firstId, child.doorId, 'reached through');
+  await link(crossId, secondId, rootsideId, 'crosses over');
 
-  // With two tours on the child, Continue in just descends.
-  const second = await makeTour(request, diagramId, [{ waypointId: insideId }]);
-  await page.reload();
-  await page.getByLabel('Tour:').selectOption({ label: rootTour.name });
-  await page.locator('[data-start-stop="true"]').click();
-  await dialog.getByTestId('dialog-continue-in').click();
-  await expect(node(page, insideLabel)).toBeVisible();
-  await expect(page.locator('#tour-select')).toHaveValue('');
+  for (const id of [firstId, secondId]) {
+    const moved = await request.put(`/api/waypoints/${id}`, { data: { diagramId: child.diagramId } });
+    expect(moved.ok(), await moved.text()).toBeTruthy();
+  }
+  return { ...child, firstId, firstLabel, secondId, secondLabel, rootsideId, rootsideLabel, toDoorId, crossId };
+}
+
+test('the child shows its door as the frame box with the link to it, and a link that leaves it as a stub; double-clicks go up and across; neither is in the picker or the export; a drag on the frame saves nothing', async ({ page, request }) => {
+  const { diagramId, diagramName, doorId, doorLabel, firstLabel, secondLabel, rootsideLabel, toDoorId, crossId } =
+    await makeFramedChild(request);
+
+  // Every PUT to the door's waypoint while on the child: a drag on the frame must make none.
+  const doorPuts: string[] = [];
+  page.on('request', r => {
+    if (r.method() === 'PUT' && r.url().includes(`/api/waypoints/${doorId}`)) doorPuts.push(r.postData() ?? '');
+  });
+
+  await page.goto(`/?d=${diagramId}`);
+  await expect(node(page, firstLabel)).toBeVisible();
+  await expect(node(page, secondLabel)).toBeVisible();
+
+  // The frame box: the door itself, once, with its type and label, no door
+  // marker, above the diagram's waypoints; its link to the first waypoint is
+  // drawn, label and all.
+  const frame = page.getByTestId('frame-box');
+  await expect(frame).toBeVisible();
+  await expect(frame).toContainText(doorLabel);
+  await expect(frame).toContainText('Feature');
+  await expect(frame).toHaveAttribute('data-frame-box', 'true');
+  await expect(frame.getByTestId('door-marker')).toHaveCount(0);
+  await expect(page.locator('.react-flow__node', { hasText: doorLabel })).toHaveCount(1);
+  const frameBox = (await frame.boundingBox())!;
+  const firstBox = (await node(page, firstLabel).boundingBox())!;
+  expect(frameBox.y + frameBox.height).toBeLessThan(firstBox.y);
+  const toDoor = page.getByTestId(`rf__edge-${toDoorId}`);
+  await expect(toDoor).toBeVisible();
+  await expect(toDoor).toContainText('reached through');
+  await expect(toDoor).not.toHaveClass(/ct-dimmed/);
+
+  // The link that leaves the diagram ends on one stub naming the root
+  // waypoint and the root diagram, below the diagram's waypoints; the link
+  // is drawn dimmed with its label.
+  const stub = page.getByTestId('external-stub');
+  await expect(stub).toHaveCount(1);
+  await expect(stub.getByTestId('external-stub-label')).toHaveText(rootsideLabel);
+  await expect(stub.getByTestId('external-stub-diagram')).toHaveText('On Map');
+  const stubBox = (await stub.boundingBox())!;
+  expect(stubBox.y).toBeGreaterThan(firstBox.y + firstBox.height);
+  const cross = page.getByTestId(`rf__edge-${crossId}`);
+  await expect(cross).toBeVisible();
+  await expect(cross).toHaveClass(/ct-dimmed/);
+  await expect(cross).toContainText('crosses over');
+  // The root waypoint itself is not on this diagram.
+  await expect(page.locator('.react-flow__node:not([data-id^="stub-"])', { hasText: rootsideLabel })).toHaveCount(0);
+
+  // Not in the stop picker (+ New Tour offers this diagram's two waypoints only)...
+  await page.getByRole('button', { name: '+ New Tour' }).click();
+  const editor = page.locator('.fixed.inset-0.z-50');
+  await expect(editor.locator('select option')).toHaveText(['Add a waypoint…', firstLabel, secondLabel]);
+  await editor.getByRole('button', { name: 'Cancel' }).click();
+  await expect(editor).toHaveCount(0);
+  // ...nor in Export full map.
+  const exportButton = page.getByRole('button', { name: 'Export full map ↓' });
+  const [download] = await Promise.all([page.waitForEvent('download'), exportButton.click()]);
+  const text = await readFile(await download.path(), 'utf8');
+  expect(text).toContain(firstLabel);
+  expect(text).toContain(secondLabel);
+  expect(text).not.toContain(doorLabel);
+  expect(text).not.toContain(rootsideLabel);
+
+  // A drag on the frame box moves nothing and saves nothing.
+  await mapSettled(page);
+  const before = (await frame.boundingBox())!;
+  await page.mouse.move(before.x + before.width / 2, before.y + before.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(before.x + before.width / 2 + 40, before.y + before.height / 2 + 40, { steps: 5 });
+  await page.mouse.move(before.x + before.width / 2 + 80, before.y + before.height / 2 + 80, { steps: 5 });
+  await page.mouse.up();
+  await page.waitForTimeout(900);
+  const after = (await frame.boundingBox())!;
+  expect(Math.round(after.x)).toBe(Math.round(before.x));
+  expect(Math.round(after.y)).toBe(Math.round(before.y));
+  expect(doorPuts).toEqual([]);
+
+  // A click on the stub: a small card saying where the waypoint is, with Go; nothing editable.
+  await mapSettled(page);
+  await stub.click();
+  const card = page.getByTestId('stub-card');
+  await expect(card).toBeVisible();
+  await expect(card).toContainText(rootsideLabel);
+  await expect(card).toContainText('On Map');
+  await expect(card.getByTestId('stub-go')).toBeVisible();
   await expect(page.getByTestId('waypoint-dialog')).toHaveCount(0);
-  await expect(page.locator('#tour-select').locator('option[value]:not([value=""])')).toHaveText([childTour.name, second.name].sort());
+  await card.getByRole('button', { name: 'Close' }).click();
+  await expect(card).toHaveCount(0);
+
+  // A double-click on the frame box goes up: the root, with the door (a door
+  // again, still unbadged) and no frame box; the URL and breadcrumb follow.
+  // Seen from the root, the second waypoint's link to the root waypoint
+  // leaves the root, so it gets a stub naming the child; the first's link to
+  // the door does not (it is the child's own, drawn there to the frame box).
+  await doubleClick(page, doorLabel);
+  await expect(page.getByTestId('breadcrumb-current')).toHaveText('Map');
+  await expect(node(page, doorLabel).getByTestId('door-marker')).toHaveCount(0);
+  await expect(page.getByTestId('frame-box')).toHaveCount(0);
+  const rootStub = page.getByTestId('external-stub');
+  await expect(rootStub).toHaveCount(1);
+  await expect(rootStub.getByTestId('external-stub-label')).toHaveText(secondLabel);
+  await expect(rootStub.getByTestId('external-stub-diagram')).toHaveText(`On ${diagramName}`);
+  await expect(page.locator('.react-flow__node:not([data-id^="stub-"])', { hasText: firstLabel })).toHaveCount(0);
+  await expect.poll(() => diagramInUrl(page)).toBeNull();
+
+  // Back down, then a double-click on the stub travels to the root with that
+  // waypoint selected and no card open.
+  await doubleClick(page, doorLabel);
+  await expect(page.getByTestId('breadcrumb-current')).toHaveText(diagramName);
+  await expect(page.getByTestId('external-stub')).toHaveCount(1);
+  await doubleClick(page, rootsideLabel);
+  await expect(page.getByTestId('breadcrumb-current')).toHaveText('Map');
+  await expect(node(page, rootsideLabel)).toBeVisible();
+  await expect(page.locator('.react-flow__node.selected')).toContainText(rootsideLabel);
+  await expect(page.getByTestId('waypoint-dialog')).toHaveCount(0);
+  await expect(page.getByTestId('external-stub').getByTestId('external-stub-label')).toHaveText([secondLabel]);
+  await expect.poll(() => diagramInUrl(page)).toBeNull();
 });

@@ -1,7 +1,6 @@
 'use client';
 
 import { useEffect, useRef, type ReactNode, type RefObject } from 'react';
-import { ArrowDownRight } from 'lucide-react';
 
 /**
  * The reading surface (Dec 10): a compact card docked in the map area's
@@ -20,12 +19,12 @@ import { ArrowDownRight } from 'lucide-react';
  *
  * When the open waypoint is a stop of the active tour, the header reads
  * "Stop N of M" with Prev and Next, each titled with the neighbouring stop's
- * label. When it is a door (Dec 10, diagram-navigation: a waypoint whose
- * opensDiagramId names another diagram), a second row under the header says
- * what it opens, "Opens: <diagram name>", with **Open**, which descends into
- * that diagram, and for a door that is also a stop (doors-and-tours-per-
- * diagram) **Continue in <diagram name>**, which descends and, if the child
- * has exactly one tour, starts it at stop 1.
+ * label. A door (a waypoint whose opensDiagramId names another diagram) gets
+ * no row of its own: from Dec 10 (diagram-navigation) a second row under the
+ * header read "Opens: <name>" with Open and, for a door that was a stop,
+ * Continue in <name>; it went later the same day (feature-diagrams, third
+ * round: "get rid of the second row that begins with--Opens:"). A
+ * double-click on the door is the way down.
  */
 export interface DialogStop {
   /** 1-based, for "Stop 2 of 5". */
@@ -38,17 +37,6 @@ export interface DialogStop {
   onNext: () => void;
 }
 
-/** A door: the diagram the open waypoint opens, and how to go there. */
-export interface DialogDoor {
-  diagramName: string;
-  onOpen: () => void;
-  /**
-   * For a door that is a stop of the active tour: descend and carry on in
-   * the child (its one tour starts at stop 1, if it has exactly one).
-   */
-  onContinue?: () => void;
-}
-
 /** The card's width and inset, in CSS px (also used by the graph's step rule). */
 export const CARD_WIDTH = 380;
 export const CARD_INSET = 16;
@@ -58,8 +46,6 @@ interface WaypointDialogProps {
   labelledBy?: string;
   ariaLabel?: string;
   stop: DialogStop | null;
-  /** The diagram this waypoint opens, if it is a door. */
-  door?: DialogDoor | null;
   onClose: () => void;
   /**
    * While true, Escape leaves the card alone: another modal (the edit form,
@@ -79,7 +65,7 @@ function isTyping(): boolean {
   return el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT' || el.isContentEditable;
 }
 
-export default function WaypointDialog({ labelledBy, ariaLabel, stop, door, onClose, escapeBlocked, cardRef, children }: WaypointDialogProps) {
+export default function WaypointDialog({ labelledBy, ariaLabel, stop, onClose, escapeBlocked, cardRef, children }: WaypointDialogProps) {
   const ownRef = useRef<HTMLDivElement>(null);
   const dialogRef = cardRef ?? ownRef;
   const closeRef = useRef<HTMLButtonElement>(null);
@@ -162,38 +148,6 @@ export default function WaypointDialog({ labelledBy, ariaLabel, stop, door, onCl
           ×
         </button>
       </div>
-      {door && (
-        // The door row: what this waypoint opens, the way down (amber like
-        // the door's marker on the map), and in a tour the way to carry on.
-        <div
-          data-testid="dialog-door-row"
-          className="flex items-center gap-2 px-3 py-1.5 border-b border-gray-100 shrink-0 bg-amber-50 text-sm"
-        >
-          <span data-testid="dialog-opens" className="min-w-0 truncate text-amber-900" title={door.diagramName}>
-            <span className="font-medium">Opens:</span> {door.diagramName}
-          </span>
-          <button
-            onClick={door.onOpen}
-            title={`Open the diagram "${door.diagramName}"`}
-            data-testid="dialog-open-diagram"
-            className="ml-auto flex items-center gap-1 shrink-0 px-2.5 py-1 text-sm font-semibold rounded-md bg-amber-500 text-white hover:bg-amber-600"
-          >
-            <ArrowDownRight size={14} aria-hidden="true" className="shrink-0" />
-            Open
-          </button>
-          {door.onContinue && (
-            <button
-              onClick={door.onContinue}
-              title={`Go down into "${door.diagramName}" and carry on there`}
-              data-testid="dialog-continue-in"
-              className="flex items-center gap-1 min-w-0 px-2.5 py-1 text-sm font-semibold rounded-md border border-amber-500 text-amber-800 bg-white hover:bg-amber-100"
-            >
-              <span className="truncate">Continue in {door.diagramName}</span>
-              <span aria-hidden="true" className="shrink-0">→</span>
-            </button>
-          )}
-        </div>
-      )}
       <div className="flex-1 min-h-0 overflow-y-auto">{children}</div>
     </div>
   );

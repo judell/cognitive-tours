@@ -1,5 +1,7 @@
 export type WaypointType =
   | 'Goal'
+  // The thing being made: the root of a map (Dec 10). Product → offers → Feature.
+  | 'Product'
   | 'User Need'
   | 'Feature'
   | 'ADR'
@@ -14,6 +16,7 @@ export type WaypointType =
 
 export const WAYPOINT_TYPES: WaypointType[] = [
   'Goal',
+  'Product',
   'User Need',
   'Feature',
   'ADR',

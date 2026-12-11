@@ -6,6 +6,7 @@ import type { Waypoint } from '@/app/lib/types';
 import { WAYPOINT_COLORS } from '@/app/lib/waypoint-colors';
 import { WaypointTypeIcon } from '@/app/lib/waypoint-icons';
 import { useCodeFolder, vscodeLink } from '@/app/lib/code-folder';
+import { MINIMAL_MAP } from '@/app/lib/project';
 import { githubFileLink, isLinkPath, linkLabel, normalizeGitHubRepo, SITE_REPO_URL, useRepoUrl } from '@/app/lib/repo';
 
 interface WaypointDetailProps {
@@ -17,8 +18,8 @@ interface WaypointDetailProps {
    * the narrative's amber right below the description.
    */
   narrative?: string;
-  /** Saves one field edited in place (description or notes). */
-  onSaveField?: (id: string, data: { description?: string; notes?: string }) => void;
+  /** Saves one field edited in place (label, description or notes). */
+  onSaveField?: (id: string, data: { label?: string; description?: string; notes?: string }) => void;
   /** Clicking into the description clears the red "new" halo, as in the form. */
   onDescriptionFocus?: (id: string) => void;
   /**
@@ -34,7 +35,7 @@ export interface PanelEditGuard {
   save: () => void;
 }
 
-type EditableField = 'description' | 'notes';
+type EditableField = 'label' | 'description' | 'notes';
 
 /**
  * The card's three expanders and what this browser remembers of them
@@ -124,6 +125,14 @@ function Section({
  * until Dec 10 a right-hand panel). The type chip, label and, for a tour stop,
  * its narrative, then three expanders: Description and Notes (editable in
  * place), and More (file links, Edit and Delete).
+ *
+ * On a minimal map (MINIMAL_MAP, Dec 10, feature-diagrams third round; Jon:
+ * "I don't know what that thing is in the yellow and orange box, but it can
+ * go away for now. In its place, editable description. Which is not
+ * collapsed... get rid of notes") the card is plainer: no narrative bar, the
+ * Description always open under a static heading (not an expander), no Notes
+ * section, and More as usual. useCardSections is simply bypassed for the
+ * description there; with the setting off nothing changes.
  */
 export default function WaypointDetail({
   waypoint,
@@ -141,6 +150,9 @@ export default function WaypointDetail({
   const [draft, setDraft] = useState('');
   const original = editing ? (waypoint[editing] ?? '') : '';
   const dirty = !!editing && draft.trim() !== original.trim();
+  // A title can't be blank (Dec 10, feature-diagrams): Save is disabled and
+  // Enter does nothing while it is only whitespace.
+  const blankLabel = editing === 'label' && draft.trim() === '';
   const sections = useCardSections(!!narrative);
 
   const startEditing = (field: EditableField) => {
@@ -150,7 +162,7 @@ export default function WaypointDetail({
   };
   const cancelEditing = () => setEditing(null);
   const saveEditing = () => {
-    if (!editing) return;
+    if (!editing || blankLabel) return;
     if (dirty) onSaveField?.(waypoint.id, { [editing]: draft.trim() });
     setEditing(null);
   };
@@ -240,6 +252,32 @@ export default function WaypointDetail({
   };
 
   const colorClass = WAYPOINT_COLORS[waypoint.type];
+  // The Description section's body: the editor, the text (click to edit),
+  // "+ Add a description", or the read-only placeholder.
+  const descriptionBody =
+    editing === 'description' ? (
+      editor('description', 'Description')
+    ) : waypoint.description ? (
+      <p
+        onClick={onSaveField ? () => startEditing('description') : undefined}
+        title={onSaveField ? 'Click to edit' : undefined}
+        data-testid="waypoint-description"
+        className={`text-base text-gray-700 leading-relaxed whitespace-pre-wrap ${
+          onSaveField ? 'cursor-text rounded -mx-1 px-1 hover:bg-blue-50' : ''
+        }`}
+      >
+        {waypoint.description}
+      </p>
+    ) : onSaveField ? (
+      <button
+        onClick={() => startEditing('description')}
+        className="self-start text-sm font-medium text-blue-600 hover:underline"
+      >
+        + Add a description
+      </button>
+    ) : (
+      <p className="text-sm text-gray-400">No description yet.</p>
+    );
   // A full https:// file path links straight to that page; no setup needed.
   const isLink = !!waypoint.filePath && isLinkPath(waypoint.filePath);
   const webLink = waypoint.filePath ? githubFileLink(repoUrl, waypoint.filePath) : null;
@@ -250,12 +288,65 @@ export default function WaypointDetail({
           <WaypointTypeIcon type={waypoint.type} size={14} />
           {waypoint.type}
         </span>
-        {/* The card is labelled by this (WaypointDialog's aria-labelledby). */}
-        <h2 id="waypoint-dialog-title" className="text-lg font-semibold text-gray-900 leading-snug">{waypoint.label}</h2>
+        {/* The card is labelled by this (WaypointDialog's aria-labelledby). A
+            click edits the title in place (Dec 10, feature-diagrams: "make
+            waypoint title editable"): one line, Enter saves, Escape cancels; the
+            heading stays, read by screen readers only, so the label holds. */}
+        {editing === 'label' ? (
+          <>
+            <h2 id="waypoint-dialog-title" className="sr-only">{waypoint.label}</h2>
+            <div className="flex flex-col gap-2" data-testid="edit-label">
+              <input
+                type="text"
+                aria-label="Title"
+                data-testid="label-input"
+                autoFocus
+                value={draft}
+                onChange={e => setDraft(e.target.value)}
+                onKeyDown={e => {
+                  if (e.key === 'Escape') {
+                    // As in the text areas: cancels this edit only, and
+                    // reaches no other listener (so it never leaves a tour).
+                    e.stopPropagation();
+                    e.nativeEvent.stopImmediatePropagation();
+                    cancelEditing();
+                  }
+                  if (e.key === 'Enter') { e.preventDefault(); saveEditing(); }
+                }}
+                className="w-full border border-blue-300 rounded px-2 py-1 text-lg font-semibold text-gray-900 leading-snug focus:outline-none focus:ring-2 focus:ring-blue-400"
+              />
+              <div className="flex items-center gap-2">
+                <button
+                  onClick={saveEditing}
+                  disabled={blankLabel}
+                  className="px-3 py-1 text-sm font-medium text-white bg-blue-600 rounded hover:bg-blue-700 disabled:opacity-40 disabled:cursor-not-allowed"
+                >
+                  Save
+                </button>
+                <button onClick={cancelEditing} className="px-3 py-1 text-sm border border-gray-300 rounded hover:bg-gray-50">
+                  Cancel
+                </button>
+                <span className="text-xs text-gray-400">Enter saves · Esc cancels</span>
+              </div>
+            </div>
+          </>
+        ) : (
+          <h2
+            id="waypoint-dialog-title"
+            data-testid="waypoint-label"
+            onClick={onSaveField ? () => startEditing('label') : undefined}
+            title={onSaveField ? 'Click to edit' : undefined}
+            className={`text-lg font-semibold text-gray-900 leading-snug ${
+              onSaveField ? 'cursor-text rounded -mx-1 px-1 hover:bg-blue-50' : ''
+            }`}
+          >
+            {waypoint.label}
+          </h2>
+        )}
         {/* The tour author's words for this stop, in the narrative's amber (the
             test id is the docent bar's, kept since Sep). First, before the
             expanders: they are what the card is for during a tour. */}
-        {narrative && (
+        {narrative && !MINIMAL_MAP && (
           <p
             data-testid="docent-narrative-bar"
             className="rounded-lg border-2 bg-amber-50 border-amber-400 text-amber-900 px-3 py-2 text-base leading-relaxed whitespace-pre-wrap"
@@ -263,37 +354,26 @@ export default function WaypointDetail({
             {narrative}
           </p>
         )}
-        <Section
-          section="description"
-          title="Description"
-          open={sections.open.description || editing === 'description'}
-          onToggle={() => sections.toggle('description')}
-        >
-          {editing === 'description' ? (
-            editor('description', 'Description')
-          ) : waypoint.description ? (
-            <p
-              onClick={onSaveField ? () => startEditing('description') : undefined}
-              title={onSaveField ? 'Click to edit' : undefined}
-              data-testid="waypoint-description"
-              className={`text-base text-gray-700 leading-relaxed whitespace-pre-wrap ${
-                onSaveField ? 'cursor-text rounded -mx-1 px-1 hover:bg-blue-50' : ''
-              }`}
-            >
-              {waypoint.description}
-            </p>
-          ) : onSaveField ? (
-            <button
-              onClick={() => startEditing('description')}
-              className="self-start text-sm font-medium text-blue-600 hover:underline"
-            >
-              + Add a description
-            </button>
-          ) : (
-            <p className="text-sm text-gray-400">No description yet.</p>
-          )}
-        </Section>
-        {(waypoint.notes || onSaveField) && (
+        {MINIMAL_MAP ? (
+          // Always open, not an expander: the heading keeps the section's
+          // test id so the same checks find it, with no button or chevron.
+          <div className="border-t border-gray-100 pt-2 flex flex-col gap-2">
+            <div data-testid="section-description" className="text-sm font-medium text-gray-600">
+              Description
+            </div>
+            {descriptionBody}
+          </div>
+        ) : (
+          <Section
+            section="description"
+            title="Description"
+            open={sections.open.description || editing === 'description'}
+            onToggle={() => sections.toggle('description')}
+          >
+            {descriptionBody}
+          </Section>
+        )}
+        {!MINIMAL_MAP && (waypoint.notes || onSaveField) && (
           <Section
             section="notes"
             title="Notes"
