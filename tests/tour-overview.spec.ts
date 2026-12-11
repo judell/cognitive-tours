@@ -8,7 +8,10 @@ import { keepPositions } from './keep-positions';
 // strength, the walked links a heavier trail, the current → next link the
 // bridge in amber, a dotted guide where consecutive stops have no link.
 // This is the only tour view: the Oct 20 follow-the-stop camera, kept
-// behind a toggle on Dec 9, was removed on Dec 10.
+// behind a toggle on Dec 9, was removed on Dec 10. Since Dec 10 a stop is
+// opened by clicking (the Start here arrow, or any stop) and stepped with the
+// dialog's Prev/Next (tests/tour-dialog.spec.ts); non-tour waypoints are no
+// longer faded.
 
 keepPositions(test);
 
@@ -89,16 +92,10 @@ async function settled(page: Page) {
   }
 }
 
-/** The part of the canvas not under the floating panel (or its tab). */
+/** The canvas (nothing covers it since Dec 10 but the dialog, which floats over it). */
 async function visibleArea(page: Page) {
   const pane = (await page.locator('.react-flow__pane').boundingBox())!;
-  // boundingBox() waits for its locator, so check what's there first.
-  const panel = page.getByTestId('about-this-waypoint');
-  const tab = page.getByRole('button', { name: 'Waypoints «' });
-  const right = (await panel.count())
-    ? (await panel.boundingBox())!.x
-    : (await tab.count()) ? (await tab.boundingBox())!.x - 8 : pane.x + pane.width;
-  return { x: pane.x, y: pane.y, right, bottom: pane.y + pane.height };
+  return { x: pane.x, y: pane.y, right: pane.x + pane.width, bottom: pane.y + pane.height };
 }
 
 async function inView(page: Page, label: string) {
@@ -120,24 +117,30 @@ test('the whole tour stays in frame as you step; the path is drawn as trail, bri
 
   await page.goto('/');
   await page.getByLabel('Tour:').selectOption({ label: name });
-  const bubble = page.getByTestId('tour-bubble');
-  await expect(bubble).toContainText('Stop 1 of 3');
-  // The bubble offers no view toggle.
-  await expect(bubble.getByRole('button', { name: 'Follow the stop' })).toHaveCount(0);
-
-  // Selecting the tour fits every stop into the visible part of the map.
+  // Selecting the tour fits every stop into view; no stop is open yet.
   await settled(page);
   for (const label of labels) expect(await inView(page, label), `${label} in view`).toBe(true);
+  await expect(page.getByRole('button', { name: 'Follow the stop' })).toHaveCount(0);
+  // Nothing walked yet: no bridge, no trail, no guide.
+  expect(await edgeClass(page, ab)).not.toContain('ct-bridge');
+  await expect(page.locator('[data-testid^="rf__edge-tour-guide-"]')).toHaveCount(0);
+
+  // Start here opens stop 1; the camera stays.
+  const fitted = await camera(page);
+  await page.getByTestId('start-here-arrow').click();
+  await expect(page.getByTestId('dialog-stop-count')).toHaveText('Stop 1 of 3');
+  await page.waitForTimeout(700);
+  expect(await camera(page)).toEqual(fitted);
 
   // On stop 1 the link to stop 2 is the bridge; there is no guide yet for 2 → 3.
   expect(await edgeClass(page, ab)).toContain('ct-bridge');
   await expect(page.locator('[data-testid^="rf__edge-tour-guide-"]')).toHaveCount(0);
-  // Stop 3, not yet reached, sits at 60%; the current stop at full strength.
-  await expect(page.locator('.react-flow__node', { hasText: labels[2] })).toHaveAttribute('style', /opacity: 0\.6/);
+  // Stop 3, not yet reached, is as legible as the rest (no fade since Dec 10).
+  await expect(page.locator('.react-flow__node', { hasText: labels[2] })).not.toHaveAttribute('style', /opacity/);
 
   // Next: the current stop moves, the camera doesn't.
   const before = await camera(page);
-  await bubble.getByRole('button', { name: `Next: ${labels[1]} →` }).click();
+  await page.getByTestId('dialog-next').click();
   await expect(page.locator('[data-current-stop="true"]')).toContainText(labels[1]);
   await page.waitForTimeout(700);
   expect(await camera(page)).toEqual(before);
@@ -153,7 +156,7 @@ test('the whole tour stays in frame as you step; the path is drawn as trail, bri
   await expect(page.locator('.react-flow__node', { hasText: labels[0] })).not.toHaveAttribute('style', /opacity/);
 
   // Prev: the camera still holds; the path goes back to its first state.
-  await bubble.getByRole('button', { name: '← Prev' }).click();
+  await page.getByTestId('dialog-prev').click();
   await expect(page.locator('[data-current-stop="true"]')).toContainText(labels[0]);
   await page.waitForTimeout(700);
   expect(await camera(page)).toEqual(before);
@@ -168,14 +171,15 @@ test('a step pans only when the stop is out of view, and only as far as needed; 
 
   await page.goto('/');
   await page.getByLabel('Tour:').selectOption({ label: name });
-  const bubble = page.getByTestId('tour-bubble');
-  await expect(bubble).toContainText('Stop 1 of 2');
   await settled(page);
   expect(await inView(page, labels[0])).toBe(true);
   expect(await inView(page, labels[1])).toBe(true);
+  await page.getByTestId('start-here-arrow').click();
+  await expect(page.getByTestId('dialog-stop-count')).toHaveText('Stop 1 of 2');
 
-  // Zoom in by hand (React Flow's control, about the centre) until the far
-  // stop has left the view. A step never undoes this zoom.
+  // Zoom in by hand (React Flow's control, about the centre; a dispatched
+  // click, since the dialog is over the map) until the far stop has left the
+  // view. A step never undoes this zoom.
   const zoomIn = page.locator('.react-flow__controls-zoomin');
   for (let i = 0; i < 12 && (await inView(page, labels[1])); i++) {
     await zoomIn.dispatchEvent('click');
@@ -184,20 +188,13 @@ test('a step pans only when the stop is out of view, and only as far as needed; 
   expect(await inView(page, labels[1])).toBe(false);
   const before = (await camera(page))!;
 
-  // The zoom may have pushed stop 1's bubble off-screen too, so step by a
-  // dispatched click rather than a pointer click.
-  await bubble.getByRole('button', { name: `Next: ${labels[1]} →` }).dispatchEvent('click');
+  await page.getByTestId('dialog-next').click();
   await expect(page.locator('[data-current-stop="true"]')).toContainText(labels[1]);
   await settled(page);
   const after = (await camera(page))!;
   expect(after.zoom).toBeCloseTo(before.zoom, 5);
   expect(after.x).not.toBe(before.x);
   expect(await inView(page, labels[1])).toBe(true);
-  // Its bubble is in view too.
-  const bubbleBox = (await bubble.boundingBox())!;
-  const area = await visibleArea(page);
-  expect(bubbleBox.y + bubbleBox.height).toBeLessThanOrEqual(area.bottom + 1);
-  expect(bubbleBox.x + bubbleBox.width).toBeLessThanOrEqual(area.right + 1);
 });
 
 test('a browser that once chose the follow view gets the whole tour like any other', async ({ page, request }) => {
@@ -209,14 +206,14 @@ test('a browser that once chose the follow view gets the whole tour like any oth
   await page.addInitScript(() => localStorage.setItem('cognitiveTours.tourView', 'follow'));
   await page.goto('/');
   await page.getByLabel('Tour:').selectOption({ label: name });
-  const bubble = page.getByTestId('tour-bubble');
-  await expect(bubble).toContainText('Stop 1 of 3');
-  await expect(bubble.getByRole('button', { name: 'Whole tour' })).toHaveCount(0);
+  await expect(page.getByTestId('start-here-arrow')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Whole tour' })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Follow the stop' })).toHaveCount(0);
   await settled(page);
   expect((await camera(page))!.zoom).toBeLessThan(1);
   for (const label of labels) expect(await inView(page, label), `${label} in view`).toBe(true);
-  // Unreached stops sit at 60%, the whole-tour emphasis.
-  await expect(page.locator('.react-flow__node', { hasText: labels[2] })).toHaveAttribute('style', /opacity: 0\.6/);
+  // No stop is followed or zoomed to: every stop stays legible at the same strength.
+  await expect(page.locator('.react-flow__node', { hasText: labels[2] })).not.toHaveAttribute('style', /opacity/);
 });
 
 test('the tour header is one line: the name, and an eye that opens the description in a dialog', async ({ page, request }) => {
@@ -240,11 +237,11 @@ test('the tour header is one line: the name, and an eye that opens the descripti
   await expect(dialog).toContainText('Tour description');
   await expect(dialog).toContainText(description);
 
-  // Escape closes the dialog and nothing else: the tour is still running.
+  // Escape closes the dialog and nothing else: the tour is still selected.
   await page.keyboard.press('Escape');
   await expect(dialog).toHaveCount(0);
   await expect(page.locator('#tour-select')).not.toHaveValue('');
-  await expect(page.getByTestId('tour-bubble')).toBeVisible();
+  await expect(page.getByTestId('start-here-arrow')).toBeVisible();
 
   // Close, and a click on the backdrop, close it too.
   await eye.click();
@@ -253,7 +250,7 @@ test('the tour header is one line: the name, and an eye that opens the descripti
   await eye.click();
   await page.mouse.click(5, headerBox.y + headerBox.height + 200);
   await expect(dialog).toHaveCount(0);
-  await expect(page.getByTestId('tour-bubble')).toBeVisible();
+  await expect(page.getByTestId('start-here-arrow')).toBeVisible();
 });
 
 test('a tour with no description has no eye', async ({ page, request }) => {

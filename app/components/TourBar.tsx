@@ -44,9 +44,6 @@ interface TourBarProps {
   /** How many waypoints have a red halo right now. */
   newCount: number;
   onNewOnlyChange: (on: boolean) => void;
-  onExitTour: () => void;
-  /** Show Exit tour in the top bar (during any tour, beside the stop bubble's own). */
-  showExitTour: boolean;
   /** Rendered last, after the export buttons (the header's Intro and Claude Code skills), as siblings in the same wrapping row. */
   children?: ReactNode;
 }
@@ -96,8 +93,6 @@ export default function TourBar({
   newOnly,
   newCount,
   onNewOnlyChange,
-  onExitTour,
-  showExitTour,
   children,
 }: TourBarProps) {
   const [editor, setEditor] = useState<TourEditorState>({
@@ -295,8 +290,10 @@ export default function TourBar({
   // Since Dec 9 this renders only the controls: the header row in
   // CognitiveToursApp.tsx is the flex-wrap container they sit in, with the
   // title and tagline before them. One flow, in reading order: Tour: selector,
-  // + New Tour, Filter, then in a tour Edit tour, Markdown/Graph View, Exit
-  // tour, then the exports and the header's own buttons (children).
+  // + New Tour, Filter, then in a tour Edit tour, Markdown/Graph View, then
+  // the exports and the header's own buttons (children). A tour ends from the
+  // selector's "None" (the Exit tour pill went on Dec 10, with the stop bubble:
+  // the tour is read by clicking, and leaving it is a tour switch).
   return (
     <>
       <label htmlFor="tour-select" className="ml-1.5 text-sm font-medium text-gray-300">
@@ -393,15 +390,6 @@ export default function TourBar({
           <button onClick={onToggleMarkdownView} className={PILL}>
             {markdownViewOpen ? 'Graph View' : 'Markdown View'}
           </button>
-          {showExitTour && (
-            <button
-              onClick={onExitTour}
-              data-testid="topbar-exit-tour"
-              className="rounded-full bg-red-600 px-2.5 py-0.5 text-sm font-semibold text-white shadow-sm hover:bg-red-700 whitespace-nowrap"
-            >
-              Exit tour
-            </button>
-          )}
         </>
       )}
 

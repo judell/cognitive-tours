@@ -4,9 +4,10 @@ import { keepPositions } from './keep-positions';
 
 keepPositions(test);
 
-// The link panel (LinkDetail.tsx): click a link and the right-hand panel
-// becomes About this link, with the label editable in place, Reverse and
-// Delete (with undo). Double-click opens the panel too (it used to delete).
+// The link panel (LinkDetail.tsx): click a link and About this link opens,
+// with the label editable in place, Reverse and Delete (with undo).
+// Double-click opens it too (it used to delete). Since Dec 10 it is the body
+// of the waypoint dialog (WaypointDialog.tsx), not a right-hand panel.
 
 test.beforeEach(async ({ page }) => {
   await page.addInitScript(key => localStorage.setItem(key, '1'), START_HERE_SEEN_KEY);
@@ -87,8 +88,9 @@ test.describe('link panel', () => {
     // One type chip per end (both Features here).
     await expect(ends.getByText('Feature', { exact: true })).toHaveCount(2);
     await expect(panel.getByTestId('link-label')).toHaveText('old words');
-    // The waypoint panel's heading is gone: a link or a waypoint, never both.
-    await expect(page.getByRole('heading', { name: 'About this waypoint' })).toHaveCount(0);
+    // In the dialog, named for it: a link or a waypoint, never both.
+    await expect(page.getByRole('dialog', { name: 'About this link' })).toBeVisible();
+    await expect(page.getByTestId('about-this-waypoint')).toHaveCount(0);
 
     await panel.getByTestId('link-label').click();
     const box = panel.getByRole('textbox', { name: 'Label' });
@@ -109,11 +111,11 @@ test.describe('link panel', () => {
     await expect(panel.getByTestId('link-label')).toHaveText('uses');
     await expect.poll(async () => (await getData(request)).edges.find(e => e.id === edgeId)?.label).toBe('uses');
 
-    // Escape with nothing being edited clears the link selection and closes
-    // the panel to its tab (click-away keeps the panel closed).
+    // Escape with nothing being edited closes the dialog and clears the link selection.
     await page.keyboard.press('Escape');
     await expect(panel).toHaveCount(0);
-    await expect(page.getByRole('button', { name: 'Waypoints «' })).toBeVisible();
+    await expect(page.getByTestId('waypoint-dialog')).toHaveCount(0);
+    await expect(page.locator('.react-flow__edge.selected')).toHaveCount(0);
   });
 
   test('Reverse swaps the two ends on the server', async ({ page, request }) => {
@@ -165,14 +167,15 @@ test.describe('link panel', () => {
     await expect(page.getByTestId('undo-toast')).toHaveCount(0);
     expect((await getData(request)).edges.some(e => e.id === edgeId)).toBe(true);
 
-    // A click on a waypoint swaps the panel back to the waypoint; clicking
-    // empty canvas clears it.
+    // Close the dialog; a click on a waypoint opens the waypoint's instead.
+    await page.keyboard.press('Escape');
+    await expect(page.getByTestId('link-detail')).toHaveCount(0);
     await page.locator('.react-flow__node', { hasText: `Dbl A` }).click();
-    await expect(page.getByRole('heading', { name: 'About this waypoint' })).toBeVisible();
+    await expect(page.getByTestId('waypoint-dialog').getByRole('heading', { name: /Dbl A/ })).toBeVisible();
     await expect(page.getByTestId('link-detail')).toHaveCount(0);
   });
 
-  test('selecting a link during a tour suspends it; Resume tour returns to the stop', async ({ page, request }) => {
+  test('selecting a link during a tour leaves the tour as it is; Escape closes the dialog, never the tour', async ({ page, request }) => {
     const [a, b, c] = await addWaypoints(request, [`Tour L1 ${rand()}`, `Tour L2 ${rand()}`, `Tour L3 ${rand()}`]);
     const edgeId = await addEdge(request, b, c, 'aside');
     const tourId = `t-${Date.now()}-${rand()}`;
@@ -184,21 +187,22 @@ test.describe('link panel', () => {
 
     await page.goto('/');
     await page.getByLabel('Tour:').selectOption({ label: tourName });
-    await expect(page.getByTestId('tour-bubble')).toBeVisible();
+    const arrow = page.getByTestId('start-here-arrow');
+    await expect(arrow).toBeVisible();
 
     await clickLink(page, edgeId);
     const panel = page.getByTestId('link-detail');
     await expect(panel.getByTestId('link-label')).toHaveText('aside');
-    // Suspended: the bubble is gone, the tour is still selected, Resume offered.
-    await expect(page.getByTestId('tour-bubble')).toHaveCount(0);
+    // The tour is still selected; the link dialog has no stepping row.
     await expect(page.getByLabel('Tour:')).not.toHaveValue('');
+    await expect(page.getByTestId('dialog-stop-count')).toHaveCount(0);
 
-    // Escape clears the link, never the tour.
+    // Escape closes the dialog, never the tour; nothing was opened, so the arrow is back.
     await page.keyboard.press('Escape');
     await expect(panel).toHaveCount(0);
     await expect(page.getByLabel('Tour:')).not.toHaveValue('');
-    await page.getByRole('button', { name: /Resume tour/ }).click();
-    await expect(page.getByTestId('tour-bubble')).toBeVisible();
-    await expect(page.getByText('Stop 1 of 2')).toBeVisible();
+    await expect(arrow).toBeVisible();
+    await arrow.click();
+    await expect(page.getByTestId('dialog-stop-count')).toHaveText('Stop 1 of 2');
   });
 });

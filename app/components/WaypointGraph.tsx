@@ -32,7 +32,17 @@ import { makeRoom, type Box } from '@/app/lib/make-room';
 import { CANVAS_COLOR } from '@/app/lib/project';
 import { CopyCommand, PLUGIN_INSTALL_URL, skillCommand, useSiteOrigin } from '@/app/components/ClaudeCodePanel';
 
-type WaypointNodeData = { waypoint: Waypoint; isActiveTourStep: boolean; isCurrentMatch: boolean; isNew: boolean };
+type WaypointNodeData = {
+  waypoint: Waypoint;
+  /** The stop open in the dialog during a tour: the heavy ring, 1.2×. */
+  isActiveTourStep: boolean;
+  isCurrentMatch: boolean;
+  isNew: boolean;
+  /** 1-based position in the active tour; undefined for a non-stop. Amber border and a numbered badge. */
+  stopNumber?: number;
+  /** The stop whose dialog was closed last ("where you left off"): a dashed amber ring. */
+  isLastRead?: boolean;
+};
 
 /**
  * A waypoint's twelve attachment points: three per side, at 20%, 50% and
@@ -85,19 +95,19 @@ function storedLinkLabelSize(): number {
 }
 
 // The tour's path on the map. The bridge (current stop → next) is drawn in
-// the narrative's amber, so the bubble's bridge sentence and the line it is
-// about match; a guide is a view-only dotted line where two consecutive
-// stops have no link of their own.
+// the narrative's amber, so the dialog's narrative and the line it is about
+// match; a guide is a view-only dotted line where two consecutive stops have
+// no link of their own.
 const BRIDGE_COLOR = '#d97706';
+// The stops' amber (Tailwind amber-500), for the dashed "where you left off" ring.
+const STOP_COLOR = '#f59e0b';
 const TOUR_GUIDE_PREFIX = 'tour-guide-';
 const isGuideEdgeId = (id: string) => id.startsWith(TOUR_GUIDE_PREFIX);
-// Room kept around the current stop when a step pans the whole-tour view:
-// below for its bubble (the NodeToolbar's offset plus the bubble's height),
-// to the sides for half the 400 px bubble centred under it, and a margin.
-const BUBBLE_OFFSET = 22;
-const BUBBLE_FALLBACK_HEIGHT = 160;
-const BUBBLE_HALF_WIDTH = 200;
+// Margin kept around a stop when a step pans the whole-tour view.
 const STEP_MARGIN = 16;
+// How long a click on a waypoint waits for a second one before opening the
+// dialog (a double-click opens the edit form instead).
+const CLICK_OPEN_DELAY = 250;
 
 // Plain CSS for React Flow's own class names. Tailwind's arbitrary variants
 // turn `_` into a space, so `react-flow__edge` can't be named in one (an
@@ -121,26 +131,49 @@ const GRAPH_CSS = `
 
 function WaypointNode({ data, selected }: NodeProps & { data: WaypointNodeData }) {
   const colorClass = WAYPOINT_COLORS[data.waypoint.type];
+  const isStop = data.stopNumber !== undefined;
   return (
     <div
       data-current-stop={data.isActiveTourStep ? 'true' : undefined}
       data-current-match={data.isCurrentMatch ? 'true' : undefined}
       data-new={data.isNew ? 'true' : undefined}
+      data-tour-stop={isStop ? String(data.stopNumber) : undefined}
+      data-last-read={data.isLastRead ? 'true' : undefined}
       title={data.isNew ? 'New: click it, or double-click to write its description' : undefined}
+      // The stop you closed last: a dashed amber ring outside the border
+      // (an outline, since ring is a box-shadow and has no dashed form).
+      style={data.isLastRead && !data.isActiveTourStep ? { outline: `3px dashed ${STOP_COLOR}`, outlineOffset: 3 } : undefined}
       // nopan: React Flow's double-click zoom skips nodes, so a double-click
       // opens the edit form without also zooming in. Wheel zoom still works.
+      // Rings, strongest first: the open stop (or search match), the red
+      // "new" halo, a batch selection, then a tour stop's amber border.
       className={`nopan px-3 py-2 rounded-lg border-2 transition-transform text-sm font-medium max-w-[180px] shadow-sm ${colorClass} ${
         data.isActiveTourStep || data.isCurrentMatch
           ? 'scale-[1.2] ring-[6px] ring-offset-2 ring-blue-500 shadow-xl shadow-blue-500/60'
           : data.isNew
             // Red "new" halo: added since this browser last looked (app/lib/seen.ts).
             ? 'ring-4 ring-offset-2 ring-red-500 shadow-lg shadow-red-500/60'
-            : selected ? 'ring-2 ring-offset-1 ring-blue-500' : ''
+            : selected
+              ? 'ring-2 ring-offset-1 ring-blue-500'
+              : isStop && !data.isLastRead
+                ? 'ring-2 ring-offset-1 ring-amber-500'
+                : ''
       }`}
     >
       {/* The one target-typed handle, under the source `left`: a link with no
           stored target point ends at left-middle, as before. */}
       <Handle type="target" id="left" position={Position.Left} style={{ top: '50%' }} className={HANDLE_CLASS} />
+      {isStop && (
+        // The stop's number, so a tour's stops can be found by number as well
+        // as by name and read in any order.
+        <span
+          data-testid="stop-badge"
+          aria-label={`Stop ${data.stopNumber}`}
+          className="absolute -top-2 -left-2 w-5 h-5 rounded-full bg-amber-500 text-white text-[11px] font-bold leading-none flex items-center justify-center shadow-sm pointer-events-none"
+        >
+          {data.stopNumber}
+        </span>
+      )}
       <div className="flex items-center gap-1 text-xs mb-0.5">
         <WaypointTypeIcon type={data.waypoint.type} />
         <span className="opacity-60">{data.waypoint.type}</span>
@@ -226,93 +259,24 @@ function EdgeMarkerDefs({ size }: { size: number }) {
   );
 }
 
-/** The current tour stop's speech bubble: its narrative, and Prev / Next. */
-export interface TourBubble {
-  waypointId: string;
-  /** The stop's narrative, trimmed; empty when it has none. */
-  narrative: string;
-  /** The next stop's label; null on the last stop. */
-  nextLabel: string | null;
-  isFirst: boolean;
-  /** 1-based, for "Stop 2 of 5". */
-  stepNumber: number;
-  stepCount: number;
-  onPrev: () => void;
-  onNext: () => void;
-  /** Ends the tour: offered on the last stop, in place of Next. */
-  onExit: () => void;
-}
-
 /**
- * A speech bubble under the current stop. It follows the stop as the map
- * pans and zooms but stays the same size on screen (React Flow's
- * NodeToolbar), so it's readable at any zoom. Amber with the tour author's
- * words; plain grey, pointing to the panel, when the stop has none.
+ * "Start here": an arrow-shaped button pointing at stop 1, the only control
+ * on the map when a tour has just been selected and no stop has been opened
+ * yet. It follows the stop as the map pans and zooms but keeps its screen
+ * size (React Flow's NodeToolbar). Clicking it opens stop 1's dialog.
  */
-function StopBubble({ bubble }: { bubble: TourBubble }) {
-  const { narrative, nextLabel } = bubble;
-  const spoken = narrative.length > 0;
-  const tone = spoken
-    ? 'bg-amber-50 border-amber-400 text-amber-900'
-    : 'bg-white border-gray-300 text-gray-600';
+function StartHereArrow({ waypointId, onClick }: { waypointId: string; onClick: () => void }) {
   return (
-    <NodeToolbar nodeId={bubble.waypointId} isVisible position={Position.Bottom} offset={22}>
-      <div
-        data-testid="tour-bubble"
+    <NodeToolbar nodeId={waypointId} isVisible position={Position.Left} offset={12}>
+      <button
+        onClick={onClick}
+        data-testid="start-here-arrow"
         data-start-here="tour-controls"
-        data-spoken={spoken ? 'true' : 'false'}
-        className="relative nopan nowheel"
+        className="nopan nowheel bg-amber-500 text-white text-base font-semibold pl-4 pr-7 py-2 shadow-lg hover:bg-amber-600 whitespace-nowrap"
+        style={{ clipPath: 'polygon(0 0, calc(100% - 14px) 0, 100% 50%, calc(100% - 14px) 100%, 0 100%)' }}
       >
-        {/* The tail, pointing up at the stop. */}
-        <div
-          aria-hidden="true"
-          className={`absolute left-1/2 -top-[9px] -translate-x-1/2 w-4 h-4 rotate-45 border-l-2 border-t-2 ${tone}`}
-        />
-        <div className={`relative w-[400px] max-w-[80vw] rounded-xl border-2 shadow-lg px-4 py-3 ${tone}`}>
-          <div className="mb-2 flex items-center text-sm">
-            <span className="font-medium tabular-nums opacity-80">
-              Stop {bubble.stepNumber} of {bubble.stepCount}
-            </span>
-          </div>
-          {spoken ? (
-            <p
-              data-testid="docent-narrative-bar"
-              className="text-base leading-relaxed whitespace-pre-wrap max-h-[35vh] overflow-y-auto"
-            >
-              {narrative}
-            </p>
-          ) : (
-            <p className="text-sm italic">
-              {nextLabel ? 'More about this stop in the panel →' : 'Last stop. More about it in the panel →'}
-            </p>
-          )}
-          <div className="mt-3 flex items-center gap-2">
-            <button
-              onClick={bubble.onPrev}
-              disabled={bubble.isFirst}
-              className="shrink-0 px-3 py-1.5 text-base font-medium border border-gray-300 bg-white rounded-md disabled:opacity-40 hover:bg-gray-100 text-gray-700"
-            >
-              ← Prev
-            </button>
-            {nextLabel ? (
-              <button
-                onClick={bubble.onNext}
-                title={`Next: ${nextLabel}`}
-                className="min-w-0 flex-1 truncate px-3 py-1.5 text-base font-semibold text-white bg-green-600 rounded-md shadow-sm hover:bg-green-700 text-left"
-              >
-                Next: {nextLabel} →
-              </button>
-            ) : (
-              <button
-                onClick={bubble.onExit}
-                className="px-3 py-1.5 text-base font-semibold text-gray-700 bg-gray-200 border border-gray-300 rounded-md hover:bg-gray-300"
-              >
-                End tour
-              </button>
-            )}
-          </div>
-        </div>
-      </div>
+        Start here
+      </button>
     </NodeToolbar>
   );
 }
@@ -333,7 +297,11 @@ interface WaypointGraphProps {
   edges: WaypointEdge[];
   selectedWaypointId: string | null;
   activeTourWaypointIds: string[];
-  onSelectWaypoint: (id: string | null) => void;
+  /**
+   * `open`: whether to open the waypoint's dialog. A click does; the search
+   * box selects (spotlight and ring) without opening one over itself.
+   */
+  onSelectWaypoint: (id: string | null, open: boolean) => void;
   /** Double-clicking a node opens its edit form. */
   onEditWaypoint: (id: string) => void;
   onConnect: (connection: LinkEnds & { label?: string }) => void;
@@ -357,14 +325,17 @@ interface WaypointGraphProps {
   onSearchChange: (q: string) => void;
   tourName?: string;
   tourDescription?: string;
-  /** Width in px of the map's right edge hidden under the floating waypoint
-   *  panel (or its collapse tab). The camera centres in the rest, and the
-   *  corner controls move left by this much. */
-  panelCovered?: number;
-  /** During a tour: the index of the current stop in activeTourWaypointIds
-   *  (also while suspended, when no node carries data-current-stop). Stops
-   *  before it are the trail walked so far. */
+  /** During a tour: the index in activeTourWaypointIds of the stop open in
+   *  the dialog, else of the stop closed last, else -1 (nothing walked yet).
+   *  Stops before it are the trail walked so far; it → next is the bridge. */
   tourStepIndex?: number;
+  /** The stop open in the dialog: the heavy ring, 1.2×, drawn on top. Null when no stop is open. */
+  currentStopId?: string | null;
+  /** The stop whose dialog was closed last: a dashed amber ring. */
+  lastReadStopId?: string | null;
+  /** Show the Start here arrow on stop 1 (a tour just selected, no stop opened yet). */
+  showStartHereArrow?: boolean;
+  onStartHere?: () => void;
   /** Filled in by the graph: where a new waypoint should go, in map coordinates (null while the map isn't shown). */
   placementRef?: React.MutableRefObject<(() => { x: number; y: number } | null) | null>;
   /** New to this browser and not yet described: drawn with a red halo. */
@@ -376,8 +347,11 @@ interface WaypointGraphProps {
   justCreatedIds?: string[];
   /** Zoom to these waypoints once they're drawn; a new key asks again. */
   focusRequest?: { ids: string[]; key: number } | null;
-  /** During a tour (not suspended): the current stop's speech bubble. */
-  tourBubble?: TourBubble | null;
+  /**
+   * The reading card docked over the map's bottom-right corner (the app
+   * renders it): a stop under it counts as off screen for the step rule.
+   */
+  coveredRef?: React.RefObject<HTMLElement | null>;
 }
 
 // Roughly a waypoint node's size on screen at zoom 1 (nodes are max-w-[180px]),
@@ -408,15 +382,18 @@ function Graph({
   onSearchChange,
   tourName,
   tourDescription,
-  panelCovered = 0,
-  tourStepIndex = 0,
+  tourStepIndex = -1,
+  currentStopId = null,
+  lastReadStopId = null,
+  showStartHereArrow = false,
+  onStartHere,
   placementRef,
   isNewWaypoint,
   makeRoomFor,
   onRoomMade,
   justCreatedIds,
   focusRequest,
-  tourBubble,
+  coveredRef,
 }: WaypointGraphProps) {
   // Several waypoints at once: Shift+drag a box, or ⌘/Ctrl-click to add one
   // (React Flow's defaults). The panel's single selection is always part of
@@ -534,7 +511,7 @@ function Graph({
     (query: string) => {
       onSearchChange(query);
       const first = matchesFor(query)[0];
-      if (first) onSelectWaypoint(first);
+      if (first) onSelectWaypoint(first, false);
     },
     [onSearchChange, matchesFor, onSelectWaypoint]
   );
@@ -544,7 +521,7 @@ function Graph({
       if (matchIds.length === 0) return;
       const index = (matchIndex + delta + matchIds.length) % matchIds.length;
       setMatchCursor({ query: searchQuery, index });
-      onSelectWaypoint(matchIds[index]);
+      onSelectWaypoint(matchIds[index], false);
     },
     [matchIds, matchIndex, searchQuery, onSelectWaypoint]
   );
@@ -556,19 +533,16 @@ function Graph({
         .map(w => {
           // A search with matches takes over the tour's spotlight.
           const inTour = !searching && activeTourWaypointIds.length > 0;
-          const isCurrentStop = inTour && w.id === selectedWaypointId;
+          const isCurrentStop = inTour && w.id === currentStopId;
           const isCurrentMatch = w.id === currentMatchId;
-          // Spotlight: the current stop (or match) leads, other stops (or
-          // matches) recede, and everything else fades furthest. Stops
-          // already visited stay at full strength (the trail), stops not yet
-          // reached sit at 60%.
+          // Spotlight: only a search dims anything (the current match leads,
+          // other matches recede, the rest fade). During a tour every
+          // waypoint stays legible: stops are told apart by their amber
+          // border and number, the open one by its ring (Dec 10).
           const stopIndex = activeTourWaypointIds.indexOf(w.id);
-          const stopOpacity = stopIndex < 0 ? 0.2 : stopIndex < tourStepIndex ? undefined : 0.6;
           const opacity = searching
             ? isCurrentMatch ? undefined : matchIds.includes(w.id) ? 0.85 : 0.2
-            : !inTour || isCurrentStop
-              ? undefined
-              : stopOpacity;
+            : undefined;
           return {
             id: w.id,
             type: 'waypointNode',
@@ -578,6 +552,8 @@ function Graph({
               isActiveTourStep: isCurrentStop,
               isCurrentMatch,
               isNew: (isNewWaypoint?.(w) ?? false) || !!justCreatedIds?.includes(w.id),
+              stopNumber: stopIndex >= 0 ? stopIndex + 1 : undefined,
+              isLastRead: inTour && w.id === lastReadStopId,
             },
             selected: multiSelected.has(w.id) || w.id === selectedWaypointId,
             measured: measured.get(w.id),
@@ -586,8 +562,26 @@ function Graph({
             style: opacity !== undefined ? { opacity } : undefined,
           };
         }),
-    [waypoints, selectedWaypointId, multiSelected, measured, activeTourWaypointIds, tourStepIndex, hiddenNodeIds, searching, currentMatchId, matchIds, isNewWaypoint, justCreatedIds]
+    [waypoints, selectedWaypointId, multiSelected, measured, activeTourWaypointIds, currentStopId, lastReadStopId, hiddenNodeIds, searching, currentMatchId, matchIds, isNewWaypoint, justCreatedIds]
   );
+
+  // Closing the dialog clears the app's selection without a click on the
+  // canvas, so React Flow never hears that the node was deselected; drop it
+  // from the box selection too, or it would keep its blue ring and stay in
+  // the next batch.
+  const prevSelectedRef = useRef(selectedWaypointId);
+  useEffect(() => {
+    const prev = prevSelectedRef.current;
+    prevSelectedRef.current = selectedWaypointId;
+    if (prev && selectedWaypointId === null) {
+      setMultiSelected(s => {
+        if (!s.has(prev)) return s;
+        const next = new Set(s);
+        next.delete(prev);
+        return next;
+      });
+    }
+  }, [selectedWaypointId]);
 
   // What the selection bar acts on: the box or ⌘-click selection plus the
   // panel's selected waypoint, visible ones only.
@@ -619,33 +613,17 @@ function Graph({
 
   const tourKey = activeTourWaypointIds.join(',');
   // No stop is followed: the camera fits the tour once (below) and a step
-  // pans only if the stop is out of view (the effect after).
-  const hasBubble = !!tourBubble;
-  const bubbleStopId = tourBubble?.waypointId ?? null;
-  // The camera reads the covered width through a ref: opening or collapsing
-  // the panel must leave the camera where it is, not re-fit.
-  const coveredRef = useRef(panelCovered);
-  useEffect(() => {
-    coveredRef.current = panelCovered;
-  }, [panelCovered]);
+  // pans only if the stop is out of view (the effect after). Opening or
+  // closing the dialog never moves the camera.
   // Clearing a search leaves the camera where the search put it.
   const searchHadFocusRef = useRef(false);
-  // Suspending the tour (a click on a waypoint that isn't the current stop,
-  // or on a link) leaves the camera alone: the map holds still. Resume still
-  // fits the tour.
-  const prevCameraRef = useRef({ tourKey: '', hasBubble: false });
 
   useEffect(() => {
-    const prev = prevCameraRef.current;
-    prevCameraRef.current = { tourKey, hasBubble };
     if (!currentMatchId && searchHadFocusRef.current) {
       searchHadFocusRef.current = false;
       return;
     }
     searchHadFocusRef.current = !!currentMatchId;
-    if (!currentMatchId && tourKey && prev.tourKey === tourKey && prev.hasBubble && !hasBubble) {
-      return;
-    }
     const focusId = currentMatchId;
     // Wait a couple of frames so the tour header (whose height varies with
     // description length, and disappears entirely in full-map mode) has
@@ -661,9 +639,7 @@ function Graph({
       raf2 = requestAnimationFrame(() => {
         const container = paneRef.current;
         if (!container) return;
-        // The part of the canvas not under the floating panel.
-        const covered = coveredRef.current;
-        const width = container.clientWidth - covered;
+        const width = container.clientWidth;
         const height = container.clientHeight;
         if (width <= 0 || height === 0) return;
 
@@ -677,10 +653,7 @@ function Graph({
             const w = node.measured.width ?? 0;
             const h = node.measured.height ?? 0;
             const zoom = Math.min(1.5, Math.max(1, getViewport().zoom));
-            // setCenter centres on the whole canvas; aim half the covered
-            // width to the right so the match lands mid-way across the
-            // visible part.
-            setCenter(x + w / 2 + covered / (2 * zoom), y + h / 2, { zoom, duration: 400 });
+            setCenter(x + w / 2, y + h / 2, { zoom, duration: 400 });
             return;
           }
         }
@@ -691,15 +664,12 @@ function Graph({
         const bounds = getNodesBounds(ids);
         if (bounds.width === 0 && bounds.height === 0) return;
 
-        // A tour's overview leaves room below the last row for a stop's
-        // bubble, and on the right for half of one (the 400 px bubble is
-        // centred under its stop), so a rightmost stop's bubble controls
-        // don't end up under the floating panel.
+        // A tour's overview sits in the upper part of the view, with room
+        // on the left for the Start here arrow beside stop 1 and some on
+        // the right.
         const padding = tourKey
-          ? { top: '10%' as const, bottom: '30%' as const, left: '5%' as const, right: `${Math.max(width * 0.05, 216)}px` as const }
+          ? { top: '10%' as const, bottom: '30%' as const, left: `${Math.max(width * 0.05, 140)}px` as const, right: `${Math.max(width * 0.05, 216)}px` as const }
           : ({ top: '8%', bottom: '8%', left: '5%', right: '5%' } as const);
-        // Fitted into the visible width, measured from the canvas's left
-        // edge, so it's centred in the uncovered part.
         const viewport = getViewportForBounds(bounds, width, height, 0.05, 1.5, padding);
         setViewport(viewport, { duration: 400 });
       });
@@ -709,44 +679,39 @@ function Graph({
       cancelAnimationFrame(raf1);
       cancelAnimationFrame(raf2);
     };
-  }, [tourKey, currentMatchId, hasBubble, filterState, getNodesBounds, setViewport, setCenter, getInternalNode, getViewport]);
+  }, [tourKey, currentMatchId, filterState, getNodesBounds, setViewport, setCenter, getInternalNode, getViewport]);
 
-  // On a step (Next or Prev; not on selecting the tour or on Resume, which
-  // the fit above handles): the map holds still unless the
-  // new stop, with room for its bubble, is outside the visible part of the
-  // canvas, in which case it pans the least distance that brings it in, at
-  // the same zoom. A pan or zoom by hand is never undone by a step.
+  // On a step (Prev or Next in the card, from one open stop to another; not
+  // on selecting the tour, which the fit above handles, nor on opening a
+  // stop by clicking it, which is in view by definition): the map holds
+  // still unless the new stop is outside the canvas, or under the reading
+  // card (coveredRef), in which case it pans the least distance that brings
+  // it into the clear, at the same zoom. A pan or zoom by hand is never
+  // undone by a step.
   const lastStepRef = useRef<{ tourKey: string; stopId: string | null }>({ tourKey: '', stopId: null });
   useEffect(() => {
     const prev = lastStepRef.current;
-    lastStepRef.current = { tourKey, stopId: bubbleStopId };
-    const isStep = prev.tourKey === tourKey && prev.stopId !== null && bubbleStopId !== null && prev.stopId !== bubbleStopId;
+    lastStepRef.current = { tourKey, stopId: currentStopId };
+    const isStep = prev.tourKey === tourKey && prev.stopId !== null && currentStopId !== null && prev.stopId !== currentStopId;
     if (!isStep || searching) return;
-    const stopId = bubbleStopId;
+    const stopId = currentStopId;
     const frame = requestAnimationFrame(() => {
       const container = paneRef.current;
       const node = getInternalNode(stopId);
       if (!container || !node) return;
-      const covered = coveredRef.current;
-      const width = container.clientWidth - covered;
+      const width = container.clientWidth;
       const height = container.clientHeight;
       if (width <= 0 || height === 0) return;
       const { x: tx, y: ty, zoom } = getViewport();
       const { x, y } = node.internals.positionAbsolute;
       const w = (node.measured.width ?? NEW_NODE_WIDTH) * zoom;
       const h = (node.measured.height ?? NEW_NODE_HEIGHT) * zoom;
-      // The stop on screen, with its bubble: the bubble keeps its screen
-      // size at any zoom, so its room is in screen px.
-      const bubbleHeight =
-        container.querySelector<HTMLElement>('[data-testid="tour-bubble"]')?.getBoundingClientRect().height ??
-        BUBBLE_FALLBACK_HEIGHT;
       const sx = x * zoom + tx;
       const sy = y * zoom + ty;
-      const cx = sx + w / 2;
-      const left = Math.min(sx, cx - BUBBLE_HALF_WIDTH) - STEP_MARGIN;
-      const right = Math.max(sx + w, cx + BUBBLE_HALF_WIDTH) + STEP_MARGIN;
+      const left = sx - STEP_MARGIN;
+      const right = sx + w + STEP_MARGIN;
       const top = sy - STEP_MARGIN;
-      const bottom = sy + h + BUBBLE_OFFSET + bubbleHeight + STEP_MARGIN;
+      const bottom = sy + h + STEP_MARGIN;
       // The least shift on each axis; if the view is too small for both
       // edges, the stop's own side (left, top) wins.
       let dx = 0;
@@ -755,11 +720,32 @@ function Graph({
       let dy = 0;
       if (bottom > height) dy = height - bottom;
       if (top + dy < 0) dy = -top;
+      // Under the card: shift it clear along one axis, the shorter way (left
+      // of the card or above it), as long as that keeps it on the canvas.
+      const card = coveredRef?.current;
+      if (card) {
+        const c = card.getBoundingClientRect();
+        const r = container.getBoundingClientRect();
+        const cLeft = c.left - r.left;
+        const cTop = c.top - r.top;
+        const cRight = cLeft + c.width;
+        const cBottom = cTop + c.height;
+        const covered = right + dx > cLeft && left + dx < cRight && bottom + dy > cTop && top + dy < cBottom;
+        if (covered) {
+          const shiftLeft = cLeft - (right + dx);
+          const shiftUp = cTop - (bottom + dy);
+          const leftFits = left + dx + shiftLeft >= 0;
+          const upFits = top + dy + shiftUp >= 0;
+          if (leftFits && (!upFits || Math.abs(shiftLeft) <= Math.abs(shiftUp))) dx += shiftLeft;
+          else if (upFits) dy += shiftUp;
+          else dx += shiftLeft;
+        }
+      }
       if (dx === 0 && dy === 0) return;
       setViewport({ x: tx + dx, y: ty + dy, zoom }, { duration: 400 });
     });
     return () => cancelAnimationFrame(frame);
-  }, [tourKey, bubbleStopId, searching, getInternalNode, getViewport, setViewport]);
+  }, [tourKey, currentStopId, searching, getInternalNode, getViewport, setViewport, coveredRef]);
 
   // Link label size (the Aa control in the corner). React Flow measures a
   // label's background only when the label text changes, so on a size change
@@ -976,15 +962,13 @@ function Graph({
         return;
       }
       if (!container || measured.length === 0) return;
-      // Centre in the part of the canvas not under the floating panel.
-      const covered = coveredRef.current;
-      const width = container.clientWidth - covered;
+      const width = container.clientWidth;
       if (width <= 0) return;
       if (measured.length === 1) {
         const node = getInternalNode(measured[0])!;
         const { x, y } = node.internals.positionAbsolute;
         const zoom = Math.min(1.5, Math.max(1, getViewport().zoom));
-        setCenter(x + (node.measured.width ?? 0) / 2 + covered / (2 * zoom), y + (node.measured.height ?? 0) / 2, {
+        setCenter(x + (node.measured.width ?? 0) / 2, y + (node.measured.height ?? 0) / 2, {
           zoom,
           duration: 400,
         });
@@ -1040,19 +1024,17 @@ function Graph({
     [onNodePositionChange]
   );
 
-  // React Flow's own selection changes (a click on a link selects it, a click
-  // on a waypoint or the canvas deselects it) drive the panel's link.
+  // React Flow's own selection changes: a click on a waypoint or the canvas
+  // deselects the shown link. Selecting one is onEdgeClick's job (below):
+  // React Flow also selects the links between the waypoints of a box
+  // selection, and those must not open the link's dialog over the selection
+  // bar (they stay unselected, since the link's selected flag is ours).
   const onEdgesChange = useCallback(
     (changes: EdgeChange[]) => {
-      let picked: string | null | undefined;
       for (const change of changes) {
         if (change.type === 'remove') onDeleteEdge(change.id);
-        if (change.type === 'select') {
-          if (change.selected) picked = change.id;
-          else if (picked === undefined && change.id === selectedEdgeId) picked = null;
-        }
+        if (change.type === 'select' && !change.selected && change.id === selectedEdgeId) onSelectEdge(null);
       }
-      if (picked !== undefined && picked !== selectedEdgeId) onSelectEdge(picked);
     },
     [onDeleteEdge, onSelectEdge, selectedEdgeId]
   );
@@ -1084,32 +1066,51 @@ function Graph({
     setPendingConnection(null);
   }, []);
 
-  // Clicking a waypoint or empty canvas also ends a search, so there's no
-  // box to clear.
+  // Clicking a waypoint opens its card, and also ends a search, so there's
+  // no box to clear. A ⌘/Ctrl-click adds the waypoint to the batch selection
+  // (React Flow's own multi-select) instead of opening anything. The card
+  // opens after a short pause, which a double-click cancels: opened at once,
+  // it could land over the waypoint and take the second click of a
+  // double-click, and double-click to edit (Nov 4) would not fire.
+  const clickTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => () => {
+    if (clickTimerRef.current) clearTimeout(clickTimerRef.current);
+  }, []);
   const onNodeClick = useCallback(
-    (_: React.MouseEvent, node: Node) => {
+    (e: React.MouseEvent, node: Node) => {
       // Clicking a waypoint: the next new one goes just below it, not on it.
       const h = getInternalNode(node.id)?.measured.height ?? NEW_NODE_HEIGHT;
       const wNode = getInternalNode(node.id)?.measured.width ?? NEW_NODE_WIDTH;
       lastClickRef.current = { x: node.position.x + wNode / 2, y: node.position.y + h + NEW_NODE_HEIGHT };
-      onSelectWaypoint(node.id);
-      if (searchQuery) onSearchChange('');
+      if (e.metaKey || e.ctrlKey) return;
+      if (clickTimerRef.current) clearTimeout(clickTimerRef.current);
+      // The second click of a double-click: the double-click handler takes it.
+      if (e.detail > 1) return;
+      clickTimerRef.current = setTimeout(() => {
+        clickTimerRef.current = null;
+        onSelectWaypoint(node.id, true);
+        if (searchQuery) onSearchChange('');
+      }, CLICK_OPEN_DELAY);
     },
     [onSelectWaypoint, searchQuery, onSearchChange, getInternalNode]
   );
 
   const onNodeDoubleClick = useCallback(
-    (_: React.MouseEvent, node: Node) => onEditWaypoint(node.id),
+    (_: React.MouseEvent, node: Node) => {
+      if (clickTimerRef.current) clearTimeout(clickTimerRef.current);
+      clickTimerRef.current = null;
+      onEditWaypoint(node.id);
+    },
     [onEditWaypoint]
   );
 
   const onPaneClick = useCallback((e: React.MouseEvent) => {
     lastClickRef.current = screenToFlowPosition({ x: e.clientX, y: e.clientY });
-    onSelectWaypoint(null);
+    onSelectWaypoint(null, false);
     if (searchQuery) onSearchChange('');
   }, [onSelectWaypoint, searchQuery, onSearchChange, screenToFlowPosition]);
 
-  // A click (or double-click) on a link opens About this link in the panel;
+  // A click (or double-click) on a link opens About this link in the card;
   // Delete lives there, where it can be seen before it happens.
   const onEdgeClick = useCallback(
     (_: React.MouseEvent, edge: Edge) => {
@@ -1125,8 +1126,8 @@ function Graph({
   // eye in a circle icon next to the title. And it opens up into a modal").
   const [describingTour, setDescribingTour] = useState(false);
   const describedTour = tourDescription?.trim() ?? '';
-  // Escape closes the dialog and nothing else: capture phase, so the app's
-  // Escape never ends the tour because of it.
+  // Escape closes the dialog and nothing else: capture phase, so no other
+  // Escape handler sees it.
   useEffect(() => {
     if (!describingTour) return;
     const handler = (e: KeyboardEvent) => {
@@ -1142,8 +1143,6 @@ function Graph({
     <div
       data-testid="tour-header"
       className="shrink-0 bg-white border-b border-gray-200 px-4 py-1.5 flex items-center justify-center gap-2 min-w-0"
-      // Centred in the part of the row not under the floating panel.
-      style={panelCovered ? { paddingRight: panelCovered + 16 } : undefined}
     >
       <h2 id="tour-header-name" className="text-lg font-bold text-gray-900 truncate" title={tourName}>
         {tourName}
@@ -1267,16 +1266,13 @@ function Graph({
             </ControlButton>
           </Controls>
           <EdgeMarkerDefs size={linkSize.symbol} />
-          {/* A search with matches takes over the tour's spotlight, and its bubble. */}
-          {tourBubble && !searching && <StopBubble bubble={tourBubble} />}
-          {/* Add Waypoint lives on the canvas too, so it stays reachable when
-              the waypoint panel is collapsed (e.g. while a tour is selected). */}
-          <div
-            ref={controlsRef}
-            className="absolute top-3 right-3 z-10 flex gap-2"
-            // Left of the floating panel, so + Add Waypoint and the search stay reachable.
-            style={panelCovered ? { right: panelCovered + 12 } : undefined}
-          >
+          {/* The way into a tour just selected; a search with matches takes
+              over the spotlight, and hides it meanwhile. */}
+          {showStartHereArrow && !searching && activeTourWaypointIds[0] && onStartHere && (
+            <StartHereArrow waypointId={activeTourWaypointIds[0]} onClick={onStartHere} />
+          )}
+          {/* Add Waypoint lives on the canvas (the dialog shows one waypoint at a time). */}
+          <div ref={controlsRef} className="absolute top-3 right-3 z-10 flex gap-2">
             <button
               onClick={onAddWaypointClick}
               data-testid="canvas-add-waypoint"
@@ -1332,8 +1328,6 @@ function Graph({
               role="toolbar"
               aria-label="Selected waypoints"
               className="absolute bottom-6 left-1/2 -translate-x-1/2 z-10 flex items-center gap-3 rounded-lg bg-white border border-gray-300 px-4 py-2 text-sm shadow-lg"
-              // Centred in the part of the canvas not under the floating panel.
-              style={panelCovered ? { left: `calc((100% - ${panelCovered}px) / 2)` } : undefined}
             >
               <span className="font-medium text-gray-800">{batchIds.length} waypoints selected</span>
               <button
@@ -1358,7 +1352,7 @@ function Graph({
             const question =
               parts.length === 1 ? `Delete ${parts[0]}?` : `Delete ${parts.slice(0, -1).join(', ')} and ${parts.at(-1)}?`;
             return (
-              <div className="absolute inset-0 z-20 flex items-center justify-center bg-black/20" style={panelCovered ? { right: panelCovered } : undefined}>
+              <div className="absolute inset-0 z-20 flex items-center justify-center bg-black/20">
                 <div
                   role="alertdialog"
                   aria-labelledby="batch-delete-question"
@@ -1392,7 +1386,7 @@ function Graph({
             );
           })()}
           {pendingConnection && (
-            <div className="absolute inset-0 z-20 flex items-center justify-center bg-black/20" style={panelCovered ? { right: panelCovered } : undefined}>
+            <div className="absolute inset-0 z-20 flex items-center justify-center bg-black/20">
               <div className="bg-white rounded-xl shadow-xl p-5 flex flex-col gap-3 w-72">
                 <p className="text-sm font-medium text-gray-800">Add a label to this connection</p>
                 <input

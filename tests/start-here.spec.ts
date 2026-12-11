@@ -18,10 +18,11 @@ test.describe('Start here walkthrough', () => {
     await card.getByRole('button', { name: 'Next' }).click();
     await expect(card).toContainText('Tours');
 
-    // Step 3 starts the first tour so the stop's bubble is on screen.
+    // Step 3 selects the first tour so the Start here arrow is on screen (and rings it).
     await card.getByRole('button', { name: 'Next' }).click();
     await expect(card).toContainText('Step through a tour');
-    await expect(page.getByText(/Stop 1 of/)).toBeVisible();
+    await expect(page.getByTestId('start-here-arrow')).toBeVisible();
+    await expect(page.locator('#tour-select')).not.toHaveValue('');
 
     await card.getByRole('button', { name: 'Back' }).click();
     await expect(card).toContainText('2 of 4');
@@ -30,8 +31,9 @@ test.describe('Start here walkthrough', () => {
     await expect(card).toContainText('Make your own');
     await card.getByRole('button', { name: 'Done' }).click();
     await expect(card).toHaveCount(0);
-    // The tour it started is left running, ready to step through.
-    await expect(page.getByText(/Stop 1 of/)).toBeVisible();
+    // The tour it selected is left selected, ready to read.
+    await expect(page.getByTestId('start-here-arrow')).toBeVisible();
+    await expect(page.locator('#tour-select')).not.toHaveValue('');
 
     await page.reload();
     await expect(page.getByRole('button', { name: 'Intro', exact: true })).toBeVisible();
@@ -53,11 +55,12 @@ test.describe('Start here walkthrough', () => {
     const card = page.getByRole('dialog', { name: 'Intro', exact: true });
     await card.getByRole('button', { name: 'Next' }).click();
     await card.getByRole('button', { name: 'Next' }).click();
-    await expect(page.getByText(/Stop 1 of/)).toBeVisible();
+    await expect(page.getByTestId('start-here-arrow')).toBeVisible();
 
     await page.keyboard.press('Escape');
     await expect(card).toHaveCount(0);
-    await expect(page.getByText(/Stop 1 of/)).toBeVisible();
+    await expect(page.getByTestId('start-here-arrow')).toBeVisible();
+    await expect(page.locator('#tour-select')).not.toHaveValue('');
   });
 
   test('on an empty map it has two steps and skips the tour ones', async ({ page }) => {

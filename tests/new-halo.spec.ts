@@ -56,9 +56,12 @@ test.describe('red halo on new waypoints and stops', () => {
     const waypoint = page.locator('.react-flow__node', { hasText: label });
     await expect(waypoint.locator('[data-new]')).toHaveAttribute('data-new', 'true');
 
-    // A plain click (selecting it) no longer clears the halo.
+    // A plain click (opening its dialog) no longer clears the halo.
     await waypoint.click();
+    await expect(page.getByTestId('waypoint-dialog')).toBeVisible();
     await expect(waypoint.locator('[data-new]')).toHaveAttribute('data-new', 'true');
+    await page.keyboard.press('Escape');
+    await expect(page.getByTestId('waypoint-dialog')).toHaveCount(0);
 
     // Opening the form doesn't either; clicking into Description does, even if you cancel.
     await waypoint.dblclick();
@@ -88,9 +91,7 @@ test.describe('red halo on new waypoints and stops', () => {
     await page.reload();
 
     const pane = (await page.locator('.react-flow__pane').boundingBox())!;
-    // The panel floats over the map's right edge: the visible part ends at it.
-    const panel = await page.getByTestId('about-this-waypoint').boundingBox();
-    const visibleWidth = panel ? panel.x - pane.x : pane.width;
+    const visibleWidth = pane.width;
     const inView = async (label: string) => {
       const box = await page.locator('.react-flow__node', { hasText: label }).boundingBox();
       return !!box && box.x >= pane.x && box.x + box.width <= pane.x + visibleWidth && box.y >= pane.y && box.y + box.height <= pane.y + pane.height;
@@ -130,15 +131,17 @@ test.describe('red halo on new waypoints and stops', () => {
     await expect(old).toHaveCount(0);
     await expect(filterButton).toHaveText('Filter (1 hidden)');
 
-    // Close the panel and open the edit form from the Waypoint panel: select
-    // it, then Edit. (Not a double-click: other tests' new waypoints, at the
-    // same spot and also shown by this filter, can be under the pointer.)
+    // Close the filter panel and open the edit form from the waypoint's
+    // dialog: click it, then Edit. (Not a double-click: other tests' new
+    // waypoints, at the same spot and also shown by this filter, can be
+    // under the pointer.)
     await filterButton.click();
     const description = page.getByPlaceholder('What is this waypoint about?');
     await expect(async () => {
       await waypoint.click();
       await expect(page.getByRole('heading', { name: label })).toBeVisible({ timeout: 1000 });
     }).toPass({ timeout: 15000 });
+    await page.getByTestId('section-more').click();
     await page.getByRole('button', { name: 'Edit', exact: true }).click();
     await expect(description).toBeVisible();
 
@@ -153,6 +156,9 @@ test.describe('red halo on new waypoints and stops', () => {
     await expect.poll(async () => (await old.count()) > 0 || (await waypoint.count()) === 0).toBe(true);
     if ((await old.count()) > 0) {
       await expect(filterButton).toHaveText('Filter');
+      // The dialog is over the header; close it first.
+      await page.keyboard.press('Escape');
+      await expect(page.getByTestId('waypoint-dialog')).toHaveCount(0);
       await filterButton.click();
       await expect(newOnly).not.toBeChecked();
     }

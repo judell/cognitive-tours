@@ -27,9 +27,25 @@ async function addWaypoint(request: APIRequestContext, fields: { description?: s
   return { id, label };
 }
 
+/** Wait until the camera has stopped moving (a click during a pan reads as a drag). */
+async function mapSettled(page: import('@playwright/test').Page) {
+  const style = () => page.locator('.react-flow__viewport').getAttribute('style');
+  let last = await style();
+  for (let i = 0; i < 20; i++) {
+    await page.waitForTimeout(150);
+    const now = await style();
+    if (now === last) return;
+    last = now;
+  }
+}
+
+/** Bring the waypoint into view with the search box, then click it: its dialog opens. */
 async function show(page: import('@playwright/test').Page, label: string) {
   await page.getByPlaceholder('Search…').fill(label);
-  const panel = page.getByTestId('about-this-waypoint');
+  await expect(page.locator('[data-current-match="true"]')).toContainText(label);
+  await mapSettled(page);
+  await page.locator('.react-flow__node', { hasText: label }).first().click();
+  const panel = page.getByTestId('waypoint-dialog');
   await expect(panel.getByRole('heading', { name: label })).toBeVisible();
   return panel;
 }
@@ -62,6 +78,9 @@ test('Escape cancels an edit; Ctrl-Enter saves notes; an empty waypoint offers A
   await page.keyboard.press('Escape');
   await expect(panel.getByTestId('waypoint-description')).toHaveText('Kept.');
 
+  // Notes is an expander, closed until opened.
+  await expect(panel.getByTestId('waypoint-notes')).toHaveCount(0);
+  await panel.getByTestId('section-notes').click();
   await panel.getByRole('button', { name: '+ Add notes' }).click();
   await panel.getByRole('textbox', { name: 'Notes' }).fill('A note.');
   await page.keyboard.press('Control+Enter');
@@ -84,26 +103,40 @@ test('leaving a stop with unsaved words asks; Keep editing stays, Escape never l
 
   await page.goto('/');
   await page.getByLabel('Tour:').selectOption({ label: tourName });
-  const panel = page.getByTestId('about-this-waypoint');
+  await page.getByTestId('start-here-arrow').click();
+  const panel = page.getByTestId('waypoint-dialog');
+  await expect(panel.getByTestId('dialog-stop-count')).toHaveText('Stop 1 of 2');
   await panel.getByTestId('waypoint-description').click();
   await panel.getByRole('textbox', { name: 'Description' }).fill('Half-written');
 
-  await page.getByTestId('tour-bubble').getByRole('button', { name: /^Next: / }).click();
+  await panel.getByTestId('dialog-next').click();
   const question = page.getByRole('alertdialog');
   await expect(question).toContainText('Save your changes?');
   await question.getByRole('button', { name: 'Keep editing' }).click();
   await expect(panel.getByRole('textbox', { name: 'Description' })).toHaveValue('Half-written');
   await expect(page.getByText('Stop 1 of 2')).toBeVisible();
 
-  // Escape in the box cancels the edit and keeps the tour.
+  // Escape in the box cancels the edit and keeps the dialog and the tour.
   await panel.getByRole('textbox', { name: 'Description' }).press('Escape');
   await expect(panel.getByTestId('waypoint-description')).toHaveText('First stop.');
+  await expect(panel).toBeVisible();
   await expect(page.getByLabel('Tour:')).not.toHaveValue('');
 
-  // Save from the question saves and moves on.
+  // Closing the dialog with unsaved words asks too; Keep editing keeps it open.
   await panel.getByTestId('waypoint-description').click();
+  await panel.getByRole('textbox', { name: 'Description' }).fill('Still writing');
+  await page.keyboard.press('Escape'); // in the box: cancels the edit only
+  await expect(panel.getByTestId('waypoint-description')).toHaveText('First stop.');
+  await panel.getByTestId('waypoint-description').click();
+  await panel.getByRole('textbox', { name: 'Description' }).fill('Still writing');
+  await panel.getByRole('button', { name: 'Close' }).click();
+  await expect(question).toContainText('Save your changes?');
+  await question.getByRole('button', { name: 'Keep editing' }).click();
+  await expect(panel.getByRole('textbox', { name: 'Description' })).toHaveValue('Still writing');
+
+  // Save from the question saves and moves on.
   await panel.getByRole('textbox', { name: 'Description' }).fill('Finished words.');
-  await page.getByTestId('tour-bubble').getByRole('button', { name: /^Next: / }).click();
+  await panel.getByTestId('dialog-next').click();
   await question.getByRole('button', { name: 'Save', exact: true }).click();
   await expect(page.getByText('Stop 2 of 2')).toBeVisible();
   await expect.poll(async () => {

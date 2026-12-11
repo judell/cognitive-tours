@@ -96,7 +96,9 @@ create yourself repair your own cognitive debt. AI is a scaffold, not a substitu
   centres in the part of the map not under the floating panel; see "The 
   panel floats over the map". **Since Dec 9 this was the alternative, 
   "Follow the stop", not the default, and on Dec 10 it was removed from 
-  this instance:** see "The whole tour stays in frame" below ✅
+  this instance:** see "The whole tour stays in frame" below ✅ (Dec 10: 
+  the 20 % dimming of non-tour waypoints is also gone on this instance; 
+  see "A tour is read by clicking".)
 - Tour title/description given their own non-overlapping row above the 
   graph ✅ (The header and tour bar became one row on Dec 9; this tour 
   title row stays, below it, during a tour. Since Dec 9 it is one line, 
@@ -597,7 +599,10 @@ create yourself repair your own cognitive debt. AI is a scaffold, not a substitu
   the panel as before. Panel content, in-place editing, collapse, the 
   link panel and the markdown view (which still replaces the map) are 
   otherwise unchanged. Covered by `tests/floating-panel.spec.ts` and 
-  `tests/link-panel.spec.ts` ✅
+  `tests/link-panel.spec.ts` ✅ (Dec 10: superseded on this instance by 
+  the waypoint dialog; the panel, its tab and `panelCovered` are gone 
+  and `tests/floating-panel.spec.ts` became `tests/waypoint-dialog.spec.ts`. 
+  See "A tour is read by clicking".)
 
 - **The whole tour stays in frame; emphasis moves** (Dec 9; 
   `WaypointGraph.tsx`, `CognitiveToursApp.tsx`). Until now the camera 
@@ -664,7 +669,12 @@ create yourself repair your own cognitive debt. AI is a scaffold, not a substitu
   inline; the markdown view's "Tour Description:" is unchanged. The 
   eye-icon → modal pattern is meant to be reused elsewhere. The Intro's 
   "Step through a tour" still rings the bubble. Covered by 
-  `tests/tour-overview.spec.ts` and `tests/tour-bubble.spec.ts` ✅
+  `tests/tour-overview.spec.ts` and `tests/tour-bubble.spec.ts` ✅ 
+  (Dec 10: superseded in part on this instance: the fit, trail, bridge, 
+  guide and least-pan step stay, but no stop opens on select, the 60 % 
+  fade of unreached stops is gone, and stepping is the dialog's 
+  Prev/Next; `tests/tour-bubble.spec.ts` became `tests/tour-dialog.spec.ts`. 
+  See "A tour is read by clicking".)
 
 - **A site can open on a tour** (Dec 10; `app/lib/project.ts`, 
   `CognitiveToursApp.tsx`). The app launches on the full map with no 
@@ -694,7 +704,140 @@ create yourself repair your own cognitive debt. AI is a scaffold, not a substitu
   browser against this instance (lands on stop 1 of the first tour, tab 
   showing, no panel; Exit stays on the full map; reload opens it 
   again). Next's dev server reloads `.env` on change, so no restart was 
-  needed; a deployed site needs a redeploy like the other settings ✅
+  needed; a deployed site needs a redeploy like the other settings ✅ 
+  (Dec 10: the launch now selects the tour like any tour selection, with 
+  no stop open and the Start here arrow on stop 1; the panel and the 
+  `panelCollapsed` option are gone. See "A tour is read by clicking".)
+
+- **A tour is read by clicking; the map stays whole** (Dec 10; 
+  `app/components/WaypointDialog.tsx` new, `WaypointGraph.tsx`, 
+  `CognitiveToursApp.tsx`, `WaypointDetail.tsx`, `TourBar.tsx`, 
+  `StartHere.tsx`). Jon, Dec 10, on a screenshot of the launch: "in the 
+  opening view the highlighted waypoint is unreadable and the popup too 
+  prominent. we should see the whole map with all waypoints legible, the 
+  tour waypoints clearly demarcated, and step 1 of the tour clearly 
+  demarcated within the tour with a Start Here arrow-shaped button 
+  pointing to the step 1 waypoint. clicking a waypoint opens its model 
+  with small prev / next buttons that say next/prev and carry their 
+  titles as hovers. Every waypoint on the tour should be randomly 
+  accessible with a click. no need for an exit tour button, clicking 
+  outside any waypoint leaves the tour highlighted, the just-exited 
+  waypoint specially marked, all other waypoints randomly accessible 
+  with a click, and tour-switching available as always from the 
+  dropdown." ("model" read as *modal*.) **The map during a tour:** every 
+  waypoint keeps full opacity and its colours; each stop has an amber 
+  border (`ring-2 ring-amber-500`) and a numbered badge at its top-left 
+  corner (`data-testid="stop-badge"`, `aria-label="Stop N"`; the node 
+  carries `data-tour-stop="N"`), so stops can be found by number as 
+  well as by name; the trail, the amber bridge and the dotted guide are 
+  as they were, and non-tour links keep `ct-dimmed`. Selecting a tour 
+  (the selector, the launch, the Intro) fits the whole tour and opens 
+  no stop: a **Start here** button shaped as a right-pointing arrow 
+  (React Flow `NodeToolbar` on stop 1, position left, amber, 
+  `data-testid="start-here-arrow"`, `data-start-here="tour-controls"`) 
+  is the only control on the map, and it goes once any stop has been 
+  opened in that visit to the tour (`tourVisited`). **A click opens the 
+  waypoint's card** (`WaypointDialog`: `role="dialog"` labelled by the 
+  waypoint's label, `data-testid="waypoint-dialog"`), holding what the 
+  panel held: the type chip, label, description and Notes editable in 
+  place, file links, **Edit** and **Delete**; a click on a link opens 
+  **About this link** in the same shell. **First built as a centred 
+  560 px modal over a faint backdrop and replaced the same day** (Jon, 
+  Dec 10: "the modal hides most of the diagram. it should open smaller, 
+  with expanders to grow as needed for details and optional info") by a 
+  **compact card docked in the map area's bottom-right corner, with no 
+  backdrop**: 380 px wide (`CARD_WIDTH`), 16 px in from the right and 
+  bottom edges of the `isolate` map area (`position: absolute`, 
+  `z-[15]`: above the canvas, its corner controls and React Flow's own 
+  layers, under the map's z-20 confirmation overlays and the fixed 
+  z-40/z-50 form and dialogs), growing downward to at most 85 % of the 
+  map area's height and scrolling inside after that. Top to bottom: the 
+  header row (**Stop N of M**, **Prev**, **Next**, **×**; only **×** 
+  for a waypoint outside the tour or a link), the type chip and label, 
+  for a stop with a narrative the narrative in amber 
+  (`docent-narrative-bar`, now above the sections: the tour's words are 
+  what the card is for), then three **expanders** (buttons with 
+  `aria-expanded` and a chevron, not native `<details>`, so their state 
+  can be controlled): **Description** (`section-description`; open by 
+  default only when there is no narrative to show), **Notes** 
+  (`section-notes`; the old fold, closed by default; `waypoint-notes` is 
+  the notes text) and **More** (`section-more`; the Linked artifact 
+  block with Copy path / Open in VS Code / View on GitHub and their 
+  setup prompts, **Edit** and **Delete**; closed by default). Open or 
+  closed is **remembered per browser** in localStorage 
+  `cognitiveTours.cardSections` (JSON `{description?, notes?, more?}`, 
+  `useCardSections` in `WaypointDetail.tsx`): a stored value overrides 
+  the default, only a toggle by the user stores one, so a reader who 
+  opens Description keeps it open at the next stop and after a reload. 
+  In-place editing of description and notes happens inside their 
+  sections (a section stays open while its field is being edited); the 
+  "Save your changes?" guard and the red-halo clearing on focus are 
+  unchanged. A link's card hosts `LinkDetail` unchanged. **What no 
+  backdrop implies:** the map stays clickable around the card, so 
+  clicking another waypoint swaps the card (the 250 ms single-click 
+  grace below still applies, since a card over the waypoint would 
+  otherwise take a double-click's second click), clicking empty canvas 
+  closes it (the pane click goes through `closeDialog`, so the stop just 
+  read keeps its dashed mark; the batch selection clears as before), and 
+  a stop can sit *under* the card: the least-pan step rule treats the 
+  card's footprint as covered (`coveredRef` on `WaypointGraph`, the 
+  card's measured rect), so Next or Prev onto a covered stop pans the 
+  shorter way, left of the card or above it, to clear it. The card is 
+  clear of the bottom-centre selection bar at 1100 px and wider (below 
+  that it wins) and of the top-right + Add Waypoint and search. The 
+  whole-tour fit's left padding for the Start here arrow is kept. When the waypoint is a stop of the active 
+  tour the header reads **Stop N of M** (`dialog-stop-count`) with 
+  **Prev** and **Next** (`dialog-prev` / `dialog-next`; each carries the 
+  neighbouring stop's label as its `title`; disabled at the ends), and 
+  the narrative sits below the description in the narrative's amber 
+  (`docent-narrative-bar`). Prev and Next swap the dialog to the 
+  neighbour, make it the current stop (heavy ring, 1.2×, 
+  `data-current-stop`) and pan the map only if it is off screen (the 
+  least-pan rule, now keyed on the open stop). **Closing** (Escape, a click 
+  on empty canvas, the Close ×) leaves the tour active and the map untouched; 
+  the stop just closed gets a dashed amber outline ("where you left 
+  off": `lastReadStopId`, `data-last-read="true"`; the trail is drawn 
+  up to it) that moves when another stop is closed, and the selection 
+  clears. The dialog's Escape (capture phase) yields to any other dialog 
+  or alertdialog, to a text box, the edit form, the tour editor and the 
+  "Save your changes?" question; that question still comes before Prev, 
+  Next, close or another selection with an unsaved in-place edit. **Two 
+  things a click had to learn:** a single click opens the card after 
+  250 ms (`CLICK_OPEN_DELAY`), which a double-click cancels, or a card 
+  opened over the waypoint would take the second click and double-click 
+  to edit (Nov 4) would never fire; and a ⌘/Ctrl-click only adds to the batch 
+  selection. The search box selects (spotlight and ring) without 
+  opening a dialog over itself (`onSelectWaypoint(id, open)`), and a 
+  link is selected only by a click on it (`onEdgeClick`), since React 
+  Flow also selects the links inside a box selection, which used to 
+  reach `onEdgesChange`. Closing also clears React Flow's own node 
+  selection for the closed waypoint, so a closed stop shows its dashed 
+  ring and not a blue selected one. **Gone:** `StopBubble` / 
+  `TourBubble`, the floating panel and its **Waypoints «** tab, 
+  `panelCollapsed`, `PANEL_COVERED` / `panelCovered` (the camera uses 
+  the whole canvas again), `tourSuspended` and **Resume tour**, the 
+  "Getting oriented" text (the canvas's **+ Add Waypoint** and the Intro 
+  cover orientation), the **Exit tour** pill (`topbar-exit-tour`; the 
+  selector's "None (show full map)" ends a tour), Escape-exits-tour, 
+  and the `panelCollapsed` option on `selectTour`. The Intro's "Step 
+  through a tour" rings the arrow and its words changed to match. 
+  Markdown view, data, API and schema, the search spotlight, batch 
+  selection, make-room, the red halos, undo and the link panel's 
+  contents are unchanged. **What it reverses, for this instance** (each 
+  kept readable in git history, both readings recorded here): the 
+  May 23 tour-focus dimming of non-tour waypoints to 20 % (owner); the 
+  Oct 21 Exit-everywhere pill (owner); the Dec 7 speech bubble (owner, 
+  chosen from mockups); the Dec 9 "an overlay, not the modal he first 
+  asked for" (mine: the objection was a dialog dismissed at every stop, 
+  which Prev/Next inside it answers); and July's Escape-exits-tour. 
+  Covered by `tests/tour-dialog.spec.ts` and 
+  `tests/waypoint-dialog.spec.ts` (replacing `tests/tour-bubble.spec.ts` 
+  and `tests/floating-panel.spec.ts`; the card's corner, width, section 
+  defaults, remembered state across Next and a reload, and the 
+  canvas-click close), with `tests/tour-overview.spec.ts`, 
+  `edit-in-place`, `link-panel`, `basic`, `start-here` and `new-halo` 
+  updated; tests that reach Edit, Delete or a file link open **More** 
+  first (`tests/undo.spec.ts` still needs that one line) ✅
 
 - **"New to you only" in the filter panel** (Nov 10; `TourBar.tsx`). 
   A checkbox at the top of the panel, "New to you only (N)", shows 
@@ -792,7 +935,11 @@ create yourself repair your own cognitive debt. AI is a scaffold, not a substitu
   **Clicking the current stop** (Dec 7) opens the panel on it even if 
   you'd collapsed the panel, and resumes the tour if it was suspended; 
   clicking any waypoint opens the panel. Covered by 
-  `tests/tour-bubble.spec.ts` ✅
+  `tests/tour-bubble.spec.ts` ✅ (Dec 10: superseded on this instance: 
+  the bubble, the Exit tour pill, suspend/Resume and the panel are gone; 
+  a click opens the waypoint's dialog, with Stop N of M, Prev and Next 
+  for a stop; `tests/tour-bubble.spec.ts` became 
+  `tests/tour-dialog.spec.ts`. See "A tour is read by clicking".)
 
 - **Edit a waypoint's words in place, in the panel** (Dec 7; 
   `WaypointDetail.tsx`). Click the description (or **+ Add a 
@@ -1462,7 +1609,8 @@ app/
   components/
     CognitiveToursApp.tsx — root state, all mutation handlers, Tour Controls panel
     WaypointGraph.tsx  — React Flow canvas (left panel)
-    WaypointDetail.tsx — selected waypoint detail (right panel)
+    WaypointDetail.tsx — About this waypoint: the body of the waypoint dialog (a right panel until Dec 10)
+    WaypointDialog.tsx — the dialog over the map that hosts WaypointDetail or LinkDetail, with Stop N of M / Prev / Next for a tour stop (Dec 10)
     TourBar.tsx        — tour selector, New Tour, Filter, Edit tour, markdown/graph toggle, Export, tour editor (top bar)
     TourMarkdownView.tsx — read-focused markdown rendering of a tour
     WaypointForm.tsx   — create/edit modal

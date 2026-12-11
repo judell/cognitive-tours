@@ -91,9 +91,10 @@ test.describe('create a waypoint', () => {
     }
     await page.mouse.move(cursor.x, cursor.y);
     const expected = await toMap(page, cursor);
-    // The waypoint panel's button, outside the map, so the last position the
-    // map saw is the one above.
-    await page.getByRole('button', { name: '+ Add Waypoint' }).and(page.locator(':not([data-testid])')).click();
+    // Press the canvas's button from the keyboard, so the mouse never moves
+    // over the controls and the last position the map saw is the one above.
+    await page.getByTestId('canvas-add-waypoint').focus();
+    await page.keyboard.press('Enter');
     const form = page.locator('.fixed.inset-0.z-50');
     await form.getByPlaceholder('Short descriptive title').fill(waypointLabel);
     await form.locator('select').selectOption('Feature');
@@ -116,21 +117,20 @@ test.describe('create a waypoint', () => {
 
     const node = page.locator('.react-flow__node', { hasText: waypointLabel });
     await expect(node.locator('[data-new]')).toHaveAttribute('data-new', 'true');
-    // Centred: the map zooms to it (animated, so poll). The panel floats over
-    // the map's right edge, so "centred" means mid-way across the part of
-    // the pane left of it.
+    // Centred: the map zooms to it (animated, so poll).
     const pane = (await page.locator('.react-flow__pane').boundingBox())!;
-    const panel = (await page.getByTestId('about-this-waypoint').boundingBox())!;
-    const centreX = (pane.x + panel.x) / 2;
+    const centreX = pane.x + pane.width / 2;
     await expect.poll(async () => {
       const b = (await node.boundingBox())!;
       return Math.abs(b.x + b.width / 2 - centreX) + Math.abs(b.y + b.height / 2 - (pane.y + pane.height / 2));
     }, { timeout: 5000 }).toBeLessThan(40);
 
-    // A click (selecting it) and opening the form don't clear the glow;
+    // A click (opening its dialog) and opening the form don't clear the glow;
     // clicking into Description does, as for a skill's new waypoint.
     await node.click();
+    await expect(page.getByTestId('waypoint-dialog')).toBeVisible();
     await expect(node.locator('[data-new]')).toHaveAttribute('data-new', 'true');
+    await page.getByTestId('section-more').click();
     await page.getByRole('button', { name: 'Edit', exact: true }).click();
     const description = page.getByPlaceholder('What is this waypoint about?');
     await expect(description).toBeVisible();
@@ -245,6 +245,7 @@ test.describe('delete a waypoint', () => {
     await form.locator('select').selectOption('Feature');
     await form.getByRole('button', { name: 'Save' }).click();
     await page.getByText('Waypoint To Delete').click();
+    await page.getByTestId('section-more').click();
     await page.getByRole('button', { name: 'Delete' }).click();
     // Gone from the map (the Undo toast still names it).
     await expect(page.locator('.react-flow__node', { hasText: 'Waypoint To Delete' })).toHaveCount(0);
@@ -255,8 +256,11 @@ test('tour navigation increments step counter', async ({ page }) => {
   await page.goto('/');
   await page.getByLabel('Tour:')
     .selectOption({ label: 'New Developer Orientation' });
+  // Selecting a tour opens no stop; Start here opens stop 1 (Dec 10).
+  await expect(page.getByText(/Stop 1 of/)).toHaveCount(0);
+  await page.getByTestId('start-here-arrow').click();
   await expect(page.getByText(/Stop 1 of/)).toBeVisible();
-  await page.getByRole('button', { name: /^Next: .* →$/ }).click();
+  await page.getByTestId('dialog-next').click();
   await expect(page.getByText(/Stop 2 of/)).toBeVisible();
 });
 
@@ -279,11 +283,12 @@ test.describe('docent mode', () => {
     await modal.getByPlaceholder('Narrative for this stop (optional)').fill(narrative);
     await modal.getByRole('button', { name: 'Save' }).click();
 
-    // Activate the tour
+    // Activate the tour and open its first stop
     await page.getByLabel('Tour:').selectOption({ label: 'Docent Test Tour' });
+    await page.getByTestId('start-here-arrow').click();
 
-    // Amber narrative bar should be visible with the stop's narrative
-    const bar = page.getByTestId('docent-narrative-bar');
+    // Amber narrative bar should be visible in the stop's dialog with its narrative
+    const bar = page.getByTestId('waypoint-dialog').getByTestId('docent-narrative-bar');
     await expect(bar).toBeVisible();
     await expect(bar).toContainText(narrative);
   });
@@ -467,7 +472,7 @@ test.describe('tour author and updated date', () => {
   });
 });
 
-test.describe('add waypoint while a tour has collapsed the panel', () => {
+test.describe('add waypoint during a tour', () => {
   const tourName = 'Collapsed Panel Tour';
   const waypointLabel = 'Added From Canvas';
 
@@ -488,13 +493,17 @@ test.describe('add waypoint while a tour has collapsed the panel', () => {
     await modal.locator('select').filter({ hasText: 'Add a waypoint' }).selectOption({ index: 1 });
     await modal.getByRole('button', { name: 'Save' }).click();
 
-    // During a tour the one right-hand panel shows the current stop.
+    // Selecting a tour opens nothing over the map; a stop's card has Edit
+    // and Delete under More, and adding a waypoint is the map's job.
     await page.getByLabel('Tour:').selectOption({ label: tourName });
-    const panel = page.getByTestId('about-this-waypoint');
-    await expect(panel.getByRole('heading', { name: 'About this waypoint' })).toBeVisible();
-    // Edit and Delete are at its foot; adding a waypoint is the map's job.
-    await expect(panel.getByRole('button', { name: 'Edit', exact: true })).toBeVisible();
-    await expect(panel.getByRole('button', { name: '+ Add Waypoint' })).toHaveCount(0);
+    await expect(page.getByTestId('waypoint-dialog')).toHaveCount(0);
+    await page.getByTestId('start-here-arrow').click();
+    const dialog = page.getByTestId('waypoint-dialog');
+    await dialog.getByTestId('section-more').click();
+    await expect(dialog.getByRole('button', { name: 'Edit', exact: true })).toBeVisible();
+    await expect(dialog.getByRole('button', { name: '+ Add Waypoint' })).toHaveCount(0);
+    await page.keyboard.press('Escape');
+    await expect(dialog).toHaveCount(0);
 
     await page.getByTestId('canvas-add-waypoint').click();
     const form = page.locator('.fixed.inset-0.z-50');
@@ -544,7 +553,7 @@ test.describe('tour live indicators', () => {
     if (tour) await request.delete(`/api/tours/${tour.id}`);
   });
 
-  test('green selector, and Exit tour in the top bar during a tour (on the bubble only at the last stop)', async ({ page }) => {
+  test('green selector during a tour; the selector\'s None ends it (no Exit tour pill since Dec 10)', async ({ page }) => {
     await page.goto('/');
     await page.getByRole('button', { name: '+ New Tour' }).click();
     const modal = page.locator('.fixed.inset-0.z-50');
@@ -553,24 +562,28 @@ test.describe('tour live indicators', () => {
     await modal.getByRole('button', { name: 'Save' }).click();
 
     const selector = page.getByLabel('Tour:');
-    const topbarExit = page.getByTestId('topbar-exit-tour');
-    const bubble = page.getByTestId('tour-bubble');
+    const arrow = page.getByTestId('start-here-arrow');
 
-    await expect(topbarExit).toHaveCount(0);
     await selector.selectOption({ label: tourName });
     await expect(selector).toHaveClass(/border-green-600/);
-    await expect(bubble).toBeVisible();
-    await expect(topbarExit).toBeVisible();
+    await expect(arrow).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Exit tour' })).toHaveCount(0);
+    await expect(page.getByTestId('topbar-exit-tour')).toHaveCount(0);
 
-    await topbarExit.click();
+    // Escape never ends a tour.
+    await page.keyboard.press('Escape');
+    await expect(selector).toHaveValue(/./);
+    await expect(arrow).toBeVisible();
+
+    await selector.selectOption({ value: '' });
     await expect(selector).toHaveValue('');
     await expect(selector).not.toHaveClass(/border-green-600/);
-    await expect(topbarExit).toHaveCount(0);
+    await expect(arrow).toHaveCount(0);
 
-    // Markdown view has no bubble; the top bar still offers Exit.
+    // From markdown view too.
     await selector.selectOption({ label: tourName });
     await page.getByRole('button', { name: 'Markdown View' }).click();
-    await topbarExit.click();
+    await selector.selectOption({ value: '' });
     await expect(selector).toHaveValue('');
   });
 });
@@ -622,7 +635,7 @@ test.describe('project name', () => {
 test.describe('one-row header', () => {
   type Item = { name: string; box: { x: number; y: number; width: number; height: number } };
   const FULL_MAP = ['+ New Tour', 'Filter', 'Export full map ↓', 'Download backup ↓', 'Intro', 'Claude Code skills'];
-  const IN_TOUR = ['+ New Tour', 'Filter', 'Edit tour', 'Markdown View', 'Exit tour', 'Export tour ↓', 'Intro', 'Claude Code skills'];
+  const IN_TOUR = ['+ New Tour', 'Filter', 'Edit tour', 'Markdown View', 'Export tour ↓', 'Intro', 'Claude Code skills'];
 
   /** Everything in the row, in reading order, with its bounding box. */
   async function rowItems(page: import('@playwright/test').Page, buttons: string[]): Promise<Item[]> {
@@ -660,7 +673,7 @@ test.describe('one-row header', () => {
     await expect(page.getByText('Understanding as a Deliverable')).toBeVisible();
 
     await page.getByLabel('Tour:').selectOption({ index: 1 });
-    await expect(page.getByTestId('topbar-exit-tour')).toBeVisible();
+    await expect(page.getByTestId('tour-header')).toBeVisible();
     expectOneLine(await rowItems(page, IN_TOUR));
     expect((await header.boundingBox())!.height).toBeLessThan(70);
   });
@@ -727,6 +740,8 @@ test.describe('code folder setting', () => {
     await form.getByPlaceholder(/MyComponent\.tsx/).fill('app/page.tsx');
     await form.getByRole('button', { name: 'Save' }).click();
     await page.getByText(label).click();
+    // File links live under More; opening it once is remembered across the reload below.
+    await page.getByTestId('section-more').click();
 
     // No folder yet: no broken link, just the prompt to set one.
     await expect(page.getByRole('link', { name: 'Open in VS Code' })).toHaveCount(0);
@@ -781,6 +796,8 @@ test.describe('GitHub repo links', () => {
     await form.getByPlaceholder(/MyComponent\.tsx/).fill('app/page.tsx');
     await form.getByRole('button', { name: 'Save' }).click();
     await page.getByText(label).click();
+    // File links live under More; opening it once is remembered across the reload below.
+    await page.getByTestId('section-more').click();
 
     await expect(page.getByRole('link', { name: 'View on GitHub' })).toHaveCount(0);
     await page.getByRole('button', { name: "Set your team's GitHub repo" }).click();
@@ -845,10 +862,15 @@ test.describe('full links as file paths', () => {
     }
 
     await page.getByText(labels[0]).click();
+    // File links live under More; opening it once is remembered for the next card.
+    await page.getByTestId('section-more').click();
     await expect(page.getByRole('link', { name: 'View on GitHub' })).toHaveAttribute('href', notes);
     await expect(page.getByRole('button', { name: "Set your team's GitHub repo" })).toHaveCount(0);
     await expect(page.getByRole('button', { name: 'Set your code folder to open in VS Code' })).toHaveCount(0);
 
+    // Close this waypoint's dialog before clicking the next one.
+    await page.keyboard.press('Escape');
+    await expect(page.getByTestId('waypoint-dialog')).toHaveCount(0);
     await page.getByText(labels[1]).click();
     await expect(page.getByRole('link', { name: 'Open link' })).toHaveAttribute('href', doc);
   });
@@ -889,7 +911,11 @@ test.describe('markdown view opens at the current stop', () => {
     await modal.getByRole('button', { name: 'Save' }).click();
 
     await page.getByLabel('Tour:').selectOption({ label: tourName });
-    for (let i = 0; i < 9; i++) await page.getByRole('button', { name: /^Next: .* →$/ }).click();
+    await page.getByTestId('start-here-arrow').click();
+    for (let i = 0; i < 9; i++) await page.getByTestId('dialog-next').click();
+    await expect(page.getByTestId('dialog-stop-count')).toHaveText('Stop 10 of 10');
+    // The dialog is over the header: close it (the stop you were on is kept).
+    await page.keyboard.press('Escape');
     await page.getByRole('button', { name: 'Markdown View' }).click();
 
     await expect(page.locator('#stop-9')).toBeInViewport();
@@ -1138,12 +1164,13 @@ test.describe('Claude Code skills panel', () => {
   test('Escape closes the panel without leaving an active tour', async ({ page }) => {
     await page.goto('/');
     await page.getByLabel('Tour:').selectOption({ label: 'New Developer Orientation' });
-    await expect(page.getByText(/Stop 1 of/)).toBeVisible();
+    await expect(page.getByTestId('tour-header')).toBeVisible();
 
     await page.getByRole('button', { name: 'Claude Code skills' }).click();
     await page.keyboard.press('Escape');
     await expect(page.getByRole('dialog', { name: 'Claude Code skills for this map' })).toHaveCount(0);
-    await expect(page.getByText(/Stop 1 of/)).toBeVisible();
+    await expect(page.getByTestId('tour-header')).toBeVisible();
+    await expect(page.locator('#tour-select')).not.toHaveValue('');
   });
 });
 

@@ -3,8 +3,9 @@
 import { useState, useCallback, useEffect, useMemo, useRef } from 'react';
 import type { Waypoint, WaypointEdge, Tour, TourStop, FilterState } from '@/app/lib/types';
 import { WAYPOINT_TYPES } from '@/app/lib/types';
-import WaypointGraph, { type LinkEnds, type TourBubble } from './WaypointGraph';
+import WaypointGraph, { type LinkEnds } from './WaypointGraph';
 import WaypointDetail, { type PanelEditGuard } from './WaypointDetail';
+import WaypointDialog, { type DialogStop } from './WaypointDialog';
 import LinkDetail from './LinkDetail';
 import TourBar from './TourBar';
 import TourMarkdownView from './TourMarkdownView';
@@ -50,10 +51,6 @@ type UndoEntry =
 
 const UNDO_LIMIT = 20;
 const UNDO_TOAST_MS = 10_000;
-/** How much of the map's right edge the floating panel covers, in px: the
- *  w-96 panel, or the w-8 "Waypoints «" tab when collapsed. The graph keeps
- *  its camera and corner controls in the uncovered part. */
-const PANEL_COVERED = { open: 384, collapsed: 32 } as const;
 
 function undoMessage(entry: UndoEntry): string {
   if (entry.kind === 'waypoints') return `Deleted ${entry.waypoints.length} waypoints.`;
@@ -166,10 +163,25 @@ export default function CognitiveToursApp() {
   const [edges, setEdges] = useState<WaypointEdge[]>([]);
   const [tours, setTours] = useState<Tour[]>([]);
   const [selectedWaypointId, setSelectedWaypointId] = useState<string | null>(null);
-  // The link shown in the panel (About this link); never together with a waypoint.
+  // The link shown in the dialog (About this link); never together with a waypoint.
   const [selectedEdgeId, setSelectedEdgeId] = useState<string | null>(null);
+  // The reading surface (Dec 10): a card docked in the map's bottom-right
+  // corner showing the selected waypoint or link. A click opens it; Escape,
+  // a click on empty canvas or Close closes it (a search selects without
+  // opening it). The card's element, for the graph's step rule, which treats
+  // the strip under it as off screen.
+  const [dialogOpen, setDialogOpen] = useState(false);
+  const cardRef = useRef<HTMLDivElement | null>(null);
   const [activeTourId, setActiveTourId] = useState<string | null>(null);
+  // The index of the stop last opened (for the markdown view's highlight and
+  // where Prev/Next continue from).
   const [activeTourStep, setActiveTourStepRaw] = useState<number>(0);
+  // During a tour: the stop whose dialog was closed last ("where you left
+  // off", a dashed ring on the map; the trail is drawn up to it), and
+  // whether any stop has been opened yet (the Start here arrow shows until
+  // one has). Both reset on a tour switch.
+  const [lastReadStopId, setLastReadStopId] = useState<string | null>(null);
+  const [tourVisited, setTourVisited] = useState(false);
   const [form, setForm] = useState<FormState>({ open: false });
   const [loadState, setLoadState] = useState<LoadState>('loading');
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -177,11 +189,7 @@ export default function CognitiveToursApp() {
   const [searchQuery, setSearchQuery] = useState('');
   const [markdownViewOpen, setMarkdownViewOpen] = useState(false);
   const [tourEditorOpen, setTourEditorOpen] = useState(false);
-  const [panelCollapsed, setPanelCollapsed] = useState(false);
-  // How the camera treats a tour (whole tour, or follow the stop) is the
-  // graph's own, remembered per browser (TourView in WaypointGraph.tsx).
   const { repoUrl } = useRepoUrl();
-  const [tourSuspended, setTourSuspended] = useState(false);
   // Per-node debounce map for position changes (onNodesChange fires on every drag frame).
   const positionDebounceMap = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map());
   // Set by WaypointGraph while the map is shown: where a new waypoint should go.
@@ -245,13 +253,20 @@ export default function CognitiveToursApp() {
   const selectedEdge = edges.find(e => e.id === selectedEdgeId) ?? null;
   const activeTour = tours.find(t => t.id === activeTourId) ?? null;
   const activeTourLength = activeTour?.stops.length ?? 0;
-  const currentStopWaypointId = activeTour?.stops[activeTourStep]?.waypointId ?? null;
-  const currentNarrative = activeTour?.stops[activeTourStep]?.narrative?.trim() ?? '';
   const showingMarkdown = markdownViewOpen && !!activeTour;
 
-  // Markdown view opens at the selected waypoint's stop when it's in this tour
-  // (e.g. another stop clicked while suspended), otherwise at the current stop.
+  // The current stop is the one open in the dialog, if it is a stop of the
+  // active tour; with the dialog closed there is none (the map keeps the one
+  // closed last marked as lastReadStopId). The stop at activeTourStep is
+  // only where Prev/Next and the markdown view continue from.
   const selectedStopIndex = activeTour?.stops.findIndex(s => s.waypointId === selectedWaypointId) ?? -1;
+  const openStopIndex = dialogOpen && !selectedEdge && selectedStopIndex >= 0 ? selectedStopIndex : -1;
+  const currentStopWaypointId = openStopIndex >= 0 ? selectedWaypointId : null;
+  const currentNarrative = openStopIndex >= 0 ? activeTour?.stops[openStopIndex]?.narrative?.trim() ?? '' : '';
+  const lastReadIndex = activeTour?.stops.findIndex(s => s.waypointId === lastReadStopId) ?? -1;
+  // How far the tour has been walked, for the trail: to the open stop, else
+  // to the one closed last, else nowhere yet.
+  const tourStepIndex = openStopIndex >= 0 ? openStopIndex : lastReadIndex;
   const markdownJumpIndex = selectedStopIndex >= 0 ? selectedStopIndex : activeTourStep;
 
   useEffect(() => {
@@ -365,32 +380,27 @@ export default function CognitiveToursApp() {
     setUndoToast(t => (t?.key === key ? null : t));
   }, []);
 
+  // Select a waypoint (or none: empty canvas). `open`: show it in the dialog
+  // (a click does; the search box only spotlights). A dialog shows a waypoint
+  // or a link, never both. During a tour, opening a stop makes it the current
+  // stop, whichever it is: every stop is reachable by a click, in any order.
   const selectWaypoint = useCallback(
-    (id: string | null) => {
+    (id: string | null, open: boolean) => {
       setSelectedWaypointId(id);
-      // The panel shows a waypoint or a link, never both; empty canvas clears both.
       setSelectedEdgeId(null);
-      // Clicking a waypoint always shows it in the panel, even if the panel
-      // was collapsed. Clicking away (empty canvas) collapses it to its tab
-      // rather than showing the "Getting oriented" text (Jon, Dec 9: "When I
-      // click away from a box, I would like the waypoint panel to stay
-      // closed"); the tab opens it again.
-      setPanelCollapsed(id === null);
-      // During a tour, clicking another node suspends the tour rather than
-      // ending it (the bubble goes; the panel offers Resume tour), and
-      // clicking the current stop again resumes it.
-      if (activeTour && id !== null) {
-        if (id !== currentStopWaypointId) {
-          setTourSuspended(true);
-        } else {
-          setTourSuspended(false);
+      setDialogOpen(open && id !== null);
+      if (open && id !== null && activeTour) {
+        const index = activeTour.stops.findIndex(s => s.waypointId === id);
+        if (index >= 0) {
+          setActiveTourStepRaw(index);
+          setTourVisited(true);
         }
       }
     },
-    [activeTour, currentStopWaypointId],
+    [activeTour],
   );
 
-  // An in-place edit open in the panel, and a move waiting on "Save your
+  // An in-place edit open in the dialog, and a move waiting on "Save your
   // changes?" (Save / Discard / Keep editing) because of it.
   const panelEditRef = useRef<PanelEditGuard | null>(null);
   const [leaveAction, setLeaveAction] = useState<(() => void) | null>(null);
@@ -399,26 +409,28 @@ export default function CognitiveToursApp() {
     else action();
   }, []);
 
-  // Selecting a link: the panel becomes About this link and the waypoint
-  // selection clears. During a tour it works like clicking a waypoint that
-  // isn't the current stop: the tour suspends, and Resume tour brings it back.
-  const selectEdge = useCallback(
-    (id: string | null) => {
-      setSelectedEdgeId(id);
-      if (id !== null) {
-        setSelectedWaypointId(null);
-        setPanelCollapsed(false);
-        if (activeTour) setTourSuspended(true);
-      }
-    },
-    [activeTour],
-  );
+  // Selecting a link: the dialog becomes About this link and the waypoint
+  // selection clears; the tour, if any, is left as it is. Deselecting (React
+  // Flow's own, on a click elsewhere) only clears the link.
+  const selectEdge = useCallback((id: string | null) => {
+    setSelectedEdgeId(id);
+    if (id !== null) {
+      setSelectedWaypointId(null);
+      setDialogOpen(true);
+    }
+  }, []);
 
-  const resumeTour = useCallback(() => {
-    setTourSuspended(false);
-    setSelectedEdgeId(null);
-    setSelectedWaypointId(currentStopWaypointId);
-  }, [currentStopWaypointId]);
+  // Closing the card (Escape, a click on empty canvas, Close) leaves the tour
+  // active and the map where it is; a stop just closed is marked as where you
+  // left off. The selection clears with it, so nothing stays highlighted.
+  const closeDialog = useCallback(() => {
+    guardPanelEdit(() => {
+      if (currentStopWaypointId) setLastReadStopId(currentStopWaypointId);
+      setDialogOpen(false);
+      setSelectedWaypointId(null);
+      setSelectedEdgeId(null);
+    });
+  }, [guardPanelEdit, currentStopWaypointId]);
 
   // T018
   const createWaypoint = useCallback(
@@ -499,9 +511,9 @@ export default function CognitiveToursApp() {
         ),
       );
       setSelectedWaypointId(prev => (prev === id ? null : prev));
-      // Deleting what the panel showed closes the panel (in a tour the tour
-      // moves on to the next stop, which the panel then shows).
-      if (selectedWaypointId === id && !activeTour) setPanelCollapsed(true);
+      // Deleting what the dialog showed closes the dialog.
+      if (selectedWaypointId === id) setDialogOpen(false);
+      setLastReadStopId(prev => (prev === id ? null : prev));
 
       const saved = (async () => {
         try {
@@ -539,13 +551,14 @@ export default function CognitiveToursApp() {
         });
       }
     },
-    [waypoints, edges, tours, selectedWaypointId, activeTour, clearErrorAfterDelay, pushUndo, dropUndo],
+    [waypoints, edges, tours, selectedWaypointId, clearErrorAfterDelay, pushUndo, dropUndo],
   );
 
   // Batch delete (the selection bar): the selected waypoints, every link
   // touching them and their stops in every tour, as one action with one undo
-  // entry. Tours themselves stay, even if left with no stops. If the current
-  // tour stop is among them, the tour ends.
+  // entry. Tours themselves stay, even if left with no stops. If the stop the
+  // tour is on (the one last opened) is among them, the tour ends.
+  const stepStopWaypointId = activeTour?.stops[activeTourStep]?.waypointId ?? null;
   const deleteWaypoints = useCallback(
     (ids: string[]) => {
       const idSet = new Set(ids);
@@ -571,8 +584,9 @@ export default function CognitiveToursApp() {
         ),
       );
       setSelectedWaypointId(prev => (prev && idSet.has(prev) ? null : prev));
-      if (selectedWaypointId && idSet.has(selectedWaypointId)) setPanelCollapsed(true);
-      if (currentStopWaypointId && idSet.has(currentStopWaypointId)) setActiveTourId(null);
+      if (selectedWaypointId && idSet.has(selectedWaypointId)) setDialogOpen(false);
+      setLastReadStopId(prev => (prev && idSet.has(prev) ? null : prev));
+      if (stepStopWaypointId && idSet.has(stepStopWaypointId)) setActiveTourId(null);
 
       const saved = (async () => {
         try {
@@ -601,7 +615,7 @@ export default function CognitiveToursApp() {
 
       pushUndo({ kind: 'waypoints', key: undoKey, waypoints: deleted, edges: removedEdges, stops, saved });
     },
-    [waypoints, edges, tours, currentStopWaypointId, selectedWaypointId, clearErrorAfterDelay, pushUndo, dropUndo],
+    [waypoints, edges, tours, stepStopWaypointId, selectedWaypointId, clearErrorAfterDelay, pushUndo, dropUndo],
   );
 
   // Why a link can't have these ends: a self-loop, or a second link between
@@ -1055,90 +1069,29 @@ export default function CognitiveToursApp() {
 
   const onToggleMarkdownView = useCallback(() => setMarkdownViewOpen(v => !v), []);
 
-  const selectTour = useCallback(
-    (id: string | null, options?: { panelCollapsed?: boolean }) => {
-      setActiveTourId(id);
-      setActiveTourStepRaw(0);
-      // One panel, About this waypoint, shows the current stop during a tour.
-      // Only the launch (open-on-tour, below) asks for it collapsed.
-      setPanelCollapsed(options?.panelCollapsed ?? false);
-      setTourSuspended(false);
-      setSelectedEdgeId(null);
-      if (!id) {
-        setMarkdownViewOpen(false);
-        setSelectedWaypointId(null);
-      }
-      if (id) {
-        // No point selecting a stop in markdown view — there's no Prev/Next
-        // there to act on it, and markdown view doesn't read selection anyway.
-        if (!markdownViewOpen) {
-          const tour = tours.find(t => t.id === id);
-          setSelectedWaypointId(tour?.stops[0]?.waypointId ?? null);
-        }
-        setFilterState(DEFAULT_FILTER_STATE);
-        setNewOnly(false);
-      }
-    },
-    [tours, markdownViewOpen],
-  );
-
-  // Escape exits the active tour, unless a modal is open (which takes
-  // priority and handles its own Escape) or focus is in a text input.
-  useEffect(() => {
-    const handler = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape') return;
-      if (!activeTourId) return;
-      if (tourEditorOpen || form.open) return;
-      const tag = document.activeElement?.tagName;
-      if (tag === 'INPUT' || tag === 'TEXTAREA') return;
-      guardPanelEdit(() => selectTour(null));
-    };
-    document.addEventListener('keydown', handler);
-    return () => document.removeEventListener('keydown', handler);
-  }, [activeTourId, tourEditorOpen, form.open, selectTour, guardPanelEdit]);
-
-  // Escape clears a selected link before anything else sees it (capture
-  // phase, so the handler above never ends a tour because of it). Not while
-  // typing: the label box's own Escape cancels the edit instead.
-  const hasSelectedEdge = !!selectedEdge;
-  useEffect(() => {
-    if (!hasSelectedEdge) return;
-    const handler = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape') return;
-      if (form.open || tourEditorOpen || isTyping() || document.querySelector('[role="dialog"], [role="alertdialog"]')) return;
-      e.stopPropagation();
-      guardPanelEdit(() => {
-        setSelectedEdgeId(null);
-        // Outside a tour the panel closes (click-away); in a suspended tour
-        // it stays, offering Resume tour.
-        if (!activeTourId) setPanelCollapsed(true);
-      });
-    };
-    window.addEventListener('keydown', handler, true);
-    return () => window.removeEventListener('keydown', handler, true);
-  }, [hasSelectedEdge, activeTourId, form.open, tourEditorOpen, guardPanelEdit]);
-
-  // Outside a tour, Escape with a waypoint selected and nothing else to do
-  // clears it and closes the panel, like a click on empty canvas. Bubble
-  // phase on document, so the graph's capture-phase Escape (which clears a
-  // multi-selection and stops the event) wins when there is one.
-  const hasSelectedWaypoint = selectedWaypointId !== null;
-  useEffect(() => {
-    if (!hasSelectedWaypoint || hasSelectedEdge || activeTourId) return;
-    const handler = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape') return;
-      if (form.open || tourEditorOpen || isTyping() || document.querySelector('[role="dialog"], [role="alertdialog"]')) return;
-      guardPanelEdit(() => {
-        setSelectedWaypointId(null);
-        setPanelCollapsed(true);
-      });
-    };
-    document.addEventListener('keydown', handler);
-    return () => document.removeEventListener('keydown', handler);
-  }, [hasSelectedWaypoint, hasSelectedEdge, activeTourId, form.open, tourEditorOpen, guardPanelEdit]);
+  // Selecting a tour (the selector, the launch, the Intro) fits the whole
+  // tour and opens no stop: the Start here arrow on stop 1 is the way in,
+  // and any stop can be clicked. "None" ends a tour; Escape never does
+  // (since Dec 10 it closes the dialog, or nothing).
+  const selectTour = useCallback((id: string | null) => {
+    setActiveTourId(id);
+    setActiveTourStepRaw(0);
+    setSelectedEdgeId(null);
+    setSelectedWaypointId(null);
+    setDialogOpen(false);
+    setLastReadStopId(null);
+    setTourVisited(false);
+    if (!id) {
+      setMarkdownViewOpen(false);
+    } else {
+      setFilterState(DEFAULT_FILTER_STATE);
+      setNewOnly(false);
+    }
+  }, []);
 
   // Ctrl/⌘-Z undoes the most recent delete, except while typing or with a
-  // form, the tour editor, or a dialog (skills panel, Start here) open.
+  // form, the tour editor, or a dialog (the waypoint dialog, the skills
+  // panel, the Intro) open.
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
       if (e.key.toLowerCase() !== 'z' || !(e.metaKey || e.ctrlKey) || e.shiftKey || e.altKey) return;
@@ -1151,8 +1104,9 @@ export default function CognitiveToursApp() {
     return () => document.removeEventListener('keydown', handler);
   }, [form.open, tourEditorOpen, undoLast]);
 
-  // "Start here" shows the stop bubble by starting a tour, unless one is running:
-  // the site's NEXT_PUBLIC_START_HERE_TOUR if it's on the map, else the first.
+  // The Intro's "Step through a tour" selects a tour, unless one is running,
+  // so the Start here arrow is on screen: the site's
+  // NEXT_PUBLIC_START_HERE_TOUR if it's on the map, else the first.
   const showTourForStartHere = useCallback(() => {
     if (activeTourId) return;
     const id = pickStartHereTourId(tours, START_HERE_TOUR);
@@ -1160,56 +1114,46 @@ export default function CognitiveToursApp() {
   }, [activeTourId, tours, selectTour]);
 
   // Open on a tour (Dec 10; NEXT_PUBLIC_OPEN_ON_TOUR): once the data has
-  // loaded, start the same tour Start here would, with the panel collapsed to
-  // its tab, so a site lands in a tour rather than on the full map (Jon,
-  // Dec 10: "open on the first available tour, no panel open"). Once per page
-  // load: Exit tour and the come-back-to-the-tab refresh never re-open it. A
-  // map with no tours launches as before.
+  // loaded, select the same tour Start here would, so a site lands in a tour
+  // rather than on the full map (Jon, Dec 10: "open on the first available
+  // tour, no panel open"); like any tour selection, no stop is open and the
+  // Start here arrow points at stop 1. Once per page load: a tour switch and
+  // the come-back-to-the-tab refresh never re-open it. A map with no tours
+  // launches as before.
   const launchedOnTourRef = useRef(false);
   useEffect(() => {
     if (!OPEN_ON_TOUR || launchedOnTourRef.current || loadState !== 'ready') return;
     launchedOnTourRef.current = true;
     const id = pickStartHereTourId(tours, START_HERE_TOUR);
-    if (id) selectTour(id, { panelCollapsed: true });
+    if (id) selectTour(id);
   }, [loadState, tours, selectTour]);
 
-  const onNext = useCallback(() => {
-    if (!activeTour) return;
-    const next = activeTourStep + 1;
-    if (next >= activeTour.stops.length) {
-      setActiveTourId(null);
-      return;
-    }
-    setActiveTourStepRaw(next);
-    setSelectedWaypointId(activeTour.stops[next].waypointId);
-  }, [activeTour, activeTourStep]);
+  // Prev / Next in the dialog, and the Start here arrow: open a stop by its
+  // index. The dialog stays open; the graph pans only if the stop is off
+  // screen.
+  const openStop = useCallback(
+    (index: number) => {
+      const stop = activeTour?.stops[index];
+      if (!stop) return;
+      guardPanelEdit(() => selectWaypoint(stop.waypointId, true));
+    },
+    [activeTour, guardPanelEdit, selectWaypoint],
+  );
 
-  const onPrev = useCallback(() => {
-    if (!activeTour || activeTourStep === 0) return;
-    const prev = activeTourStep - 1;
-    setActiveTourStepRaw(prev);
-    setSelectedWaypointId(activeTour.stops[prev].waypointId);
-  }, [activeTour, activeTourStep]);
-
-  // The current stop's speech bubble on the map; hidden while the tour is
-  // suspended (another node clicked).
-  const nextStopWaypointId = activeTour?.stops[activeTourStep + 1]?.waypointId;
-  const tourBubble: TourBubble | null =
-    activeTour && currentStopWaypointId && !tourSuspended
+  // The dialog's stepping row, when the open waypoint is a stop of the tour.
+  const labelOf = (id: string | undefined) => (id ? waypoints.find(w => w.id === id)?.label ?? id : null);
+  const dialogStop: DialogStop | null =
+    activeTour && openStopIndex >= 0
       ? {
-          waypointId: currentStopWaypointId,
-          narrative: currentNarrative,
-          nextLabel: nextStopWaypointId
-            ? waypoints.find(w => w.id === nextStopWaypointId)?.label ?? nextStopWaypointId
-            : null,
-          isFirst: activeTourStep === 0,
-          stepNumber: activeTourStep + 1,
+          stepNumber: openStopIndex + 1,
           stepCount: activeTourLength,
-          onPrev: () => guardPanelEdit(onPrev),
-          onNext: () => guardPanelEdit(onNext),
-          onExit: () => guardPanelEdit(() => selectTour(null)),
+          prevLabel: labelOf(activeTour.stops[openStopIndex - 1]?.waypointId),
+          nextLabel: labelOf(activeTour.stops[openStopIndex + 1]?.waypointId),
+          onPrev: () => openStop(openStopIndex - 1),
+          onNext: () => openStop(openStopIndex + 1),
         }
       : null;
+  const showStartHereArrow = !!activeTour && activeTourLength > 0 && !tourVisited;
 
   // T020 — debounced per node ID: onNodesChange fires on every drag frame.
   const onNodePositionChange = useCallback(
@@ -1363,9 +1307,6 @@ export default function CognitiveToursApp() {
           newOnly={newOnly}
           newCount={newWaypointIds.size}
           onNewOnlyChange={setNewOnly}
-          onExitTour={() => guardPanelEdit(() => selectTour(null))}
-          // Exit tour lives in the top bar, after Markdown View, throughout a tour.
-          showExitTour={!!activeTour}
         >
           <StartHere
             mapIsEmpty={waypoints.length === 0}
@@ -1383,10 +1324,10 @@ export default function CognitiveToursApp() {
           {errorMessage}
         </div>
       )}
-      {/* The map fills the row; the panel floats over its right edge (below),
-          so opening, collapsing or closing it never resizes the canvas. The
-          map area isolates its stacking context, so React Flow's own z-indexes
-          (node toolbars, the stop bubble) stay under the panel. */}
+      {/* The map fills the row (since Dec 10 nothing sits beside it; the
+          reading card floats over its bottom-right corner, below). The map
+          area isolates its stacking context, so React Flow's own z-indexes
+          (node toolbars) stay under the card and the fixed dialogs. */}
       <div className="relative flex flex-1 overflow-hidden">
         <div data-start-here="map" className="flex-1 relative overflow-hidden isolate">
           {showingMarkdown ? (
@@ -1397,10 +1338,14 @@ export default function CognitiveToursApp() {
               edges={edges}
               selectedWaypointId={selectedWaypointId}
               activeTourWaypointIds={activeTour?.stops.map(s => s.waypointId) ?? []}
-              onSelectWaypoint={id =>
-                id === selectedWaypointId && !selectedEdgeId
-                  ? selectWaypoint(id)
-                  : guardPanelEdit(() => selectWaypoint(id))
+              onSelectWaypoint={(id, open) =>
+                // Empty canvas with the card open: a close, so the stop just
+                // read keeps its mark (there is no backdrop to click).
+                id === null && dialogOpen
+                  ? closeDialog()
+                  : id === selectedWaypointId && !selectedEdgeId
+                    ? selectWaypoint(id, open)
+                    : guardPanelEdit(() => selectWaypoint(id, open))
               }
               onEditWaypoint={editWaypointById}
               onConnect={addEdge}
@@ -1426,37 +1371,36 @@ export default function CognitiveToursApp() {
               onSearchChange={setSearchQuery}
               tourName={activeTour?.name}
               tourDescription={activeTour?.description}
-              panelCovered={PANEL_COVERED[panelCollapsed ? 'collapsed' : 'open']}
-              tourStepIndex={activeTourStep}
+              tourStepIndex={tourStepIndex}
+              currentStopId={currentStopWaypointId}
+              lastReadStopId={lastReadStopId}
+              showStartHereArrow={showStartHereArrow}
+              onStartHere={() => openStop(0)}
               placementRef={placementRef}
               isNewWaypoint={isNewWaypoint}
               makeRoomFor={makeRoomFor}
               onRoomMade={onRoomMade}
               justCreatedIds={glowingCreated}
               focusRequest={focusRequest}
-              tourBubble={tourBubble}
+              coveredRef={cardRef}
             />
           )}
-        </div>
-        {!showingMarkdown && (
-          panelCollapsed ? (
-            <div className="absolute inset-y-0 right-0 z-10 w-8 border-l border-gray-200 bg-white shadow-[-4px_0_12px_rgba(0,0,0,0.08)] flex flex-col items-center pt-3">
-              <button
-                onClick={() => setPanelCollapsed(false)}
-                title="Expand waypoint panel"
-                className="text-blue-700 hover:text-blue-900 text-sm font-semibold [writing-mode:vertical-rl]"
-              >
-                Waypoints «
-              </button>
-            </div>
-          ) : (
-            <div
-              data-testid="about-this-waypoint"
-              className="absolute inset-y-0 right-0 z-10 w-96 border-l border-gray-200 bg-white shadow-[-4px_0_12px_rgba(0,0,0,0.08)] overflow-hidden"
+          {/* The reading surface: the selected link or waypoint in a card
+              docked in this area's bottom-right corner, over the map (which
+              never resizes for it). The fixed edit form and the "Save your
+              changes?" question open on top of it. */}
+          {dialogOpen && !showingMarkdown && (selectedEdge || selectedWaypoint) && (
+            <WaypointDialog
+              labelledBy={selectedEdge ? undefined : 'waypoint-dialog-title'}
+              ariaLabel={selectedEdge ? 'About this link' : undefined}
+              stop={selectedEdge ? null : dialogStop}
+              onClose={closeDialog}
+              escapeBlocked={form.open || tourEditorOpen || leaveAction !== null}
+              cardRef={cardRef}
             >
               {selectedEdge ? (
                 <LinkDetail
-                  // A fresh panel per link, so an in-place edit never carries over.
+                  // A fresh view per link, so an in-place edit never carries over.
                   key={selectedEdge.id}
                   edge={selectedEdge}
                   from={waypoints.find(w => w.id === selectedEdge.source)}
@@ -1465,34 +1409,27 @@ export default function CognitiveToursApp() {
                   onReverse={reverseEdge}
                   onDelete={deleteEdge}
                   onSetStyle={updateEdge}
-                  onCollapse={() => setPanelCollapsed(true)}
-                  tourSuspended={tourSuspended}
-                  onResumeTour={resumeTour}
                   editGuardRef={panelEditRef}
                 />
               ) : (
-              <WaypointDetail
-                // A fresh panel per waypoint, so an in-place edit never carries over.
-                key={selectedWaypoint?.id ?? 'none'}
-                waypoint={selectedWaypoint}
-                onSaveField={updateWaypoint}
-                onDescriptionFocus={id => {
-                  markWaypointsSeen([id]);
-                  clearJustCreated(id);
-                }}
-                editGuardRef={panelEditRef}
-                onEdit={openEditForm}
-                onDelete={deleteWaypoint}
-                hasActiveTour={!!activeTour}
-                onAddWaypointClick={openCreateForm}
-                onCollapse={() => setPanelCollapsed(true)}
-                tourSuspended={tourSuspended}
-                onResumeTour={resumeTour}
-              />
+                <WaypointDetail
+                  // A fresh view per waypoint, so an in-place edit never carries over.
+                  key={selectedWaypoint!.id}
+                  waypoint={selectedWaypoint!}
+                  narrative={currentNarrative}
+                  onSaveField={updateWaypoint}
+                  onDescriptionFocus={id => {
+                    markWaypointsSeen([id]);
+                    clearJustCreated(id);
+                  }}
+                  editGuardRef={panelEditRef}
+                  onEdit={openEditForm}
+                  onDelete={deleteWaypoint}
+                />
               )}
-            </div>
-          )
-        )}
+            </WaypointDialog>
+          )}
+        </div>
       </div>
       {form.open && (
         <WaypointForm

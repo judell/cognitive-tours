@@ -1,6 +1,7 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
+import { ChevronRight } from 'lucide-react';
 import type { Waypoint } from '@/app/lib/types';
 import { WAYPOINT_COLORS } from '@/app/lib/waypoint-colors';
 import { WaypointTypeIcon } from '@/app/lib/waypoint-icons';
@@ -8,14 +9,14 @@ import { useCodeFolder, vscodeLink } from '@/app/lib/code-folder';
 import { githubFileLink, isLinkPath, linkLabel, normalizeGitHubRepo, SITE_REPO_URL, useRepoUrl } from '@/app/lib/repo';
 
 interface WaypointDetailProps {
-  waypoint: Waypoint | null;
+  waypoint: Waypoint;
   onEdit: (waypoint: Waypoint) => void;
   onDelete: (id: string) => void;
-  hasActiveTour: boolean;
-  onAddWaypointClick: () => void;
-  onCollapse?: () => void;
-  tourSuspended?: boolean;
-  onResumeTour?: () => void;
+  /**
+   * During a tour, the stop's narrative (trimmed; empty for none), shown in
+   * the narrative's amber right below the description.
+   */
+  narrative?: string;
   /** Saves one field edited in place (description or notes). */
   onSaveField?: (id: string, data: { description?: string; notes?: string }) => void;
   /** Clicking into the description clears the red "new" halo, as in the form. */
@@ -27,7 +28,7 @@ interface WaypointDetailProps {
   editGuardRef?: React.MutableRefObject<PanelEditGuard | null>;
 }
 
-/** An in-place edit in the panel: whether it has unsaved text, and how to save it. */
+/** An in-place edit in the dialog: whether it has unsaved text, and how to save it. */
 export interface PanelEditGuard {
   dirty: boolean;
   save: () => void;
@@ -35,35 +36,121 @@ export interface PanelEditGuard {
 
 type EditableField = 'description' | 'notes';
 
+/**
+ * The card's three expanders and what this browser remembers of them
+ * (localStorage `cognitiveTours.cardSections`, JSON `{description?, notes?,
+ * more?}`). A stored value overrides the default; only a toggle by the user
+ * stores one, so a reader who opens Description keeps it open at the next
+ * stop and after a reload.
+ */
+export type CardSection = 'description' | 'notes' | 'more';
+export const CARD_SECTIONS_KEY = 'cognitiveTours.cardSections';
+type SectionState = Partial<Record<CardSection, boolean>>;
+
+function storedSections(): SectionState {
+  if (typeof window === 'undefined') return {};
+  try {
+    const raw = window.localStorage.getItem(CARD_SECTIONS_KEY);
+    const parsed: unknown = raw ? JSON.parse(raw) : null;
+    if (!parsed || typeof parsed !== 'object') return {};
+    const out: SectionState = {};
+    for (const key of ['description', 'notes', 'more'] as const) {
+      const v = (parsed as Record<string, unknown>)[key];
+      if (typeof v === 'boolean') out[key] = v;
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+/**
+ * Open/closed per section: Description open by default only when there is no
+ * narrative to show (the tour's words are what the card is for); Notes and
+ * More closed. Read once per mount (the card is remounted per waypoint).
+ */
+function useCardSections(hasNarrative: boolean) {
+  const [stored, setStored] = useState<SectionState>(() => storedSections());
+  const open: Record<CardSection, boolean> = {
+    description: stored.description ?? !hasNarrative,
+    notes: stored.notes ?? false,
+    more: stored.more ?? false,
+  };
+  const toggle = (section: CardSection) => {
+    const next = { ...storedSections(), ...stored, [section]: !open[section] };
+    setStored(next);
+    try {
+      window.localStorage.setItem(CARD_SECTIONS_KEY, JSON.stringify(next));
+    } catch {
+      // Private mode or a full store: the toggle still works for this view.
+    }
+  };
+  return { open, toggle };
+}
+
+/** One expander: a button with aria-expanded and a chevron; the body renders only when open. */
+function Section({
+  section,
+  title,
+  open,
+  onToggle,
+  children,
+}: {
+  section: CardSection;
+  title: string;
+  open: boolean;
+  onToggle: () => void;
+  children: ReactNode;
+}) {
+  return (
+    <div className="border-t border-gray-100 pt-2 flex flex-col gap-2">
+      <button
+        type="button"
+        onClick={onToggle}
+        aria-expanded={open}
+        data-testid={`section-${section}`}
+        className="flex items-center gap-1 self-start -ml-1 pl-1 pr-2 py-0.5 rounded text-sm font-medium text-gray-600 hover:text-gray-900 hover:bg-gray-50"
+      >
+        <ChevronRight size={14} aria-hidden className={`transition-transform ${open ? 'rotate-90' : ''}`} />
+        {title}
+      </button>
+      {open && children}
+    </div>
+  );
+}
+
+/**
+ * About this waypoint: the body of the waypoint card (WaypointDialog.tsx;
+ * until Dec 10 a right-hand panel). The type chip, label and, for a tour stop,
+ * its narrative, then three expanders: Description and Notes (editable in
+ * place), and More (file links, Edit and Delete).
+ */
 export default function WaypointDetail({
   waypoint,
   onEdit,
   onDelete,
-  hasActiveTour,
-  onAddWaypointClick,
-  onCollapse,
-  tourSuspended,
-  onResumeTour,
+  narrative,
   onSaveField,
   onDescriptionFocus,
   editGuardRef,
 }: WaypointDetailProps) {
   const [copied, setCopied] = useState(false);
-  // Editing description or notes in place (the panel is remounted per
+  // Editing description or notes in place (the component is remounted per
   // waypoint, so this never carries over to another one).
   const [editing, setEditing] = useState<EditableField | null>(null);
   const [draft, setDraft] = useState('');
-  const original = editing && waypoint ? (waypoint[editing] ?? '') : '';
+  const original = editing ? (waypoint[editing] ?? '') : '';
   const dirty = !!editing && draft.trim() !== original.trim();
+  const sections = useCardSections(!!narrative);
 
   const startEditing = (field: EditableField) => {
-    if (!waypoint || !onSaveField) return;
+    if (!onSaveField) return;
     setDraft(waypoint[field] ?? '');
     setEditing(field);
   };
   const cancelEditing = () => setEditing(null);
   const saveEditing = () => {
-    if (!waypoint || !editing) return;
+    if (!editing) return;
     if (dirty) onSaveField?.(waypoint.id, { [editing]: draft.trim() });
     setEditing(null);
   };
@@ -84,12 +171,12 @@ export default function WaypointDetail({
         rows={field === 'description' ? 6 : 4}
         value={draft}
         onChange={e => setDraft(e.target.value)}
-        onFocus={() => { if (field === 'description' && waypoint) onDescriptionFocus?.(waypoint.id); }}
+        onFocus={() => { if (field === 'description') onDescriptionFocus?.(waypoint.id); }}
         onKeyDown={e => {
           if (e.key === 'Escape') {
-            // React listens on document (Next.js), as does the app's
-            // Escape-exits-tour handler: stop that one too, or it runs after
-            // this box is gone and ends the tour.
+            // Escape here cancels the edit only. The dialog's own Escape
+            // (capture phase) already yields while typing; stop the event
+            // for any other document listener too.
             e.stopPropagation();
             e.nativeEvent.stopImmediatePropagation();
             cancelEditing();
@@ -152,314 +239,262 @@ export default function WaypointDetail({
     setEditingRepo(false);
   };
 
-  const header = (
-    <div className="p-4 border-b border-gray-200 flex items-center justify-between shrink-0">
-      <h2 className="text-lg font-bold text-gray-900">{waypoint ? 'About this waypoint' : 'Waypoint panel'}</h2>
-      {onCollapse && (
-        <button
-          onClick={onCollapse}
-          title="Collapse waypoint panel"
-          className="text-gray-400 hover:text-gray-700 text-xs px-1"
-        >
-          »
-        </button>
-      )}
-    </div>
-  );
-
-  const resumeTourBanner = tourSuspended && onResumeTour && (
-    <div className="p-4 border-b border-gray-200 shrink-0">
-      <button
-        onClick={onResumeTour}
-        className="w-full px-3 py-1.5 text-sm font-semibold text-white bg-blue-600 rounded-md shadow-sm hover:bg-blue-700"
-      >
-        ↩ Resume tour
-      </button>
-    </div>
-  );
-
-  const addWaypointButton = (
-    <button
-      onClick={onAddWaypointClick}
-      className="flex-1 px-3 py-1.5 bg-white border border-gray-300 rounded-lg text-xs shadow-sm hover:bg-gray-50"
-    >
-      + Add Waypoint
-    </button>
-  );
-
-  if (!waypoint) {
-    if (hasActiveTour) {
-      return (
-        <div className="flex flex-col h-full">
-          {header}
-          {resumeTourBanner}
-          <div className="flex gap-2 p-4 border-b border-gray-200 shrink-0">{addWaypointButton}</div>
-          <div className="flex flex-1 items-center justify-center p-6 text-center text-gray-400 text-xs">
-            Select a waypoint to see its details.
-          </div>
-        </div>
-      );
-    }
-
-    return (
-      <div className="flex flex-col h-full">
-        {header}
-        {resumeTourBanner}
-        <div className="flex gap-2 p-4 border-b border-gray-200 shrink-0">{addWaypointButton}</div>
-        <div className="flex-1 overflow-y-auto p-6 flex flex-col gap-3 text-xs text-gray-600">
-          <p className="text-base text-red-700 font-bold">
-            Select a tour to begin understanding, or create a new one
-          </p>
-          <h2 className="text-sm font-semibold text-gray-800">Getting oriented</h2>
-          <p>
-            A <span className="font-medium text-gray-700">waypoint</span> is a single point of
-            understanding — a goal, feature, decision, or piece of code worth remembering. A{' '}
-            <span className="font-medium text-gray-700">tour</span> strings waypoints together into
-            a guided path through intent and implementation.
-          </p>
-          <p>Select a waypoint to see its details or create a new waypoint.</p>
-        </div>
-      </div>
-    );
-  }
-
   const colorClass = WAYPOINT_COLORS[waypoint.type];
   // A full https:// file path links straight to that page; no setup needed.
   const isLink = !!waypoint.filePath && isLinkPath(waypoint.filePath);
   const webLink = waypoint.filePath ? githubFileLink(repoUrl, waypoint.filePath) : null;
 
   return (
-    <div className="flex flex-col h-full">
-      {header}
-      {resumeTourBanner}
-      <div className="flex-1 overflow-y-auto p-4 flex flex-col gap-4">
+    <div data-testid="about-this-waypoint" className="p-4 flex flex-col gap-3">
         <span className={`inline-flex items-center gap-1 self-start px-2 py-0.5 rounded text-sm font-medium border ${colorClass}`}>
           <WaypointTypeIcon type={waypoint.type} size={14} />
           {waypoint.type}
         </span>
-        <h2 className="text-lg font-semibold text-gray-900 leading-snug">{waypoint.label}</h2>
-        {editing === 'description' ? (
-          editor('description', 'Description')
-        ) : waypoint.description ? (
+        {/* The card is labelled by this (WaypointDialog's aria-labelledby). */}
+        <h2 id="waypoint-dialog-title" className="text-lg font-semibold text-gray-900 leading-snug">{waypoint.label}</h2>
+        {/* The tour author's words for this stop, in the narrative's amber (the
+            test id is the docent bar's, kept since Sep). First, before the
+            expanders: they are what the card is for during a tour. */}
+        {narrative && (
           <p
-            onClick={onSaveField ? () => startEditing('description') : undefined}
-            title={onSaveField ? 'Click to edit' : undefined}
-            data-testid="waypoint-description"
-            className={`text-base text-gray-700 leading-relaxed whitespace-pre-wrap ${
-              onSaveField ? 'cursor-text rounded -mx-1 px-1 hover:bg-blue-50' : ''
-            }`}
+            data-testid="docent-narrative-bar"
+            className="rounded-lg border-2 bg-amber-50 border-amber-400 text-amber-900 px-3 py-2 text-base leading-relaxed whitespace-pre-wrap"
           >
-            {waypoint.description}
+            {narrative}
           </p>
-        ) : (
-          onSaveField && (
+        )}
+        <Section
+          section="description"
+          title="Description"
+          open={sections.open.description || editing === 'description'}
+          onToggle={() => sections.toggle('description')}
+        >
+          {editing === 'description' ? (
+            editor('description', 'Description')
+          ) : waypoint.description ? (
+            <p
+              onClick={onSaveField ? () => startEditing('description') : undefined}
+              title={onSaveField ? 'Click to edit' : undefined}
+              data-testid="waypoint-description"
+              className={`text-base text-gray-700 leading-relaxed whitespace-pre-wrap ${
+                onSaveField ? 'cursor-text rounded -mx-1 px-1 hover:bg-blue-50' : ''
+              }`}
+            >
+              {waypoint.description}
+            </p>
+          ) : onSaveField ? (
             <button
               onClick={() => startEditing('description')}
               className="self-start text-sm font-medium text-blue-600 hover:underline"
             >
               + Add a description
             </button>
-          )
-        )}
-        {editing === 'notes' ? (
-          <div className="text-base text-gray-500 border-t pt-3">
-            <div className="font-medium text-gray-600 mb-1">Notes</div>
-            {editor('notes', 'Notes')}
-          </div>
-        ) : waypoint.notes ? (
-          // Folded by default (working asides, often long).
-          <details data-testid="waypoint-notes" className="text-base text-gray-500 border-t pt-3">
-            <summary className="cursor-pointer select-none font-medium text-gray-600 hover:text-gray-800">Notes</summary>
-            <p
-              onClick={onSaveField ? () => startEditing('notes') : undefined}
-              title={onSaveField ? 'Click to edit' : undefined}
-              className={`mt-1 leading-relaxed whitespace-pre-wrap ${
-                onSaveField ? 'cursor-text rounded -mx-1 px-1 hover:bg-blue-50' : ''
-              }`}
-            >
-              {waypoint.notes}
-            </p>
-          </details>
-        ) : (
-          onSaveField && (
-            <button
-              onClick={() => startEditing('notes')}
-              className="self-start text-sm font-medium text-blue-600 hover:underline"
-            >
-              + Add notes
-            </button>
-          )
-        )}
-        {waypoint.filePath && (
-          <div className="text-sm text-gray-500 border-t pt-3">
-            <div className="font-medium text-gray-600 mb-1">Linked artifact</div>
-            <p className="font-mono text-xs text-gray-700 break-all mb-2">{waypoint.filePath}</p>
-            <div className="flex flex-wrap gap-2">
-              <button
-                onClick={() => {
-                  navigator.clipboard.writeText(waypoint.filePath!).catch(() => {});
-                  setCopied(true);
-                  setTimeout(() => setCopied(false), 2000);
-                }}
-                className="px-2 py-1 text-xs border border-gray-200 rounded hover:bg-gray-50"
+          ) : (
+            <p className="text-sm text-gray-400">No description yet.</p>
+          )}
+        </Section>
+        {(waypoint.notes || onSaveField) && (
+          <Section
+            section="notes"
+            title="Notes"
+            open={sections.open.notes || editing === 'notes'}
+            onToggle={() => sections.toggle('notes')}
+          >
+            {editing === 'notes' ? (
+              editor('notes', 'Notes')
+            ) : waypoint.notes ? (
+              // Working asides, often long.
+              <p
+                data-testid="waypoint-notes"
+                onClick={onSaveField ? () => startEditing('notes') : undefined}
+                title={onSaveField ? 'Click to edit' : undefined}
+                className={`text-base text-gray-500 leading-relaxed whitespace-pre-wrap ${
+                  onSaveField ? 'cursor-text rounded -mx-1 px-1 hover:bg-blue-50' : ''
+                }`}
               >
-                {copied ? <span className="text-green-600 font-medium">Copied!</span> : 'Copy path'}
+                {waypoint.notes}
+              </p>
+            ) : (
+              <button
+                onClick={() => startEditing('notes')}
+                className="self-start text-sm font-medium text-blue-600 hover:underline"
+              >
+                + Add notes
               </button>
-              {webLink ? (
-                <a
-                  href={webLink}
-                  target="_blank"
-                  rel="noreferrer"
+            )}
+          </Section>
+        )}
+        {/* File links, Edit and Delete: optional, so folded until wanted. */}
+        <Section section="more" title="More" open={sections.open.more} onToggle={() => sections.toggle('more')}>
+          {waypoint.filePath && (
+            <div className="text-sm text-gray-500">
+              <div className="font-medium text-gray-600 mb-1">Linked artifact</div>
+              <p className="font-mono text-xs text-gray-700 break-all mb-2">{waypoint.filePath}</p>
+              <div className="flex flex-wrap gap-2">
+                <button
+                  onClick={() => {
+                    navigator.clipboard.writeText(waypoint.filePath!).catch(() => {});
+                    setCopied(true);
+                    setTimeout(() => setCopied(false), 2000);
+                  }}
                   className="px-2 py-1 text-xs border border-gray-200 rounded hover:bg-gray-50"
                 >
-                  {linkLabel(webLink)}
-                </a>
-              ) : (
-                !editingRepo && (
-                  <button
-                    onClick={startEditingRepo}
+                  {copied ? <span className="text-green-600 font-medium">Copied!</span> : 'Copy path'}
+                </button>
+                {webLink ? (
+                  <a
+                    href={webLink}
+                    target="_blank"
+                    rel="noreferrer"
                     className="px-2 py-1 text-xs border border-gray-200 rounded hover:bg-gray-50"
                   >
-                    Set your team&apos;s GitHub repo
-                  </button>
-                )
-              )}
-              {isLink ? null : codeFolder ? (
-                <a
-                  href={vscodeLink(codeFolder, waypoint.filePath) ?? undefined}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="px-2 py-1 text-xs border border-gray-200 rounded hover:bg-gray-50"
-                >
-                  Open in VS Code
-                </a>
-              ) : (
-                !editingFolder && (
-                  <button
-                    onClick={startEditingFolder}
-                    className="px-2 py-1 text-xs border border-gray-200 rounded hover:bg-gray-50"
-                  >
-                    Set your code folder to open in VS Code
-                  </button>
-                )
-              )}
-            </div>
-            {!isLink && codeFolder && !editingFolder && (
-              <button
-                onClick={startEditingFolder}
-                className="mt-1.5 text-xs text-gray-400 hover:text-gray-600 hover:underline"
-              >
-                change folder ({codeFolder})
-              </button>
-            )}
-            {editingFolder && (
-              <div className="mt-2 flex flex-col gap-1.5">
-                <input
-                  type="text"
-                  aria-label="Your code folder"
-                  value={folderDraft}
-                  onChange={e => setFolderDraft(e.target.value)}
-                  onKeyDown={e => {
-                    if (e.key === 'Enter') { setCodeFolder(folderDraft); setEditingFolder(false); }
-                    if (e.key === 'Escape') setEditingFolder(false);
-                  }}
-                  placeholder="e.g. /Users/you/code/your-repo"
-                  className="border border-gray-300 rounded px-2 py-1 text-xs font-mono"
-                  autoFocus
-                />
-                <p className="text-gray-400">Where your copy of the repo lives. Saved in this browser only.</p>
-                <div className="flex gap-2">
-                  <button
-                    onClick={() => { setCodeFolder(folderDraft); setEditingFolder(false); }}
-                    className="px-2 py-1 text-xs border border-gray-300 rounded hover:bg-gray-50 font-medium"
-                  >
-                    Save
-                  </button>
-                  <button
-                    onClick={() => setEditingFolder(false)}
-                    className="px-2 py-1 text-xs border border-gray-200 rounded hover:bg-gray-50"
-                  >
-                    Cancel
-                  </button>
-                </div>
-              </div>
-            )}
-            {!isLink && repoUrl && !editingRepo && (
-              <button
-                onClick={startEditingRepo}
-                className="mt-1.5 block text-xs text-gray-400 hover:text-gray-600 hover:underline"
-              >
-                change repo
-              </button>
-            )}
-            {editingRepo && (
-              <div className="mt-2 flex flex-col gap-1.5">
-                <input
-                  type="text"
-                  aria-label="Your team's GitHub repo"
-                  value={repoDraft}
-                  onChange={e => { setRepoDraft(e.target.value); setRepoError(false); }}
-                  onKeyDown={e => {
-                    if (e.key === 'Enter') saveRepo();
-                    if (e.key === 'Escape') setEditingRepo(false);
-                  }}
-                  placeholder="https://github.com/your-org/your-repo"
-                  className="border border-gray-300 rounded px-2 py-1 text-xs font-mono"
-                  autoFocus
-                />
-                {repoError ? (
-                  <p className="text-red-600">That doesn&apos;t look like a GitHub repo link.</p>
-                ) : !isOwnSetting && SITE_REPO_URL ? (
-                  <p className="text-gray-400">
-                    Your team&apos;s default is set by your instructor. Saving here overrides it in this browser only.
-                  </p>
+                    {linkLabel(webLink)}
+                  </a>
                 ) : (
-                  <p className="text-gray-400">Paste the address of your repo on GitHub. Saved in this browser only.</p>
-                )}
-                <div className="flex gap-2">
-                  <button
-                    onClick={saveRepo}
-                    className="px-2 py-1 text-xs border border-gray-300 rounded hover:bg-gray-50 font-medium"
-                  >
-                    Save
-                  </button>
-                  <button
-                    onClick={() => setEditingRepo(false)}
-                    className="px-2 py-1 text-xs border border-gray-200 rounded hover:bg-gray-50"
-                  >
-                    Cancel
-                  </button>
-                  {isOwnSetting && (
+                  !editingRepo && (
                     <button
-                      onClick={clearOwnRepo}
+                      onClick={startEditingRepo}
                       className="px-2 py-1 text-xs border border-gray-200 rounded hover:bg-gray-50"
                     >
-                      {SITE_REPO_URL
-                        ? `Use team default (${SITE_REPO_URL.replace('https://github.com/', '')})`
-                        : 'Remove my repo setting'}
+                      Set your team&apos;s GitHub repo
                     </button>
-                  )}
-                </div>
+                  )
+                )}
+                {isLink ? null : codeFolder ? (
+                  <a
+                    href={vscodeLink(codeFolder, waypoint.filePath) ?? undefined}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="px-2 py-1 text-xs border border-gray-200 rounded hover:bg-gray-50"
+                  >
+                    Open in VS Code
+                  </a>
+                ) : (
+                  !editingFolder && (
+                    <button
+                      onClick={startEditingFolder}
+                      className="px-2 py-1 text-xs border border-gray-200 rounded hover:bg-gray-50"
+                    >
+                      Set your code folder to open in VS Code
+                    </button>
+                  )
+                )}
               </div>
-            )}
+              {!isLink && codeFolder && !editingFolder && (
+                <button
+                  onClick={startEditingFolder}
+                  className="mt-1.5 text-xs text-gray-400 hover:text-gray-600 hover:underline"
+                >
+                  change folder ({codeFolder})
+                </button>
+              )}
+              {editingFolder && (
+                <div className="mt-2 flex flex-col gap-1.5">
+                  <input
+                    type="text"
+                    aria-label="Your code folder"
+                    value={folderDraft}
+                    onChange={e => setFolderDraft(e.target.value)}
+                    onKeyDown={e => {
+                      if (e.key === 'Enter') { setCodeFolder(folderDraft); setEditingFolder(false); }
+                      if (e.key === 'Escape') setEditingFolder(false);
+                    }}
+                    placeholder="e.g. /Users/you/code/your-repo"
+                    className="border border-gray-300 rounded px-2 py-1 text-xs font-mono"
+                    autoFocus
+                  />
+                  <p className="text-gray-400">Where your copy of the repo lives. Saved in this browser only.</p>
+                  <div className="flex gap-2">
+                    <button
+                      onClick={() => { setCodeFolder(folderDraft); setEditingFolder(false); }}
+                      className="px-2 py-1 text-xs border border-gray-300 rounded hover:bg-gray-50 font-medium"
+                    >
+                      Save
+                    </button>
+                    <button
+                      onClick={() => setEditingFolder(false)}
+                      className="px-2 py-1 text-xs border border-gray-200 rounded hover:bg-gray-50"
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                </div>
+              )}
+              {!isLink && repoUrl && !editingRepo && (
+                <button
+                  onClick={startEditingRepo}
+                  className="mt-1.5 block text-xs text-gray-400 hover:text-gray-600 hover:underline"
+                >
+                  change repo
+                </button>
+              )}
+              {editingRepo && (
+                <div className="mt-2 flex flex-col gap-1.5">
+                  <input
+                    type="text"
+                    aria-label="Your team's GitHub repo"
+                    value={repoDraft}
+                    onChange={e => { setRepoDraft(e.target.value); setRepoError(false); }}
+                    onKeyDown={e => {
+                      if (e.key === 'Enter') saveRepo();
+                      if (e.key === 'Escape') setEditingRepo(false);
+                    }}
+                    placeholder="https://github.com/your-org/your-repo"
+                    className="border border-gray-300 rounded px-2 py-1 text-xs font-mono"
+                    autoFocus
+                  />
+                  {repoError ? (
+                    <p className="text-red-600">That doesn&apos;t look like a GitHub repo link.</p>
+                  ) : !isOwnSetting && SITE_REPO_URL ? (
+                    <p className="text-gray-400">
+                      Your team&apos;s default is set by your instructor. Saving here overrides it in this browser only.
+                    </p>
+                  ) : (
+                    <p className="text-gray-400">Paste the address of your repo on GitHub. Saved in this browser only.</p>
+                  )}
+                  <div className="flex gap-2">
+                    <button
+                      onClick={saveRepo}
+                      className="px-2 py-1 text-xs border border-gray-300 rounded hover:bg-gray-50 font-medium"
+                    >
+                      Save
+                    </button>
+                    <button
+                      onClick={() => setEditingRepo(false)}
+                      className="px-2 py-1 text-xs border border-gray-200 rounded hover:bg-gray-50"
+                    >
+                      Cancel
+                    </button>
+                    {isOwnSetting && (
+                      <button
+                        onClick={clearOwnRepo}
+                        className="px-2 py-1 text-xs border border-gray-200 rounded hover:bg-gray-50"
+                      >
+                        {SITE_REPO_URL
+                          ? `Use team default (${SITE_REPO_URL.replace('https://github.com/', '')})`
+                          : 'Remove my repo setting'}
+                      </button>
+                    )}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+          <div className="flex gap-2">
+            <button
+              onClick={() => onEdit(waypoint)}
+              className="flex-1 px-3 py-1.5 text-sm border border-gray-300 rounded-lg hover:bg-gray-50"
+            >
+              Edit
+            </button>
+            <button
+              onClick={() => onDelete(waypoint.id)}
+              className="flex-1 px-3 py-1.5 text-sm border border-red-200 text-red-600 rounded-lg hover:bg-red-50"
+            >
+              Delete
+            </button>
           </div>
-        )}
-        {/* Right after the waypoint's text and links, where the eye ends up. */}
-        <div className="flex gap-2 border-t pt-3">
-          <button
-            onClick={() => onEdit(waypoint)}
-            className="flex-1 px-3 py-1.5 text-sm border border-gray-300 rounded-lg hover:bg-gray-50"
-          >
-            Edit
-          </button>
-          <button
-            onClick={() => onDelete(waypoint.id)}
-            className="flex-1 px-3 py-1.5 text-sm border border-red-200 text-red-600 rounded-lg hover:bg-red-50"
-          >
-            Delete
-          </button>
-        </div>
-      </div>
+        </Section>
     </div>
   );
 }

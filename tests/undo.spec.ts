@@ -79,6 +79,8 @@ test.describe('undo deletes', () => {
 
     await page.goto('/');
     await page.locator('.react-flow__node', { hasText: label }).click();
+    // Delete sits under the card's More expander (Dec 10).
+    await page.getByTestId('section-more').click();
     await page.getByRole('button', { name: 'Delete', exact: true }).click();
     await expect(page.locator('.react-flow__node', { hasText: label })).toHaveCount(0);
 
