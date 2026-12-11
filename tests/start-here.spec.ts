@@ -18,10 +18,10 @@ test.describe('Start here walkthrough', () => {
     await card.getByRole('button', { name: 'Next' }).click();
     await expect(card).toContainText('Tours');
 
-    // Step 3 selects the first tour so the Start here arrow is on screen (and rings it).
+    // Step 3 selects the first tour so the glowing first stop is on screen (and rings it).
     await card.getByRole('button', { name: 'Next' }).click();
     await expect(card).toContainText('Step through a tour');
-    await expect(page.getByTestId('start-here-arrow')).toBeVisible();
+    await expect(page.locator('[data-start-stop="true"]')).toBeVisible();
     await expect(page.locator('#tour-select')).not.toHaveValue('');
 
     await card.getByRole('button', { name: 'Back' }).click();
@@ -32,7 +32,7 @@ test.describe('Start here walkthrough', () => {
     await card.getByRole('button', { name: 'Done' }).click();
     await expect(card).toHaveCount(0);
     // The tour it selected is left selected, ready to read.
-    await expect(page.getByTestId('start-here-arrow')).toBeVisible();
+    await expect(page.locator('[data-start-stop="true"]')).toBeVisible();
     await expect(page.locator('#tour-select')).not.toHaveValue('');
 
     await page.reload();
@@ -55,11 +55,11 @@ test.describe('Start here walkthrough', () => {
     const card = page.getByRole('dialog', { name: 'Intro', exact: true });
     await card.getByRole('button', { name: 'Next' }).click();
     await card.getByRole('button', { name: 'Next' }).click();
-    await expect(page.getByTestId('start-here-arrow')).toBeVisible();
+    await expect(page.locator('[data-start-stop="true"]')).toBeVisible();
 
     await page.keyboard.press('Escape');
     await expect(card).toHaveCount(0);
-    await expect(page.getByTestId('start-here-arrow')).toBeVisible();
+    await expect(page.locator('[data-start-stop="true"]')).toBeVisible();
     await expect(page.locator('#tour-select')).not.toHaveValue('');
   });
 
@@ -93,7 +93,7 @@ test.describe('Start here walkthrough', () => {
       // The child's tour, not the root's first; still on the child.
       await expect(page.locator('#tour-select')).toHaveValue(tourId);
       await expect(page.getByTestId('breadcrumb-current')).toHaveText(diagramName);
-      await expect(page.getByTestId('start-here-arrow')).toBeVisible();
+      await expect(page.locator('[data-start-stop="true"]')).toBeVisible();
       await card.getByRole('button', { name: 'Skip' }).click();
       await expect(card).toHaveCount(0);
     } finally {

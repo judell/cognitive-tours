@@ -70,6 +70,18 @@ export const START_HERE_TOUR: string | null = process.env.NEXT_PUBLIC_START_HERE
 export const OPEN_ON_TOUR: boolean = process.env.NEXT_PUBLIC_OPEN_ON_TOUR?.trim() === 'true';
 
 /**
+ * A minimal map (Dec 10): when NEXT_PUBLIC_MINIMAL_MAP is exactly "true",
+ * the chrome around the map goes so the diagram has the screen: the black
+ * header row holds only the words "Cognitive Tours" (no tagline, Project pill,
+ * site notice, tour controls, Intro or Claude Code skills), and the canvas's
+ * + Add Waypoint, its Search box and the tour header's eye button are not
+ * rendered. The breadcrumb and the tour's name stay: they are the navigation.
+ * Meant with OPEN_ON_TOUR, since there is then no selector to pick a tour.
+ * Off everywhere by default; set per site and inlined at build time.
+ */
+export const MINIMAL_MAP: boolean = process.env.NEXT_PUBLIC_MINIMAL_MAP?.trim() === 'true';
+
+/**
  * Diagrams (Dec 10): a site is a tree of linked diagrams, each small enough
  * to read without zooming, and the app shows one at a time. The root every
  * site has is `d-map`, "Map"; a waypoint whose `opensDiagramId` names another

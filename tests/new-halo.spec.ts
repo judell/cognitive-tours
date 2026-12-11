@@ -64,7 +64,12 @@ test.describe('red halo on new waypoints and stops', () => {
     await expect(page.getByTestId('waypoint-dialog')).toHaveCount(0);
 
     // Opening the form doesn't either; clicking into Description does, even if you cancel.
-    await waypoint.dblclick();
+    // (Edit is under the card's More since Dec 10; a double-click no longer opens the form.)
+    await waypoint.click();
+    const dialog = page.getByTestId('waypoint-dialog');
+    await expect(dialog).toBeVisible();
+    await dialog.getByTestId('section-more').click();
+    await dialog.getByRole('button', { name: 'Edit', exact: true }).click();
     const description = page.getByPlaceholder('What is this waypoint about?');
     await expect(description).toBeVisible();
     await expect(waypoint.locator('[data-new]')).toHaveAttribute('data-new', 'true');

@@ -103,7 +103,7 @@ test('leaving a stop with unsaved words asks; Keep editing stays, Escape never l
 
   await page.goto('/');
   await page.getByLabel('Tour:').selectOption({ label: tourName });
-  await page.getByTestId('start-here-arrow').click();
+  await page.locator('[data-start-stop="true"]').click();
   const panel = page.getByTestId('waypoint-dialog');
   await expect(panel.getByTestId('dialog-stop-count')).toHaveText('Stop 1 of 2');
   await panel.getByTestId('waypoint-description').click();

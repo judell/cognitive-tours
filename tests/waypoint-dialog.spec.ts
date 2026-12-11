@@ -121,13 +121,20 @@ test('clicking a waypoint opens a card in the map\'s bottom-right over an unchan
   await page.keyboard.press('Escape');
   await expect(dialog).toHaveCount(0);
 
-  // A double-click still opens the edit form, not the card (the click waits
-  // a moment for a second one).
+  // A double-click on a waypoint without a door does nothing (Dec 10,
+  // minimal-map Part A; until then it opened the edit form): no form, and no
+  // card either, since the double-click cancels the single click's pause.
   await page.locator('.react-flow__node', { hasText: label }).first().dblclick();
   const title = page.getByPlaceholder('Short descriptive title');
-  await expect(title).toHaveValue(label);
   await page.waitForTimeout(400);
+  await expect(title).toHaveCount(0);
   await expect(dialog).toHaveCount(0);
+  // Edit lives under the card's More.
+  await page.locator('.react-flow__node', { hasText: label }).first().click();
+  await expect(dialog).toBeVisible();
+  await dialog.getByTestId('section-more').click();
+  await dialog.getByRole('button', { name: 'Edit', exact: true }).click();
+  await expect(title).toHaveValue(label);
   await page.keyboard.press('Escape');
   await expect(title).toHaveCount(0);
 });

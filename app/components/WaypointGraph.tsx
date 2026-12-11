@@ -9,7 +9,6 @@ import {
   ControlButton,
   Controls,
   Handle,
-  NodeToolbar,
   Position,
   useReactFlow,
   getViewportForBounds,
@@ -23,13 +22,13 @@ import {
   type NodeTypes,
   type NodeProps,
 } from '@xyflow/react';
-import { ArrowDownRight, ArrowUp, Eye } from 'lucide-react';
+import { ArrowDownRight, Eye } from 'lucide-react';
 import type { Waypoint, WaypointEdge, FilterState, EdgeMarker, HandleId } from '@/app/lib/types';
 import { HANDLE_IDS } from '@/app/lib/types';
 import { WAYPOINT_COLORS } from '@/app/lib/waypoint-colors';
 import { WaypointTypeIcon } from '@/app/lib/waypoint-icons';
 import { makeRoom, type Box } from '@/app/lib/make-room';
-import { CANVAS_COLOR } from '@/app/lib/project';
+import { CANVAS_COLOR, MINIMAL_MAP } from '@/app/lib/project';
 import { CopyCommand, PLUGIN_INSTALL_URL, skillCommand, useSiteOrigin } from '@/app/components/ClaudeCodePanel';
 
 type WaypointNodeData = {
@@ -42,6 +41,8 @@ type WaypointNodeData = {
   stopNumber?: number;
   /** The stop whose dialog was closed last ("where you left off"): a dashed amber ring. */
   isLastRead?: boolean;
+  /** Stop 1 of a tour just selected, before any stop has been opened (Dec 10): a heavier ring and a pulsing glow, the way in. */
+  isStartStop?: boolean;
   /** A door (Dec 10): the name of the diagram this waypoint opens. A corner marker. */
   opensDiagram?: string;
 };
@@ -141,6 +142,9 @@ function WaypointNode({ data, selected }: NodeProps & { data: WaypointNodeData }
       data-new={data.isNew ? 'true' : undefined}
       data-tour-stop={isStop ? String(data.stopNumber) : undefined}
       data-last-read={data.isLastRead ? 'true' : undefined}
+      data-start-stop={data.isStartStop ? 'true' : undefined}
+      // The Intro's "Step through a tour" step rings this stop.
+      data-start-here={data.isStartStop ? 'tour-controls' : undefined}
       title={data.isNew ? 'New: click it, or double-click to write its description' : undefined}
       // The stop you closed last: a dashed amber ring outside the border
       // (an outline, since ring is a box-shadow and has no dashed form).
@@ -148,7 +152,8 @@ function WaypointNode({ data, selected }: NodeProps & { data: WaypointNodeData }
       // nopan: React Flow's double-click zoom skips nodes, so a double-click
       // opens the edit form without also zooming in. Wheel zoom still works.
       // Rings, strongest first: the open stop (or search match), the red
-      // "new" halo, a batch selection, then a tour stop's amber border.
+      // "new" halo, a batch selection, the glowing first stop of a tour just
+      // selected, then a tour stop's amber border.
       className={`nopan px-3 py-2 rounded-lg border-2 transition-transform text-sm font-medium max-w-[180px] shadow-sm ${colorClass} ${
         data.isActiveTourStep || data.isCurrentMatch
           ? 'scale-[1.2] ring-[6px] ring-offset-2 ring-blue-500 shadow-xl shadow-blue-500/60'
@@ -157,9 +162,12 @@ function WaypointNode({ data, selected }: NodeProps & { data: WaypointNodeData }
             ? 'ring-4 ring-offset-2 ring-red-500 shadow-lg shadow-red-500/60'
             : selected
               ? 'ring-2 ring-offset-1 ring-blue-500'
-              : isStop && !data.isLastRead
-                ? 'ring-2 ring-offset-1 ring-amber-500'
-                : ''
+              : data.isStartStop
+                // Start here (Dec 10): heavier amber ring, a slow pulse (globals.css).
+                ? 'ring-4 ring-offset-1 ring-amber-500 ct-start-pulse'
+                : isStop && !data.isLastRead
+                  ? 'ring-2 ring-offset-1 ring-amber-500'
+                  : ''
       }`}
     >
       {/* The one target-typed handle, under the source `left`: a link with no
@@ -274,28 +282,6 @@ function EdgeMarkerDefs({ size }: { size: number }) {
   );
 }
 
-/**
- * "Start here": an arrow-shaped button pointing at stop 1, the only control
- * on the map when a tour has just been selected and no stop has been opened
- * yet. It follows the stop as the map pans and zooms but keeps its screen
- * size (React Flow's NodeToolbar). Clicking it opens stop 1's dialog.
- */
-function StartHereArrow({ waypointId, onClick }: { waypointId: string; onClick: () => void }) {
-  return (
-    <NodeToolbar nodeId={waypointId} isVisible position={Position.Left} offset={12}>
-      <button
-        onClick={onClick}
-        data-testid="start-here-arrow"
-        data-start-here="tour-controls"
-        className="nopan nowheel bg-amber-500 text-white text-base font-semibold pl-4 pr-7 py-2 shadow-lg hover:bg-amber-600 whitespace-nowrap"
-        style={{ clipPath: 'polygon(0 0, calc(100% - 14px) 0, 100% 50%, calc(100% - 14px) 100%, 0 100%)' }}
-      >
-        Start here
-      </button>
-    </NodeToolbar>
-  );
-}
-
 /** A link's two ends, with the attachment point at each. */
 export interface LinkEnds {
   source: string;
@@ -317,8 +303,12 @@ interface WaypointGraphProps {
    * box selects (spotlight and ring) without opening one over itself.
    */
   onSelectWaypoint: (id: string | null, open: boolean) => void;
-  /** Double-clicking a node opens its edit form. */
-  onEditWaypoint: (id: string) => void;
+  /**
+   * Double-clicking a node (Dec 10, minimal-map Part A): a door descends into
+   * the diagram it opens, as the card's Open does; any other waypoint does
+   * nothing (Edit is under the card's More). The handler decides.
+   */
+  onDescendThrough: (id: string) => void;
   onConnect: (connection: LinkEnds & { label?: string }) => void;
   /** An end of a link dragged to another attachment point (possibly on another waypoint). */
   onReconnectEdge: (id: string, ends: LinkEnds) => void;
@@ -342,8 +332,9 @@ interface WaypointGraphProps {
   tourDescription?: string;
   /**
    * Diagrams (Dec 10): the path from the root to the diagram shown, for the
-   * breadcrumb row above the map (the root alone on the root). Each name is
-   * a button that goes up to that diagram; the Up control goes to the parent.
+   * breadcrumb row above the map (the root alone on the root). Each ancestor's
+   * name is a link that goes up to that diagram; the current one is last, in
+   * bold, and no link (a plain breadcrumb trail; the ↑ Up control went Dec 10).
    * The row shows when the site has more than one diagram, or during a tour
    * (the tour's name joins it). `diagramName(id)` names the diagram a door opens.
    */
@@ -360,8 +351,8 @@ interface WaypointGraphProps {
   /** The stop whose dialog was closed last: a dashed amber ring. */
   lastReadStopId?: string | null;
   /** Show the Start here arrow on stop 1 (a tour just selected, no stop opened yet). */
-  showStartHereArrow?: boolean;
-  onStartHere?: () => void;
+  /** Glow stop 1 as the way in: a tour is selected and no stop has been opened yet (Dec 10). */
+  highlightStartStop?: boolean;
   /** Filled in by the graph: where a new waypoint should go, in map coordinates (null while the map isn't shown). */
   placementRef?: React.MutableRefObject<(() => { x: number; y: number } | null) | null>;
   /** New to this browser and not yet described: drawn with a red halo. */
@@ -392,7 +383,7 @@ function Graph({
   selectedWaypointId,
   activeTourWaypointIds,
   onSelectWaypoint,
-  onEditWaypoint,
+  onDescendThrough,
   onConnect,
   onReconnectEdge,
   onDeleteEdge,
@@ -415,8 +406,7 @@ function Graph({
   tourStepIndex = -1,
   currentStopId = null,
   lastReadStopId = null,
-  showStartHereArrow = false,
-  onStartHere,
+  highlightStartStop = false,
   placementRef,
   isNewWaypoint,
   makeRoomFor,
@@ -584,6 +574,7 @@ function Graph({
               isNew: (isNewWaypoint?.(w) ?? false) || !!justCreatedIds?.includes(w.id),
               stopNumber: stopIndex >= 0 ? stopIndex + 1 : undefined,
               isLastRead: inTour && w.id === lastReadStopId,
+              isStartStop: inTour && highlightStartStop && stopIndex === 0,
               opensDiagram: w.opensDiagramId ? diagramName?.(w.opensDiagramId) ?? undefined : undefined,
             },
             selected: multiSelected.has(w.id) || w.id === selectedWaypointId,
@@ -593,7 +584,7 @@ function Graph({
             style: opacity !== undefined ? { opacity } : undefined,
           };
         }),
-    [waypoints, selectedWaypointId, multiSelected, measured, activeTourWaypointIds, currentStopId, lastReadStopId, hiddenNodeIds, searching, currentMatchId, matchIds, isNewWaypoint, justCreatedIds, diagramName]
+    [waypoints, selectedWaypointId, multiSelected, measured, activeTourWaypointIds, currentStopId, lastReadStopId, highlightStartStop, hiddenNodeIds, searching, currentMatchId, matchIds, isNewWaypoint, justCreatedIds, diagramName]
   );
 
   // Closing the dialog clears the app's selection without a click on the
@@ -689,17 +680,22 @@ function Graph({
           }
         }
 
-        const ids = tourKey ? tourKey.split(',') : nodesRef.current.map(n => n.id);
+        // On a minimal map (Dec 10, NEXT_PUBLIC_MINIMAL_MAP) the whole diagram
+        // is fitted, tour or no tour (Jon: "make the diagram fit at launch"):
+        // the diagram is the unit of reading there, and a tour's stops may be
+        // only part of it. Elsewhere a tour fits its stops, as since Dec 9.
+        const fitTour = !!tourKey && !MINIMAL_MAP;
+        const ids = fitTour ? tourKey.split(',') : nodesRef.current.map(n => n.id);
         if (ids.length === 0) return;
 
         const bounds = getNodesBounds(ids);
         if (bounds.width === 0 && bounds.height === 0) return;
 
-        // A tour's overview sits in the upper part of the view, with room
-        // on the left for the Start here arrow beside stop 1 and some on
-        // the right.
-        const padding = tourKey
-          ? { top: '10%' as const, bottom: '30%' as const, left: `${Math.max(width * 0.05, 140)}px` as const, right: `${Math.max(width * 0.05, 216)}px` as const }
+        // A tour's overview sits in the upper part of the view, with some
+        // room on the right for a rightmost stop's card. (Until Dec 10 the
+        // left also made room for the Start here arrow beside stop 1.)
+        const padding = fitTour
+          ? { top: '10%' as const, bottom: '30%' as const, left: '5%' as const, right: `${Math.max(width * 0.05, 216)}px` as const }
           : ({ top: '8%', bottom: '8%', left: '5%', right: '5%' } as const);
         const viewport = getViewportForBounds(bounds, width, height, 0.05, 1.5, padding);
         setViewport(viewport, { duration: 400 });
@@ -1102,7 +1098,8 @@ function Graph({
   // (React Flow's own multi-select) instead of opening anything. The card
   // opens after a short pause, which a double-click cancels: opened at once,
   // it could land over the waypoint and take the second click of a
-  // double-click, and double-click to edit (Nov 4) would not fire.
+  // double-click, and double-click to descend through a door (Dec 10; to
+  // edit, Nov 4 to Dec 10) would not fire.
   const clickTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(() => () => {
     if (clickTimerRef.current) clearTimeout(clickTimerRef.current);
@@ -1130,9 +1127,9 @@ function Graph({
     (_: React.MouseEvent, node: Node) => {
       if (clickTimerRef.current) clearTimeout(clickTimerRef.current);
       clickTimerRef.current = null;
-      onEditWaypoint(node.id);
+      onDescendThrough(node.id);
     },
-    [onEditWaypoint]
+    [onDescendThrough]
   );
 
   const onPaneClick = useCallback((e: React.MouseEvent) => {
@@ -1174,22 +1171,16 @@ function Graph({
   // root to the one shown, at the left; the tour's name (and the eye that
   // opens its description) in the middle during a tour. Shown when the site
   // has more than one diagram or a tour is running; on a one-diagram site
-  // with no tour it takes no room, as before.
+  // with no tour it takes no room, as before. A plain breadcrumb trail
+  // (minimal-map Part A, Dec 10; the ↑ Up control went): "Overview › Podcast",
+  // each ancestor a link that goes to it, the current diagram last, in bold
+  // and no link. The browser's Back still goes up. DiagramMenu (the app)
+  // portals rename/delete into this nav and listens for clicks on
+  // breadcrumb-current: keep the nav and that testid.
   const isRoot = diagramPath.length <= 1;
-  const parent = diagramPath.length >= 2 ? diagramPath[diagramPath.length - 2] : null;
   const showBreadcrumb = diagramCount > 1 || diagramPath.length > 1;
   const breadcrumb = showBreadcrumb && (
     <nav aria-label="Diagrams" data-testid="breadcrumb" className="flex items-center gap-1 min-w-0 text-sm">
-      <button
-        onClick={() => parent && onGoToDiagram?.(parent.id)}
-        disabled={!parent}
-        title={parent ? `Up to ${parent.name}` : 'This is the top diagram'}
-        data-testid="breadcrumb-up"
-        className="shrink-0 flex items-center gap-0.5 px-2 py-0.5 rounded-md border border-gray-300 text-gray-700 hover:bg-gray-100 disabled:opacity-40 disabled:hover:bg-white"
-      >
-        <ArrowUp size={14} aria-hidden="true" />
-        Up
-      </button>
       <ol className="flex items-center gap-1 min-w-0">
         {diagramPath.map((d, i) => {
           const last = i === diagramPath.length - 1;
@@ -1204,8 +1195,8 @@ function Graph({
                 <button
                   onClick={() => onGoToDiagram?.(d.id)}
                   data-testid="breadcrumb-item"
-                  title={`Up to ${d.name}`}
-                  className="text-gray-700 hover:text-gray-900 hover:underline truncate max-w-[24ch]"
+                  title={`Go to ${d.name}`}
+                  className="text-blue-700 hover:text-blue-900 underline-offset-2 hover:underline truncate max-w-[24ch]"
                 >
                   {d.name}
                 </button>
@@ -1230,7 +1221,8 @@ function Graph({
             {tourName}
           </h2>
         )}
-        {tourName && describedTour && (
+        {/* Not on a minimal map (Dec 10): the description is then in the data only. */}
+        {tourName && describedTour && !MINIMAL_MAP && (
           <button
             onClick={() => setDescribingTour(true)}
             aria-label="About this tour"
@@ -1351,12 +1343,12 @@ function Graph({
             </ControlButton>
           </Controls>
           <EdgeMarkerDefs size={linkSize.symbol} />
-          {/* The way into a tour just selected; a search with matches takes
-              over the spotlight, and hides it meanwhile. */}
-          {showStartHereArrow && !searching && activeTourWaypointIds[0] && onStartHere && (
-            <StartHereArrow waypointId={activeTourWaypointIds[0]} onClick={onStartHere} />
-          )}
-          {/* Add Waypoint lives on the canvas (the dialog shows one waypoint at a time). */}
+          {/* Add Waypoint lives on the canvas (the dialog shows one waypoint at a
+              time). Not on a minimal map (Dec 10, NEXT_PUBLIC_MINIMAL_MAP): neither
+              it nor the search box, so the diagram has the screen; everything that
+              reads them (the placement rule's controlsRef, the search spotlight)
+              copes with their absence. */}
+          {!MINIMAL_MAP && (
           <div ref={controlsRef} className="absolute top-3 right-3 z-10 flex gap-2">
             <button
               onClick={onAddWaypointClick}
@@ -1407,6 +1399,7 @@ function Graph({
               </div>
             )}
           </div>
+          )}
           {batchIds.length >= 2 && (
             <div
               data-testid="selection-bar"

@@ -187,8 +187,8 @@ test.describe('link panel', () => {
 
     await page.goto('/');
     await page.getByLabel('Tour:').selectOption({ label: tourName });
-    const arrow = page.getByTestId('start-here-arrow');
-    await expect(arrow).toBeVisible();
+    const start = page.locator('[data-start-stop="true"]');
+    await expect(start).toBeVisible();
 
     await clickLink(page, edgeId);
     const panel = page.getByTestId('link-detail');
@@ -197,12 +197,12 @@ test.describe('link panel', () => {
     await expect(page.getByLabel('Tour:')).not.toHaveValue('');
     await expect(page.getByTestId('dialog-stop-count')).toHaveCount(0);
 
-    // Escape closes the dialog, never the tour; nothing was opened, so the arrow is back.
+    // Escape closes the dialog, never the tour; nothing was opened, so stop 1 still glows.
     await page.keyboard.press('Escape');
     await expect(panel).toHaveCount(0);
     await expect(page.getByLabel('Tour:')).not.toHaveValue('');
-    await expect(arrow).toBeVisible();
-    await arrow.click();
+    await expect(start).toBeVisible();
+    await start.click();
     await expect(page.getByTestId('dialog-stop-count')).toHaveText('Stop 1 of 2');
   });
 });

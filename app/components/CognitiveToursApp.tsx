@@ -13,6 +13,7 @@ import TourMarkdownView from './TourMarkdownView';
 import WaypointForm, { type WaypointFormData } from './WaypointForm';
 import { tourTitle } from '@/app/lib/tour-markdown';
 import {
+  MINIMAL_MAP,
   OPEN_ON_TOUR,
   PROJECT_NAME,
   ROOT_DIAGRAM_ID,
@@ -794,7 +795,10 @@ export default function CognitiveToursApp() {
     [guardPanelEdit, goToDiagram],
   );
 
-  // Down through a door: the card's Open button.
+  // Down through a door: the card's Open button, and (Dec 10, minimal-map
+  // Part A) a double-click on the door on the map; the same path either way.
+  // A double-click on a waypoint that isn't a door does nothing (it opened
+  // the edit form from Nov 4 to Dec 10; Edit is under the card's More).
   const descendThrough = useCallback(
     (doorId: string) => {
       const door = waypoints.find(w => w.id === doorId);
@@ -1609,7 +1613,8 @@ export default function CognitiveToursApp() {
           onNext: () => openStop(openStopIndex + 1),
         }
       : null;
-  const showStartHereArrow = !!activeTour && activeTourLength > 0 && !tourVisited;
+  // Stop 1 glows as the way in until a stop is opened in this visit to the tour (Dec 10).
+  const highlightStartStop = !!activeTour && activeTourLength > 0 && !tourVisited;
 
   // Continue in <diagram> (doors-and-tours-per-diagram): from a door that is
   // a stop of the tour, go down through it and, if the child has exactly one
@@ -1699,13 +1704,6 @@ export default function CognitiveToursApp() {
     (waypoint: Waypoint) => setForm({ open: true, mode: 'edit', waypoint }),
     [],
   );
-  const editWaypointById = useCallback(
-    (id: string) => {
-      const waypoint = waypoints.find(w => w.id === id);
-      if (waypoint) openEditForm(waypoint);
-    },
-    [waypoints, openEditForm],
-  );
   const closeForm = useCallback(() => setForm({ open: false }), []);
 
   // Saving the form. With "New diagram…" chosen (doors-and-tours-per-diagram)
@@ -1790,6 +1788,10 @@ export default function CognitiveToursApp() {
         style={SITE_COLOR ? { backgroundColor: SITE_COLOR } : undefined}
       >
         <h1 className="text-lg font-bold leading-7 text-white whitespace-nowrap">Cognitive Tours</h1>
+        {/* A minimal map (Dec 10, NEXT_PUBLIC_MINIMAL_MAP): the title is the whole row.
+            Nothing below here renders, so the Intro never opens and the skills panel's
+            and tour editor's Escape handlers are never installed. */}
+        {!MINIMAL_MAP && (<>
         {/* Hidden on a narrow window rather than wrapping onto a line of its own; on a
             wider one it takes only the room the controls leave (flex-basis 0, grown to
             its own width at most), truncating rather than pushing a control to a second line. */}
@@ -1866,6 +1868,7 @@ export default function CognitiveToursApp() {
             <ClaudeCodeSkillsButton mapIsEmpty={waypoints.length === 0} />
           </span>
         </TourBar>
+        </>)}
       </div>
       {/* T017: Error banner for mutation failures */}
       {errorMessage !== null && (
@@ -1903,7 +1906,7 @@ export default function CognitiveToursApp() {
                     ? selectWaypoint(id, open)
                     : guardPanelEdit(() => selectWaypoint(id, open))
               }
-              onEditWaypoint={editWaypointById}
+              onDescendThrough={descendThrough}
               onConnect={addEdge}
               onReconnectEdge={reconnectEdgeEnds}
               onDeleteEdge={deleteEdge}
@@ -1934,8 +1937,7 @@ export default function CognitiveToursApp() {
               tourStepIndex={tourStepIndex}
               currentStopId={currentStopWaypointId}
               lastReadStopId={lastReadStopId}
-              showStartHereArrow={showStartHereArrow}
-              onStartHere={() => openStop(0)}
+              highlightStartStop={highlightStartStop}
               placementRef={placementRef}
               isNewWaypoint={isNewWaypoint}
               makeRoomFor={makeRoomForHere}

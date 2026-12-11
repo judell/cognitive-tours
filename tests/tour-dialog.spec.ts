@@ -87,7 +87,7 @@ async function settled(page: Page) {
 const node = (page: Page, label: string) => page.locator('.react-flow__node', { hasText: label }).first();
 const edgeClass = (page: Page, edgeId: string) => page.getByTestId(`rf__edge-${edgeId}`).getAttribute('class');
 
-test('selecting a tour opens no stop; the map stays whole, stops are numbered, Start here points at stop 1', async ({ page, request }) => {
+test('selecting a tour opens no stop; the map stays whole, stops are numbered, stop 1 glows', async ({ page, request }) => {
   const labels = [`Dlg A ${rand()}`, `Dlg B ${rand()}`, `Dlg C ${rand()}`, `Dlg Other ${rand()}`];
   // Three stops in a column, and a waypoint that isn't in the tour just below them.
   const [a, b, c, other] = await addWaypoints(request, labels, [
@@ -106,12 +106,12 @@ test('selecting a tour opens no stop; the map stays whole, stops are numbered, S
   await page.goto('/');
   await page.getByLabel('Tour:').selectOption({ label: name });
   const dialog = page.getByTestId('waypoint-dialog');
-  const arrow = page.getByTestId('start-here-arrow');
+  const start = page.locator('[data-start-stop="true"]');
 
-  // No stop is open; the arrow is the only control on the map.
+  // No stop is open; stop 1 glows as the way in, and nothing else is on the map.
   await expect(dialog).toHaveCount(0);
-  await expect(arrow).toBeVisible();
-  await expect(arrow).toHaveText('Start here');
+  await expect(start).toBeVisible();
+  await expect(start).toHaveAttribute('data-tour-stop', '1');
   await expect(page.locator('[data-current-stop="true"]')).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Exit tour' })).toHaveCount(0);
 
@@ -126,15 +126,15 @@ test('selecting a tour opens no stop; the map stays whole, stops are numbered, S
   }
   await expect(node(page, labels[3]).getByTestId('stop-badge')).toHaveCount(0);
   await expect(node(page, labels[3])).not.toHaveAttribute('style', /opacity/);
-  // The arrow sits left of stop 1, pointing at it.
+  // The glow is stop 1 itself: a heavier amber ring and the pulse, no arrow.
   await settled(page);
-  const arrowBox = (await arrow.boundingBox())!;
-  const stop1 = (await node(page, labels[0]).boundingBox())!;
-  expect(arrowBox.x + arrowBox.width).toBeLessThanOrEqual(stop1.x + 2);
-  expect(Math.abs(arrowBox.y + arrowBox.height / 2 - (stop1.y + stop1.height / 2))).toBeLessThan(40);
+  await expect(node(page, labels[0]).locator('[data-start-stop="true"]')).toHaveCount(1);
+  await expect(start).toHaveClass(/ring-4/);
+  await expect(start).toHaveClass(/ct-start-pulse/);
+  await expect(page.getByTestId('start-here-arrow')).toHaveCount(0);
 
-  // Start here opens stop 1: Stop 1 of 3, Prev greyed, Next titled with stop 2's name, the narrative in amber.
-  await arrow.click();
+  // Clicking it opens stop 1: Stop 1 of 3, Prev greyed, Next titled with stop 2's name, the narrative in amber.
+  await start.click();
   await expect(dialog).toBeVisible();
   await expect(page.getByRole('dialog', { name: labels[0] })).toBeVisible();
   await expect(page.getByTestId('dialog-stop-count')).toHaveText('Stop 1 of 3');
@@ -158,7 +158,7 @@ test('selecting a tour opens no stop; the map stays whole, stops are numbered, S
   expect(Math.abs(card.y + card.height - (map.y + map.height - 16))).toBeLessThan(2);
   expect(card.height).toBeLessThanOrEqual(map.height * 0.85 + 1);
   await expect(page.locator('[data-current-stop="true"]')).toContainText(labels[0]);
-  await expect(arrow).toHaveCount(0);
+  await expect(start).toHaveCount(0);
   expect(await edgeClass(page, ab)).toContain('ct-bridge');
 
   // Next: the dialog moves to stop 2, the map holds still (the stop is in view).
@@ -191,7 +191,7 @@ test('selecting a tour opens no stop; the map stays whole, stops are numbered, S
   const guide = page.locator('[data-testid^="rf__edge-tour-guide-"]');
   await expect(guide).toHaveCount(1);
   expect(await guide.getAttribute('class')).toContain('ct-bridge');
-  await expect(arrow).toHaveCount(0);
+  await expect(start).toHaveCount(0);
   await expect(page.locator('.react-flow__node.selected')).toHaveCount(0);
   await page.waitForTimeout(500);
   expect(await camera(page)).toEqual(before);
@@ -267,7 +267,7 @@ test('selecting a tour opens no stop; the map stays whole, stops are numbered, S
   await expect(page.locator('[data-last-read]')).toHaveCount(0);
 });
 
-test('switching tours forgets where you left off and shows the arrow again', async ({ page, request }) => {
+test('switching tours forgets where you left off and glows stop 1 again', async ({ page, request }) => {
   const labels = [`Dlg S1 ${rand()}`, `Dlg S2 ${rand()}`];
   const [a, b] = await addWaypoints(request, labels);
   const first = await addTour(request, [{ waypointId: a }, { waypointId: b }]);
@@ -275,7 +275,7 @@ test('switching tours forgets where you left off and shows the arrow again', asy
 
   await page.goto('/');
   await page.getByLabel('Tour:').selectOption({ label: first });
-  await page.getByTestId('start-here-arrow').click();
+  await page.locator('[data-start-stop="true"]').click();
   await expect(page.getByTestId('dialog-stop-count')).toHaveText('Stop 1 of 2');
   await page.keyboard.press('Escape');
   await expect(node(page, labels[0]).locator('[data-last-read="true"]')).toHaveCount(1);
@@ -284,14 +284,14 @@ test('switching tours forgets where you left off and shows the arrow again', asy
   await page.getByLabel('Tour:').selectOption({ label: second });
   await expect(page.locator('[data-last-read]')).toHaveCount(0);
   await expect(node(page, labels[1]).locator('[data-tour-stop]')).toHaveAttribute('data-tour-stop', '1');
-  const arrow = page.getByTestId('start-here-arrow');
-  await expect(arrow).toBeVisible();
-  await arrow.click();
+  const start = page.locator('[data-start-stop="true"]');
+  await expect(start).toBeVisible();
+  await start.click();
   await expect(page.getByRole('dialog', { name: labels[1] })).toBeVisible();
   await expect(page.getByTestId('dialog-stop-count')).toHaveText('Stop 1 of 2');
 });
 
-test('the Intro\'s "Step through a tour" rings the Start here arrow', async ({ page, request }) => {
+test('the Intro\'s "Step through a tour" rings the glowing first stop', async ({ page, request }) => {
   const ids = await addWaypoints(request, [`Dlg I1 ${rand()}`, `Dlg I2 ${rand()}`]);
   await addTour(request, [{ waypointId: ids[0] }, { waypointId: ids[1] }]);
   await page.goto('/');
@@ -300,13 +300,13 @@ test('the Intro\'s "Step through a tour" rings the Start here arrow', async ({ p
   await card.getByRole('button', { name: 'Next' }).click();
   await card.getByRole('button', { name: 'Next' }).click();
   await expect(card).toContainText('Step through a tour');
-  await expect(card).toContainText('Click Start here');
-  const arrow = page.getByTestId('start-here-arrow');
-  await expect(arrow).toBeVisible();
-  // The highlight ring sits around the arrow (its box plus 4 px each way).
+  await expect(card).toContainText('The first stop glows');
+  const start = page.locator('[data-start-stop="true"]');
+  await expect(start).toBeVisible();
+  // The highlight ring sits around the glowing first stop (its box plus 4 px each way).
   await expect.poll(async () => {
     const ring = (await page.getByTestId('start-here-highlight').boundingBox())!;
-    const box = (await arrow.boundingBox())!;
+    const box = (await start.boundingBox())!;
     return Math.abs(ring.x + 4 - box.x) < 3 && Math.abs(ring.y + 4 - box.y) < 3;
   }).toBe(true);
   await card.getByRole('button', { name: 'Next' }).click();
@@ -314,7 +314,32 @@ test('the Intro\'s "Step through a tour" rings the Start here arrow', async ({ p
   await expect(card).toHaveCount(0);
   // The tour it selected (the map's first, or the site's Start here tour) is
   // still there to read, and no stop has been opened for the reader.
-  await expect(arrow).toBeVisible();
+  await expect(start).toBeVisible();
   await expect(page.locator('#tour-select')).not.toHaveValue('');
   await expect(page.getByTestId('waypoint-dialog')).toHaveCount(0);
+});
+
+test('the glow on stop 1 goes once any stop is opened, and the usual marks remain', async ({ page, request }) => {
+  const labels = [`TD G1 ${rand()}`, `TD G2 ${rand()}`];
+  const ids = await addWaypoints(request, labels);
+  const name = await addTour(request, [{ waypointId: ids[0] }, { waypointId: ids[1] }]);
+  await page.goto('/');
+  await page.getByLabel('Tour:').selectOption({ label: name });
+  const start = page.locator('[data-start-stop="true"]');
+  await expect(start).toHaveAttribute('data-tour-stop', '1');
+  await expect(start).toHaveClass(/ct-start-pulse/);
+
+  // Opening stop 2 (not stop 1) is enough: the way in has been found.
+  await node(page, labels[1]).click();
+  await expect(page.getByTestId('dialog-stop-count')).toHaveText('Stop 2 of 2');
+  await expect(page.locator('[data-start-stop]')).toHaveCount(0);
+  const stop1 = node(page, labels[0]).locator('[data-tour-stop="1"]');
+  await expect(stop1).not.toHaveClass(/ct-start-pulse/);
+  await expect(stop1).toHaveClass(/ring-2/);
+  await expect(stop1.getByTestId('stop-badge')).toHaveText('1');
+
+  // Closing keeps it gone; the stop just read gets its dashed mark.
+  await page.keyboard.press('Escape');
+  await expect(page.locator('[data-start-stop]')).toHaveCount(0);
+  await expect(node(page, labels[1]).locator('[data-last-read="true"]')).toHaveCount(1);
 });

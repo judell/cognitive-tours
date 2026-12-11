@@ -13,7 +13,7 @@ type Step = {
   target: string;
   title: string;
   body: string;
-  /** Select the first tour before showing this step, so the Start here arrow is on screen. */
+  /** Select the first tour before showing this step, so the glowing first stop is on screen. */
   showTour?: boolean;
 };
 
@@ -57,7 +57,7 @@ function stepsFor(mapIsEmpty: boolean, hasTours: boolean): Step[] {
         target: '[data-start-here="tour-controls"]',
         title: 'Step through a tour',
         body:
-          'Click Start here to open the first stop. Each stop\'s dialog carries the tour author\'s words, with Prev and Next to move along; close it and click any waypoint to read it, in any order.',
+          'The first stop glows: click it to open it. Each stop\'s dialog carries the tour author\'s words, with Prev and Next to move along; close it and click any waypoint to read it, in any order.',
         showTour: true,
       },
     );
@@ -135,8 +135,8 @@ export function StartHere({
     return () => window.removeEventListener('keydown', handler, true);
   }, [open, close]);
 
-  // Show the tour this step needs, then find the step's target. The Start here
-  // arrow appears a render later, so look for it for up to a second.
+  // Show the tour this step needs, then find the step's target. The glowing
+  // first stop appears a render later, so look for it for up to a second.
   useLayoutEffect(() => {
     if (!step) return;
     if (step.showTour) onShowTour();
@@ -153,8 +153,8 @@ export function StartHere({
       }
     };
     find();
-    // A target on the map (the Start here arrow) moves while the camera fits
-    // the tour; measure again once it has settled.
+    // A target on the map (the first stop) moves while the camera fits the
+    // tour; measure again once it has settled.
     const settle = setTimeout(() => {
       const el = document.querySelector(step.target);
       if (el) setRect(el.getBoundingClientRect());

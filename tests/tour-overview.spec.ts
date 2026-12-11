@@ -125,9 +125,9 @@ test('the whole tour stays in frame as you step; the path is drawn as trail, bri
   expect(await edgeClass(page, ab)).not.toContain('ct-bridge');
   await expect(page.locator('[data-testid^="rf__edge-tour-guide-"]')).toHaveCount(0);
 
-  // Start here opens stop 1; the camera stays.
+  // Clicking the glowing stop 1 opens it; the camera stays.
   const fitted = await camera(page);
-  await page.getByTestId('start-here-arrow').click();
+  await page.locator('[data-start-stop="true"]').click();
   await expect(page.getByTestId('dialog-stop-count')).toHaveText('Stop 1 of 3');
   await page.waitForTimeout(700);
   expect(await camera(page)).toEqual(fitted);
@@ -174,7 +174,7 @@ test('a step pans only when the stop is out of view, and only as far as needed; 
   await settled(page);
   expect(await inView(page, labels[0])).toBe(true);
   expect(await inView(page, labels[1])).toBe(true);
-  await page.getByTestId('start-here-arrow').click();
+  await page.locator('[data-start-stop="true"]').click();
   await expect(page.getByTestId('dialog-stop-count')).toHaveText('Stop 1 of 2');
 
   // Zoom in by hand (React Flow's control, about the centre; a dispatched
@@ -206,7 +206,7 @@ test('a browser that once chose the follow view gets the whole tour like any oth
   await page.addInitScript(() => localStorage.setItem('cognitiveTours.tourView', 'follow'));
   await page.goto('/');
   await page.getByLabel('Tour:').selectOption({ label: name });
-  await expect(page.getByTestId('start-here-arrow')).toBeVisible();
+  await expect(page.locator('[data-start-stop="true"]')).toBeVisible();
   await expect(page.getByRole('button', { name: 'Whole tour' })).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Follow the stop' })).toHaveCount(0);
   await settled(page);
@@ -241,7 +241,7 @@ test('the tour header is one line: the name, and an eye that opens the descripti
   await page.keyboard.press('Escape');
   await expect(dialog).toHaveCount(0);
   await expect(page.locator('#tour-select')).not.toHaveValue('');
-  await expect(page.getByTestId('start-here-arrow')).toBeVisible();
+  await expect(page.locator('[data-start-stop="true"]')).toBeVisible();
 
   // Close, and a click on the backdrop, close it too.
   await eye.click();
@@ -250,7 +250,7 @@ test('the tour header is one line: the name, and an eye that opens the descripti
   await eye.click();
   await page.mouse.click(5, headerBox.y + headerBox.height + 200);
   await expect(dialog).toHaveCount(0);
-  await expect(page.getByTestId('start-here-arrow')).toBeVisible();
+  await expect(page.locator('[data-start-stop="true"]')).toBeVisible();
 });
 
 test('a tour with no description has no eye', async ({ page, request }) => {
@@ -260,4 +260,17 @@ test('a tour with no description has no eye', async ({ page, request }) => {
   await page.getByLabel('Tour:').selectOption({ label: name });
   await expect(page.getByTestId('tour-header')).toContainText(name);
   await expect(page.getByTestId('tour-description-button')).toHaveCount(0);
+});
+
+test('with the minimal-map setting off, the eye and the canvas controls are present', async ({ page, request }) => {
+  // NEXT_PUBLIC_MINIMAL_MAP (Dec 10) strips these; the suite runs with it unset.
+  const ids = await addWaypoints(request, [`Ov M1 ${rand()}`, `Ov M2 ${rand()}`]);
+  const name = await addTour(request, ids, `Described ${rand()}.`);
+  await page.goto('/');
+  await page.getByLabel('Tour:').selectOption({ label: name });
+  await expect(page.getByTestId('tour-description-button')).toBeVisible();
+  await expect(page.getByTestId('canvas-add-waypoint')).toBeVisible();
+  await expect(page.getByPlaceholder('Search…')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Intro', exact: true })).toBeVisible();
+  await expect(page.locator('[data-start-stop="true"]')).toBeVisible();
 });

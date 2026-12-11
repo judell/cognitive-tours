@@ -7,9 +7,11 @@ import { keepPositions } from './keep-positions';
 // Diagram navigation (diagram-navigation, Dec 10): a site is a tree of
 // diagrams and the app shows one at a time. A door (a waypoint whose
 // opensDiagramId names a child diagram) carries a corner marker; its card has
-// a door row ("Opens: <name>" and Open) that descends; a breadcrumb row above
-// the map names the path and an Up control goes back, landing with the door
-// selected and its card closed. The URL carries the diagram as ?d=<id>, pushed
+// a door row ("Opens: <name>" and Open) that descends, and so does a
+// double-click on the door (minimal-map Part A, Dec 10; a double-click on any
+// other waypoint does nothing); a breadcrumb row above the map names the path,
+// each ancestor a link that goes back, landing with the door selected and its
+// card closed (the ↑ Up control went Dec 10). The URL carries the diagram as ?d=<id>, pushed
 // on every move, so Back goes up and a deep link or reload lands on the
 // diagram; an unknown id falls back to the root.
 //
@@ -149,19 +151,20 @@ test('the URL helpers', () => {
   ]);
 });
 
-test('a door shows its marker; Open descends; the breadcrumb names both; Up returns with the door selected', async ({ page, request }) => {
+test('a door shows its marker; Open descends; the breadcrumb names both; the ancestor link returns with the door selected', async ({ page, request }) => {
   const { diagramName, doorLabel, insideLabel } = await makeChild(request);
   await page.goto('/');
   await expect(page.locator('.react-flow').first()).toBeVisible();
 
   // The root: the door with its marker, nothing from the child; the
-  // breadcrumb shows the root alone, with Up disabled.
+  // breadcrumb shows the root alone, no ancestor link and no Up control.
   const door = node(page, doorLabel);
   await expect(door).toBeVisible();
   await expect(door.getByTestId('door-marker')).toBeVisible();
   await expect(node(page, insideLabel)).toHaveCount(0);
   await expect(page.getByTestId('breadcrumb-current')).toHaveText('Map');
-  await expect(page.getByTestId('breadcrumb-up')).toBeDisabled();
+  await expect(page.getByTestId('breadcrumb-item')).toHaveCount(0);
+  await expect(page.getByTestId('breadcrumb-up')).toHaveCount(0);
   expect(diagramInUrl(page)).toBeNull();
 
   // Its card: a door row saying what it opens, with Open; a plain waypoint's card has no such row.
@@ -183,7 +186,11 @@ test('a door shows its marker; Open descends; the breadcrumb names both; Up retu
   await expect(breadcrumb.getByTestId('breadcrumb-current')).toHaveText(diagramName);
   await expect(breadcrumb.getByTestId('breadcrumb-current')).toHaveCSS('font-weight', '700');
   await expect.poll(() => diagramInUrl(page)).not.toBeNull();
-  await expect(page.getByTestId('breadcrumb-up')).toBeEnabled();
+  // The ancestor is a link; the current diagram is not.
+  await expect(breadcrumb.getByTestId('breadcrumb-item')).toHaveAttribute('title', 'Go to Map');
+  await expect(breadcrumb.getByTestId('breadcrumb-current')).toHaveAttribute('aria-current', 'page');
+  expect(await breadcrumb.getByTestId('breadcrumb-current').evaluate(el => el.tagName)).toBe('SPAN');
+  await expect(page.getByTestId('breadcrumb-up')).toHaveCount(0);
 
   // A waypoint that isn't a door has no door row, and no marker.
   const inside = await open(page, insideLabel);
@@ -193,15 +200,62 @@ test('a door shows its marker; Open descends; the breadcrumb names both; Up retu
   await page.keyboard.press('Escape');
   await expect(page.getByTestId('waypoint-dialog')).toHaveCount(0);
 
-  // Up: back on the root with the door selected and its card closed.
-  await page.getByTestId('breadcrumb-up').click();
+  // The ancestor's link: back on the root with the door selected and its card closed.
+  await breadcrumb.getByTestId('breadcrumb-item').click();
   await expect(node(page, doorLabel)).toBeVisible();
   await expect(node(page, insideLabel)).toHaveCount(0);
   await expect(page.locator('.react-flow__node.selected')).toContainText(doorLabel);
   await expect(page.getByTestId('waypoint-dialog')).toHaveCount(0);
   await expect(page.getByTestId('breadcrumb-current')).toHaveText('Map');
   expect(diagramInUrl(page)).toBeNull();
-  await expect(page.getByTestId('breadcrumb-up')).toBeDisabled();
+  await expect(page.getByTestId('breadcrumb-item')).toHaveCount(0);
+});
+
+/** Double-click like a person (as tests/basic.spec.ts does): Playwright's own
+ *  dblclick() sends the second click at once, and selecting a node makes React
+ *  Flow hide it for one frame while it re-measures, so that click would miss. */
+async function doubleClick(page: Page, label: string) {
+  await mapSettled(page);
+  const box = (await node(page, label).boundingBox())!;
+  const x = box.x + box.width / 2;
+  const y = box.y + box.height / 2;
+  await page.mouse.click(x, y);
+  await page.waitForTimeout(120);
+  await page.mouse.click(x, y, { clickCount: 2 });
+}
+
+test('double-click on a door descends; on any other waypoint it does nothing', async ({ page, request }) => {
+  const { diagramId, diagramName, doorLabel, insideLabel } = await makeChild(request);
+  await page.goto('/');
+  await expect(node(page, doorLabel)).toBeVisible();
+
+  // Down through the door, as the card's Open does: the child, the
+  // breadcrumb's two names, the URL; and no card opened on the way (the
+  // single click's pause was cancelled by the second click).
+  await doubleClick(page, doorLabel);
+  await expect(node(page, insideLabel)).toBeVisible();
+  await expect(node(page, doorLabel)).toHaveCount(0);
+  await expect(page.getByTestId('breadcrumb').getByTestId('breadcrumb-item')).toHaveText(['Map']);
+  await expect(page.getByTestId('breadcrumb-current')).toHaveText(diagramName);
+  await expect.poll(() => diagramInUrl(page)).toBe(diagramId);
+  await page.waitForTimeout(400);
+  await expect(page.getByTestId('waypoint-dialog')).toHaveCount(0);
+  await expect(page.getByPlaceholder('Short descriptive title')).toHaveCount(0);
+
+  // A waypoint that isn't a door: no descent, no edit form, no card.
+  await doubleClick(page, insideLabel);
+  await page.waitForTimeout(400);
+  await expect(node(page, insideLabel)).toBeVisible();
+  await expect(page.getByTestId('breadcrumb-current')).toHaveText(diagramName);
+  await expect(page.getByPlaceholder('Short descriptive title')).toHaveCount(0);
+  await expect(page.getByTestId('waypoint-dialog')).toHaveCount(0);
+  expect(diagramInUrl(page)).toBe(diagramId);
+
+  // Back up by the breadcrumb: the door is selected, as after Open.
+  await page.getByTestId('breadcrumb-item').click();
+  await expect(node(page, doorLabel)).toBeVisible();
+  await expect(page.locator('.react-flow__node.selected')).toContainText(doorLabel);
+  expect(diagramInUrl(page)).toBeNull();
 });
 
 test('?d= deep-links to a diagram; the breadcrumb is computed from the door; the browser\'s Back goes up', async ({ page, request }) => {
@@ -344,10 +398,13 @@ test('the form makes a door and a new diagram named after it; the card says what
   await expect(page.getByTestId('breadcrumb-current')).toHaveText(label);
   await expect.poll(() => diagramInUrl(page)).toBe(ids.diagram);
 
-  // Up, then edit the door: "Opens a diagram" shows the diagram; None clears the door, the diagram stays.
-  await page.getByTestId('breadcrumb-up').click();
+  // Up by the breadcrumb, then edit the door from its card (a double-click
+  // would descend): "Opens a diagram" shows the diagram; None clears the door, the diagram stays.
+  await page.getByTestId('breadcrumb-item').click();
   await expect(node(page, label)).toBeVisible();
-  await node(page, label).dblclick();
+  const doorCard = await open(page, label);
+  await doorCard.getByTestId('section-more').click();
+  await doorCard.getByRole('button', { name: 'Edit', exact: true }).click();
   await expect(form.getByPlaceholder('Short descriptive title')).toHaveValue(label);
   await expect(form.getByTestId('opens-diagram-value')).toHaveText(label);
   await form.getByTestId('opens-diagram-select').click();
@@ -385,7 +442,7 @@ test('the breadcrumb renames the current diagram in place (Enter saves, Escape c
   await expect.poll(async () => (await data(request)).diagrams.find(d => d.id === diagramId)?.name).toBe(renamed);
 
   // The root too (so "Map" can become "Overview"), with the Save button.
-  await page.getByTestId('breadcrumb-up').click();
+  await page.getByTestId('breadcrumb-item').click();
   await expect(page.getByTestId('breadcrumb-current')).toHaveText('Map');
   await page.getByTestId('breadcrumb-current').click();
   await page.getByTestId('diagram-name-input').fill('Overview');
@@ -486,8 +543,8 @@ test('the Tour: selector lists the current diagram\'s tours only; a tour never c
   await editor.getByRole('button', { name: 'Cancel' }).click();
   await expect(editor).toHaveCount(0);
 
-  // Up ends the tour; the root's selector is back to None.
-  await page.getByTestId('breadcrumb-up').click();
+  // Going up (the breadcrumb's ancestor link) ends the tour; the root's selector is back to None.
+  await page.getByTestId('breadcrumb-item').click();
   await expect(node(page, doorLabel)).toBeVisible();
   await expect(select).toHaveValue('');
   await expect(page.getByTestId('stop-badge')).toHaveCount(0);
@@ -501,7 +558,7 @@ test('Continue in <diagram> from a door stop descends and starts the child\'s on
 
   await page.goto('/');
   await page.getByLabel('Tour:').selectOption({ label: rootTour.name });
-  await page.getByTestId('start-here-arrow').click();
+  await page.locator('[data-start-stop="true"]').click();
   const dialog = page.getByTestId('waypoint-dialog');
   await expect(page.getByRole('dialog', { name: doorLabel })).toBeVisible();
   await expect(page.getByTestId('dialog-stop-count')).toHaveText('Stop 1 of 1');
@@ -518,11 +575,11 @@ test('Continue in <diagram> from a door stop descends and starts the child\'s on
   await expect(page.getByRole('dialog', { name: insideLabel })).toBeVisible();
   await expect(page.getByTestId('dialog-stop-count')).toHaveText('Stop 1 of 1');
   await expect(page.locator('[data-current-stop="true"]')).toContainText(insideLabel);
-  await expect(page.getByTestId('start-here-arrow')).toHaveCount(0);
+  await expect(page.locator('[data-start-stop="true"]')).toHaveCount(0);
 
-  // Up afterwards doesn't resume the parent's tour.
+  // Going up afterwards doesn't resume the parent's tour.
   await page.keyboard.press('Escape');
-  await page.getByTestId('breadcrumb-up').click();
+  await page.getByTestId('breadcrumb-item').click();
   await expect(node(page, doorLabel)).toBeVisible();
   await expect(page.locator('#tour-select')).toHaveValue('');
 
@@ -530,7 +587,7 @@ test('Continue in <diagram> from a door stop descends and starts the child\'s on
   const second = await makeTour(request, diagramId, [{ waypointId: insideId }]);
   await page.reload();
   await page.getByLabel('Tour:').selectOption({ label: rootTour.name });
-  await page.getByTestId('start-here-arrow').click();
+  await page.locator('[data-start-stop="true"]').click();
   await dialog.getByTestId('dialog-continue-in').click();
   await expect(node(page, insideLabel)).toBeVisible();
   await expect(page.locator('#tour-select')).toHaveValue('');

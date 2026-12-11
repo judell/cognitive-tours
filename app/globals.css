@@ -22,3 +22,22 @@ body {
   color: var(--foreground);
   font-family: Arial, Helvetica, sans-serif;
 }
+
+/* The first stop of a tour just selected, before any stop has been opened
+   (Dec 10, minimal-map): a soft amber glow that breathes about every 2 s,
+   so the way in is seen without an arrow. A drop-shadow filter rather than
+   a box-shadow, since Tailwind's ring is the node's box-shadow. Stilled,
+   but kept, for readers who ask for less motion. */
+@keyframes ct-start-pulse {
+  0%, 100% { filter: drop-shadow(0 0 4px rgb(245 158 11 / 0.5)); }
+  50% { filter: drop-shadow(0 0 16px rgb(245 158 11 / 0.95)); }
+}
+.ct-start-pulse {
+  animation: ct-start-pulse 2s ease-in-out infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .ct-start-pulse {
+    animation: none;
+    filter: drop-shadow(0 0 10px rgb(245 158 11 / 0.8));
+  }
+}

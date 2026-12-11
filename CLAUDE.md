@@ -221,7 +221,10 @@ create yourself repair your own cognitive debt. AI is a scaffold, not a substitu
   double-click no longer zooms in; double-clicking empty canvas still 
   does. During a tour, the first click still suspends the tour as 
   before, and Resume tour works after the form closes. Covered by a 
-  Playwright test ✅
+  Playwright test ✅ (Dec 10: a double-click no longer edits. On a door 
+  it descends into the diagram the door opens; on any other waypoint it 
+  does nothing; Edit is under the card's More. See "Double-click 
+  descends; a plain breadcrumb trail".)
 - New waypoint, edge and tour ids get a random ending (Nov 5; 
   `newId()` in CognitiveToursApp.tsx). They were the bare millisecond 
   (`w-${Date.now()}`), so two saves in the same millisecond got the 
@@ -666,7 +669,9 @@ create yourself repair your own cognitive debt. AI is a scaffold, not a substitu
   tour name, "Tour description" and the text, with Close; Escape closes 
   it and never exits the tour (capture phase, as the skills panel), and 
   a click on the backdrop closes it. The description no longer renders 
-  inline; the markdown view's "Tour Description:" is unchanged. The 
+  inline; the markdown view's "Tour Description:" is unchanged. (Dec 10: 
+  on a site with `NEXT_PUBLIC_MINIMAL_MAP=true` the eye is not rendered; 
+  see "A minimal map".) The 
   eye-icon → modal pattern is meant to be reused elsewhere. The Intro's 
   "Step through a tour" still rings the bubble. Covered by 
   `tests/tour-overview.spec.ts` and `tests/tour-bubble.spec.ts` ✅ 
@@ -740,7 +745,9 @@ create yourself repair your own cognitive debt. AI is a scaffold, not a substitu
   (React Flow `NodeToolbar` on stop 1, position left, amber, 
   `data-testid="start-here-arrow"`, `data-start-here="tour-controls"`) 
   is the only control on the map, and it goes once any stop has been 
-  opened in that visit to the tour (`tourVisited`). **A click opens the 
+  opened in that visit to the tour (`tourVisited`). (Dec 10, later: the 
+  arrow is gone; under the same flag stop 1 itself glows, and the fit's 
+  left padding for the arrow went with it; see "A minimal map".) **A click opens the 
   waypoint's card** (`WaypointDialog`: `role="dialog"` labelled by the 
   waypoint's label, `data-testid="waypoint-dialog"`), holding what the 
   panel held: the type chip, label, description and Notes editable in 
@@ -912,12 +919,17 @@ create yourself repair your own cognitive debt. AI is a scaffold, not a substitu
   (`data-testid="door-marker"`, `aria-label="Opens <name>"`; the stop 
   number keeps the top-left), and its card's header gets an amber **Open 
   <diagram name>** button (`dialog-open-diagram`) that descends; a 
-  waypoint that isn't a door has neither. Double-click is still edit. 
+  waypoint that isn't a door has neither. Double-click is still edit 
+  (until later the same day: since `minimal-map` Part A a double-click on 
+  a door descends and on anything else does nothing; see "Double-click 
+  descends; a plain breadcrumb trail"). 
   **The breadcrumb row** (`data-testid="breadcrumb"`, a `nav` labelled 
   "Diagrams") sits in the row above the map where the tour title sits 
   (`tour-header`; the tour's name and its eye icon take the middle of that 
   row during a tour): an **↑ Up** control (`breadcrumb-up`, disabled on 
-  the root) then each diagram's name from the root, `›`-separated, as a 
+  the root; gone since `minimal-map` Part A, later the same day: the 
+  ancestors' names are the way up) then each diagram's name from the 
+  root, `›`-separated, as a 
   button that goes up to it (`breadcrumb-item`), the current diagram last 
   and bold (`breadcrumb-current`, `aria-current="page"`). The row shows 
   when the site has more than one diagram or a tour is running; a 
@@ -1058,6 +1070,50 @@ create yourself repair your own cognitive debt. AI is a scaffold, not a substitu
   not the whole row, leaves on None, since the row holds the breadcrumb 
   whenever the site has other diagrams) ✅
 
+- **Double-click descends; a plain breadcrumb trail** (Dec 10, 
+  `minimal-map` Part A, built in its own worktree alongside Parts B and C 
+  under one authorization; `WaypointGraph.tsx`, `CognitiveToursApp.tsx`). 
+  Since Nov 4 a double-click on a waypoint opened the edit form. Jon, 
+  Dec 10, on a screenshot of the form opened on New project: "I don't 
+  want double clicking new podcast to open an edit waypoint dialogue... 
+  when I double click on Make screencast, I should open into that 
+  subtree... with the option to go back up. Let's just do that much." 
+  **A double-click on a door descends** into the diagram it opens, 
+  exactly as the card's **Open** does: the graph's `onNodeDoubleClick` 
+  calls the app's `descendThrough` (the prop is now `onDescendThrough`, 
+  was `onEditWaypoint`; `editWaypointById` is gone), the one function 
+  behind Open, so the URL (`?d=`), the breadcrumb path, the fit on entry 
+  and the door selected on the way back up are the same. **A double-click 
+  on any other waypoint does nothing:** no edit form, and no card either, 
+  because the 250 ms single-click grace is unchanged (a single click 
+  opens the card; a double-click cancels it; `descendThrough` already 
+  returned for a waypoint with no `opensDiagramId`). **Edit** stays under 
+  the card's **More**; in-place editing is unchanged. **Going up is a 
+  bog-standard breadcrumb trail** (Jon: "I don't want an up arrow. I want 
+  a bog-standard breadcrumb trail"): the **↑ Up** control 
+  (`breadcrumb-up`, and the `ArrowUp` import) is gone; the row reads 
+  `Overview › Podcast`, each ancestor a blue, link-styled button that 
+  goes to it (`breadcrumb-item`, title "Go to <name>"), the current 
+  diagram last in bold and not a link (`breadcrumb-current`, still a 
+  `span` with `aria-current="page"`); on the root the row is its one name. 
+  The browser's Back still goes up. The `nav` (`breadcrumb`) and the three 
+  testids are unchanged, so `DiagramMenu`'s portal and its click-to-rename 
+  on `breadcrumb-current` work as before, and the row still shows only 
+  with more than one diagram or a tour running. Unchanged: data, API, the 
+  door marker, the card's door row and Continue in, `?d=`, the 
+  single-click grace. Covered by `tests/diagrams.spec.ts` ("double-click 
+  on a door descends; on any other waypoint it does nothing", with a 
+  person-style double-click as in basic.spec; every former Up click is 
+  now the ancestor's `breadcrumb-item`; the door-from-the-form test 
+  reaches Edit through the card's More, since a double-click on a door 
+  would descend) and `tests/basic.spec.ts` ("double-click on a waypoint 
+  without a door does nothing; Edit is under More", replacing the Nov 4 
+  test; the no-zoom check stays). **Left for the merge, outside this 
+  part's files:** `tests/waypoint-dialog.spec.ts` ("A double-click still 
+  opens the edit form", the first dialog test) and `tests/new-halo.spec.ts` 
+  (the halo test's `waypoint.dblclick()`) still double-click to open the 
+  form and need the card's More → Edit instead ✅
+
 - **"New to you only" in the filter panel** (Nov 10; `TourBar.tsx`). 
   A checkbox at the top of the panel, "New to you only (N)", shows 
   only the waypoints with a red halo (new to this browser and not yet 
@@ -1184,6 +1240,69 @@ create yourself repair your own cognitive debt. AI is a scaffold, not a substitu
   (`cognitive-tours:start-here-seen`) keep their names, so nobody who 
   dismissed it sees it again; older entries in this file still say 
   "Start here". Covered by `tests/start-here.spec.ts` ✅
+
+- **A minimal map: the first stop glows, and a setting strips the 
+  chrome** (Dec 10; `minimal-map` Parts B and C; `WaypointGraph.tsx`, 
+  `CognitiveToursApp.tsx`, `StartHere.tsx`, `app/lib/project.ts`, 
+  `app/globals.css`). Jon, Dec 10, on the Studio tree: "Get rid of 
+  start here, it's horrible. Just make the start card highlighted in 
+  some way. Also remove search and add waypoint. And remove the icon 
+  that opens the tour description. I want to strip this down so we are 
+  maximizing the diagram. And we'll weave other things back in as we 
+  go." **Every site:** the Start here arrow (`start-here-arrow`, the 
+  `NodeToolbar` on stop 1) is gone, and with it the whole-tour fit's 
+  left padding for it (back to 5 %). Under the same flag (`tourVisited` 
+  in the app, now `highlightStartStop` as a prop) stop 1 of a tour just 
+  selected, before any stop has been opened in that visit, carries a 
+  heavier amber ring (`ring-4`) and a soft amber glow that breathes 
+  about every 2 s (`ct-start-pulse` in `globals.css`: a `drop-shadow` 
+  filter, since Tailwind's ring is the node's box-shadow; stilled, but 
+  kept, under `prefers-reduced-motion`), its numbered badge as before, 
+  `data-start-stop="true"` and `data-start-here="tour-controls"`, so 
+  the Intro's "Step through a tour" step rings the stop ("The first 
+  stop glows: click it to open it"). Once any stop is opened the glow 
+  goes and the usual marks remain; selecting another tour glows its 
+  stop 1 afresh. Clicking the stop is the way in, as clicking any 
+  waypoint has been since the card. **A per-site setting,** 
+  `NEXT_PUBLIC_MINIMAL_MAP=true` (`MINIMAL_MAP` in `project.ts`, read 
+  like `OPEN_ON_TOUR`; anything else is off): the black header row 
+  holds only the words **Cognitive Tours** (no tagline, Project pill or 
+  site notice; `TourBar` with its pills, the Intro and the Claude Code 
+  skills button are not rendered, so the Intro never opens and their 
+  Escape handlers are never installed), and the canvas's **+ Add 
+  Waypoint** and **Search…** box and the tour header's eye button 
+  (`tour-description-button`) are not rendered; the breadcrumb row and 
+  the tour title line stay, since they are the navigation. The 
+  placement rule already read the controls through a nullable ref and 
+  the search spotlight stays idle with no box, so nothing assumes they 
+  exist. What it implies: with no **Tour:** selector the only tour a 
+  diagram shows is the one the open-on-tour launch picks 
+  (`NEXT_PUBLIC_START_HERE_TOUR` if on that diagram, else its first), 
+  with no switching, filtering, editing, export or Markdown view from 
+  the UI, and no way to create a waypoint from the UI (the skills and 
+  the API still can); the tour description is then readable nowhere but 
+  the data. A setting rather than a removal, so the owner's site, the 
+  demo, the sandboxes, the team sites and the suite (five tests select 
+  through the search box, two create through the button) look as 
+  before; the alternative, removing the three controls outright, was 
+  offered in the draft and not taken. Off-state covered by the suite 
+  (`tests/tour-dialog.spec.ts` and `tests/tour-overview.spec.ts`: the 
+  glow, its going once a stop is opened, the eye and the controls 
+  present with the setting off; every former wait for the arrow is now 
+  a wait for `[data-start-stop="true"]`); the on-state has no 
+  Playwright test, since the suite's single `.env.test` can't set it; 
+  it was checked in a headless browser against a scratch copy with both 
+  settings on (title-only header with no buttons, no arrow, stop 1 
+  glowing as stop 1 of the first tour, no search, no Add Waypoint, no 
+  eye, no page errors; a click opens Stop 1 of N and the glow goes). 
+  **The whole diagram is fitted** on a minimal map, at launch and on 
+  every tour selection and diagram entry (Jon, Dec 10: "make the diagram 
+  fit at launch"): the fit in `WaypointGraph.tsx` takes every waypoint 
+  of the diagram with the plain 8 % padding when `MINIMAL_MAP` is on, 
+  since a tour's stops may be only part of the diagram (Podcast's models 
+  are no stop); with the setting off a tour still fits its stops as 
+  since Dec 9. Checked headless on this instance: all 11 Overview 
+  waypoints inside the canvas at launch, stop 1 glowing ✅
 
 ### What is NOT yet built
 - File content preview in detail panel
@@ -1415,6 +1534,13 @@ create yourself repair your own cognitive debt. AI is a scaffold, not a substitu
   the page lands on) instead of with no tour selected; unset on every 
   site (Jon's Bram Studio instance sets it in its 
   local `.env`). See "A site can open on a tour" in What is built. 
+  A fifth, `NEXT_PUBLIC_MINIMAL_MAP=true` (Dec 10; `MINIMAL_MAP` in 
+  `app/lib/project.ts`), strips the chrome so the diagram has the 
+  screen: the header row is the words "Cognitive Tours" alone, and the 
+  canvas's + Add Waypoint, the Search box and the tour header's eye are 
+  not rendered; meant together with the fourth, since there is then no 
+  selector to pick a tour; unset on every site (Jon's instance sets it 
+  in its local `.env`). See "A minimal map" in What is built. 
   **The main demo resets itself every hour, on the hour** (nightly from 
   Nov 4, hourly since Nov 7 because visitors from the paper and LinkedIn 
   rearranged it during the day; only that one, by the user's choice): a 
