@@ -1171,6 +1171,31 @@ export default function CognitiveToursApp() {
     [waypoints, clearErrorAfterDelay],
   );
 
+  // The card's Opens a diagram line (minimal map): the same path the form
+  // save takes. A new diagram is created first, then the waypoint saved with
+  // its door; if the diagram can't be created the door stays as it was and
+  // the red banner says so. None clears the door and keeps the diagram.
+  const setOpensDiagram = useCallback(
+    (id: string, choice: string | null | { newName: string }) => {
+      const w = waypoints.find(x => x.id === id);
+      if (!w) return;
+      if (choice === null || typeof choice === 'string') {
+        updateWaypoint(id, { opensDiagramId: choice });
+        return;
+      }
+      void (async () => {
+        const diagram = await createDiagram(choice.newName);
+        if (diagram) {
+          updateWaypoint(id, { opensDiagramId: diagram.id });
+          return;
+        }
+        setErrorMessage(`The diagram "${choice.newName}" couldn't be created.`);
+        clearErrorAfterDelay();
+      })();
+    },
+    [waypoints, updateWaypoint, createDiagram, clearErrorAfterDelay],
+  );
+
   // T021 — cascade: waypoint + its edges + tour membership
   const deleteWaypoint = useCallback(
     (id: string) => {
@@ -2442,6 +2467,10 @@ export default function CognitiveToursApp() {
                   showOnCandidates={isFrameSelected ? [] : showOnCandidates}
                   onShowOn={diagramId => showOnDiagram([selectedWaypoint!.id], diagramId)}
                   appearsHere={!isFrameSelected && appearingIds.has(selectedWaypoint!.id)}
+                  diagramChoices={diagrams.map(d => ({ id: d.id, name: d.name }))}
+                  homeDiagramId={diagramOf(selectedWaypoint!)}
+                  isFrame={isFrameSelected}
+                  onSetOpens={choice => setOpensDiagram(selectedWaypoint!.id, choice)}
                   onRemoveAppearance={removeAppearance}
                 />
               )}

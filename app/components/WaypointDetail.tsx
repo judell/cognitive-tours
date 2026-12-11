@@ -2,7 +2,8 @@
 
 import { useEffect, useState, type ReactNode } from 'react';
 import { ChevronRight } from 'lucide-react';
-import type { Waypoint } from '@/app/lib/types';
+import type { Waypoint, WaypointType } from '@/app/lib/types';
+import { WAYPOINT_TYPES } from '@/app/lib/types';
 import { WAYPOINT_COLORS } from '@/app/lib/waypoint-colors';
 import { WaypointTypeIcon } from '@/app/lib/waypoint-icons';
 import { useCodeFolder, vscodeLink } from '@/app/lib/code-folder';
@@ -19,7 +20,7 @@ interface WaypointDetailProps {
    */
   narrative?: string;
   /** Saves one field edited in place (label, description or notes). */
-  onSaveField?: (id: string, data: { label?: string; description?: string; notes?: string }) => void;
+  onSaveField?: (id: string, data: { label?: string; description?: string; notes?: string; type?: WaypointType }) => void;
   /** Clicking into the description clears the red "new" halo, as in the form. */
   onDescriptionFocus?: (id: string) => void;
   /**
@@ -49,6 +50,16 @@ interface WaypointDetailProps {
   /** It only appears on the diagram shown: Delete becomes Remove from this diagram. */
   appearsHere?: boolean;
   onRemoveAppearance?: (id: string) => void;
+  /**
+   * Minimal map only: the card's Opens a diagram line. The site's diagrams,
+   * the waypoint's home diagram (never offered), whether it is the frame box
+   * (reads "Opens: this diagram", fixed) and the save: a diagram id, null
+   * for None, or a new diagram's name.
+   */
+  diagramChoices?: { id: string; name: string }[];
+  homeDiagramId?: string;
+  isFrame?: boolean;
+  onSetOpens?: (choice: string | null | { newName: string }) => void;
 }
 
 /** An in-place edit in the dialog: whether it has unsaved text, and how to save it. */
@@ -173,7 +184,15 @@ export default function WaypointDetail({
   onShowOn,
   appearsHere = false,
   onRemoveAppearance,
+  diagramChoices = [],
+  homeDiagramId,
+  isFrame = false,
+  onSetOpens,
 }: WaypointDetailProps) {
+  // Opens a diagram's inline list, and its "New diagram…" name box.
+  const [opensOpen, setOpensOpen] = useState(false);
+  const [newDiagramOpen, setNewDiagramOpen] = useState(false);
+  const [newDiagramName, setNewDiagramName] = useState('');
   const [copied, setCopied] = useState(false);
   // Show on another diagram…'s inline list of choices.
   const [showOnOpen, setShowOnOpen] = useState(false);
@@ -370,12 +389,14 @@ export default function WaypointDetail({
           </>
         )}
         <div className="flex gap-2">
-          <button
-            onClick={() => onEdit(waypoint)}
-            className="flex-1 px-3 py-1.5 text-sm border border-gray-300 rounded-lg hover:bg-gray-50"
-          >
-            Edit
-          </button>
+          {!MINIMAL_MAP && (
+            <button
+              onClick={() => onEdit(waypoint)}
+              className="flex-1 px-3 py-1.5 text-sm border border-gray-300 rounded-lg hover:bg-gray-50"
+            >
+              Edit
+            </button>
+          )}
           {appearsHere && onRemoveAppearance ? (
             // It lives on another diagram: this drops it from this one only.
             <button
@@ -397,6 +418,105 @@ export default function WaypointDetail({
     </>
   );
 
+  // Opens a diagram (minimal map): "Opens: <name>" or "Opens: none", a button
+  // that drops down None, each diagram but the home one, and New diagram….
+  const opensName = diagramChoices.find(d => d.id === waypoint.opensDiagramId)?.name;
+  const closeOpens = () => {
+    setOpensOpen(false);
+    setNewDiagramOpen(false);
+  };
+  const createNewDiagram = () => {
+    const name = newDiagramName.trim();
+    if (!name) return;
+    closeOpens();
+    onSetOpens?.({ newName: name });
+  };
+  const opensLine = !MINIMAL_MAP ? null : isFrame ? (
+    <div data-testid="card-opens-frame" className="border-t border-gray-100 pt-2 text-sm text-gray-600">
+      Opens: this diagram
+    </div>
+  ) : onSetOpens ? (
+    <div className="border-t border-gray-100 pt-2 flex flex-col gap-1.5">
+      <button
+        type="button"
+        data-testid="card-opens-diagram"
+        aria-expanded={opensOpen}
+        aria-haspopup="listbox"
+        onClick={() => (opensOpen ? closeOpens() : setOpensOpen(true))}
+        className="self-start flex items-center gap-1 px-2 py-0.5 -ml-1 rounded text-sm text-gray-700 hover:bg-gray-50"
+      >
+        Opens: {opensName ?? 'none'}
+        <ChevronRight size={14} aria-hidden className={`transition-transform ${opensOpen ? 'rotate-90' : ''}`} />
+      </button>
+      {opensOpen && (
+        <div data-testid="card-opens-list" role="listbox" aria-label="Opens a diagram" className="flex flex-col gap-0.5 rounded-lg border border-gray-200 p-1">
+          <button
+            role="option"
+            aria-selected={!waypoint.opensDiagramId}
+            onClick={() => { closeOpens(); onSetOpens(null); }}
+            className="w-full text-left px-2 py-1 text-sm rounded hover:bg-gray-100"
+          >
+            None
+          </button>
+          {diagramChoices
+            .filter(d => d.id !== homeDiagramId)
+            .map(d => (
+              <button
+                key={d.id}
+                role="option"
+                aria-selected={d.id === waypoint.opensDiagramId}
+                data-diagram-id={d.id}
+                onClick={() => { closeOpens(); onSetOpens(d.id); }}
+                className="w-full text-left px-2 py-1 text-sm rounded hover:bg-gray-100 truncate"
+                title={d.name}
+              >
+                {d.name}
+              </button>
+            ))}
+          <button
+            role="option"
+            aria-selected={false}
+            onClick={() => { setNewDiagramName(waypoint.label); setNewDiagramOpen(true); }}
+            className="w-full text-left px-2 py-1 text-sm rounded hover:bg-gray-100"
+          >
+            New diagram…
+          </button>
+          {newDiagramOpen && (
+            <div className="flex items-center gap-2 px-1 pb-1">
+              <input
+                type="text"
+                aria-label="New diagram name"
+                data-testid="card-opens-new-name"
+                autoFocus
+                value={newDiagramName}
+                onChange={e => setNewDiagramName(e.target.value)}
+                onKeyDown={e => {
+                  if (e.key === 'Escape') {
+                    // Cancels the name only; reaches no other listener, so it
+                    // never closes the card or leaves a tour.
+                    e.stopPropagation();
+                    e.nativeEvent.stopImmediatePropagation();
+                    setNewDiagramOpen(false);
+                  }
+                  if (e.key === 'Enter') { e.preventDefault(); createNewDiagram(); }
+                }}
+                className="flex-1 min-w-0 border border-blue-300 rounded px-2 py-1 text-sm focus:outline-none focus:ring-2 focus:ring-blue-400"
+              />
+              <button
+                data-testid="card-opens-create"
+                onClick={createNewDiagram}
+                disabled={!newDiagramName.trim()}
+                className="px-3 py-1 text-sm font-medium text-white bg-blue-600 rounded hover:bg-blue-700 disabled:opacity-40"
+              >
+                Create
+              </button>
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  ) : null;
+
   // A full https:// file path links straight to that page; no setup needed.
   const isLink = !!waypoint.filePath && isLinkPath(waypoint.filePath);
   const webLink = waypoint.filePath ? githubFileLink(repoUrl, waypoint.filePath) : null;
@@ -405,7 +525,22 @@ export default function WaypointDetail({
     <div data-testid="about-this-waypoint" className="p-4 flex flex-col gap-3">
         <span className={`inline-flex items-center gap-1 self-start px-2 py-0.5 rounded text-sm font-medium border ${colorClass}`}>
           <WaypointTypeIcon type={waypoint.type} size={14} />
-          {waypoint.type}
+          {MINIMAL_MAP && onSaveField ? (
+            // A compact select in the chip's colours: the type changes at once.
+            <select
+              data-testid="card-type"
+              aria-label="Type"
+              value={waypoint.type}
+              onChange={e => onSaveField(waypoint.id, { type: e.target.value as WaypointType })}
+              className="bg-transparent font-medium cursor-pointer focus:outline-none"
+            >
+              {WAYPOINT_TYPES.map(t => (
+                <option key={t} value={t} className="text-gray-900 bg-white">{t}</option>
+              ))}
+            </select>
+          ) : (
+            waypoint.type
+          )}
         </span>
         {/* The card is labelled by this (WaypointDialog's aria-labelledby). A
             click edits the title in place (Dec 10, feature-diagrams: "make
@@ -548,7 +683,10 @@ export default function WaypointDetail({
             this and keep the buttons top-level"): no More and no file links,
             the buttons sit under the Description. */}
         {MINIMAL_MAP ? (
-          <div className="space-y-2">{actionButtons}</div>
+          <>
+            {opensLine}
+            <div className="space-y-2">{actionButtons}</div>
+          </>
         ) : (
         /* File links, Edit and Delete: optional, so folded until wanted. */
         <Section section="more" title="More" open={sections.open.more} onToggle={() => sections.toggle('more')}>

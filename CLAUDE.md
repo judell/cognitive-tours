@@ -2029,6 +2029,26 @@ create yourself repair your own cognitive debt. AI is a scaffold, not a substitu
   `tests/diagrams.spec.ts` ("a new link can be drawn to the frame box, and 
   a link's end dragged onto it") ✅
 
+- **On a minimal map the card is the editor** (Dec 11, 
+  `card-edits-on-surface`; `WaypointDetail.tsx`, `CognitiveToursApp.tsx`, 
+  `WaypointForm.tsx`). Jon, on the Edit Waypoint form: "let's not need a 
+  drilldown to edit, put the critical things right on the surface get rid 
+  of notes and linked artifacts for now, just title, description, show on 
+  another, open on." **Under `MINIMAL_MAP` only:** the card has no **Edit** 
+  button; the title and description edit in place as before; the type 
+  chip is a small select (`card-type`, saved at once; not on Jon's list, 
+  added because without the form nothing else could change a type); a new 
+  line **Opens: <diagram> / none** (`card-opens-diagram`) drops down 
+  *None*, the other diagrams and *New diagram…* with a name box 
+  (`card-opens-list`, `card-opens-new-name`, `card-opens-create`), saving 
+  at once through the form's path (`createDiagram`, then `updateWaypoint`); 
+  on the frame box it reads "Opens: this diagram" and isn't editable. Show 
+  on another diagram, Add/Remove from tour and Delete stay. The New 
+  waypoint form hides Notes and Linked artifact (their data passes through 
+  untouched). With the setting off the card and form are unchanged. The 
+  on-state has no Playwright test (the suite's `.env.test` can't set it); 
+  it was checked headless against a scratch copy with the setting on ✅
+
 ### What is NOT yet built
 - File content preview in detail panel
 - AI-guided waypoint creation

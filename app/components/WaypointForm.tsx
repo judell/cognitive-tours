@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react';
 import { ChevronDown } from 'lucide-react';
 import type { Diagram, Waypoint, WaypointType } from '@/app/lib/types';
 import { WAYPOINT_TYPES } from '@/app/lib/types';
+import { MINIMAL_MAP } from '@/app/lib/project';
 
 /**
  * What the form saves (Dec 10, doors-and-tours-per-diagram): the waypoint's
@@ -136,6 +137,7 @@ export default function WaypointForm({
           />
         </div>
 
+        {!MINIMAL_MAP && (<>
         <div className="flex flex-col gap-1.5">
           <label className="text-sm font-medium">Notes <span className="text-gray-400 font-normal">(optional)</span></label>
           <textarea
@@ -156,6 +158,7 @@ export default function WaypointForm({
             placeholder="e.g. src/components/MyComponent.tsx, or a full https:// link"
           />
         </div>
+        </>)}
 
         {/* A door (Dec 10): the diagram this waypoint opens. None, any other
             diagram of the site, or a new one named after the title; clearing
