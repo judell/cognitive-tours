@@ -1851,7 +1851,9 @@ create yourself repair your own cognitive debt. AI is a scaffold, not a substitu
   site; no schema or API change. Covered by `tests/diagrams.spec.ts` ✅
 
 - **Links that leave a diagram are chips, not stubs** (Dec 11, 
-  `diagrams-menu`; `WaypointGraph.tsx`, `CognitiveToursApp.tsx`). Jon, 
+  `diagrams-menu`; **superseded later on Dec 11**: the chips, their lists, 
+  Go and the arrival glow are gone; see "No chips: a link is drawn where 
+  both its ends are"; `WaypointGraph.tsx`, `CognitiveToursApp.tsx`). Jon, 
   on an 11-box diagram with 8 cross links drawn as stubs: "These cross 
   diagram jump points are illegible" (faint dimmed labels overlapping, 
   every line crossing the diagram to a row of stubs at the bottom). Now 
@@ -1959,9 +1961,8 @@ create yourself repair your own cognitive debt. AI is a scaffold, not a substitu
   (`diagramsOn` in `db-mappers.ts`). Links may join two waypoints that 
   share a diagram (`linkAcrossDiagrams`), a stop may be any waypoint on the 
   tour's diagram (`stopOffDiagram`), and a diagram draws every link with 
-  both ends on it; chips remain only for links whose other end is on 
-  neither side (named after its home diagram; the door exception 
-  unchanged). **On the map** an appearing waypoint draws exactly like one 
+  both ends on it; chips remained only for links whose other end is on 
+  neither side, until later the same day, when they went (see "No chips"). **On the map** an appearing waypoint draws exactly like one 
   that lives there (`data-appears-here="true"`, no visual mark); filters, 
   search, batch selection, make-room and tours include it; a drag saves 
   the appearance's position (`PUT /api/appearances/…`), never the home 
@@ -1998,6 +1999,23 @@ create yourself repair your own cognitive debt. AI is a scaffold, not a substitu
   (drawn with a real line and no chip, a drag leaves home alone, a title 
   edit shows at home, Also on travels, Remove from this diagram, Show on 
   from the card, delete and undo) ✅
+
+- **No chips: a link is drawn where both its ends are** (Dec 11, 
+  `remove-link-chips`; `WaypointGraph.tsx`, `CognitiveToursApp.tsx`). Jon, 
+  on "↗ Alignment · 1" under a waypoint: "get rid of the chip-style 
+  links". Once a waypoint could appear on several diagrams 
+  (`waypoint-on-several-diagrams`), the chip was a second, lossier way to 
+  reach a link's other end. Now a link whose other end is not on the 
+  diagram shown (not home there, not appearing there, not its frame box) 
+  is simply not drawn there; it stays in the data and is drawn on any 
+  diagram that has both ends. To see it on a diagram, **Show on…** its 
+  other end there. Gone: `external-chip` and its list (`external-chip-list`, 
+  `external-link-row`, `external-go`), the list's placement, the arrival 
+  glow and auto-opened list (`data-arrived`, `data-followed`), the 
+  `externalLinks` and `arrival` props and state. The card's **Also on** 
+  (travel with the waypoint selected) stays. ADR 009 rule 3 is marked 
+  replaced. Covered by `tests/diagrams.spec.ts` (a link out of a diagram 
+  is drawn on neither side, no chip; the arrival test removed) ✅
 
 ### What is NOT yet built
 - File content preview in detail panel

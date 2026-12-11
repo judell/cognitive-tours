@@ -1,7 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { createPortal } from 'react-dom';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ReactFlow,
   ReactFlowProvider,
@@ -51,33 +50,9 @@ type WaypointNodeData = {
    * double-click goes up.
    */
   isFrame?: boolean;
-  /** Its links to waypoints on other diagrams, by diagram: one boundary chip each (Dec 11, diagrams-menu). */
-  externalGroups?: ExternalLinkGroup[];
-  /** A chip's click: open (or close) its list of links, anchored to the chip. */
-  onToggleExternal?: (waypointId: string, diagramId: string, chip: HTMLElement) => void;
-  /** The diagram whose chip's list is open on this waypoint, if any. */
-  openExternalDiagramId?: string | null;
-  /** Just arrived at by Go in a chip's list (Dec 11): a breathing glow for about 4 s. */
-  isArrived?: boolean;
   /** Lives on another diagram and appears on this one (Dec 11); drawn the same. */
   appearsHere?: boolean;
 };
-
-/** A link from a waypoint here to one on another diagram (Dec 11, diagrams-menu). */
-export type ExternalLink = {
-  edgeId: string;
-  label: string;
-  /** This waypoint is the link's source. */
-  outgoing: boolean;
-  otherId: string;
-  otherLabel: string;
-};
-/** One waypoint's links to one other diagram: a boundary chip. */
-export type ExternalLinkGroup = { diagramId: string; diagramName: string; links: ExternalLink[] };
-/** The link a Go followed, and the diagram it was followed from. */
-export type ExternalVia = { edgeId: string; fromDiagramId: string };
-/** Where Go landed: the waypoint, the link followed and the diagram left. */
-export type Arrival = { waypointId: string } & ExternalVia;
 
 /**
  * A waypoint's twelve attachment points: three per side, at 20%, 50% and
@@ -138,8 +113,6 @@ const BRIDGE_COLOR = '#d97706';
 const STOP_COLOR = '#f59e0b';
 // Where the frame box sits: its top this far above the topmost waypoint.
 const FRAME_GAP = 160;
-// A boundary chip's list cuts the other waypoint's label here (full text in its title).
-const EXTERNAL_LABEL_MAX = 60;
 // Margin kept around a stop when a step pans the whole-tour view.
 const STEP_MARGIN = 16;
 // How long a click on a waypoint waits for a second one before opening the
@@ -173,7 +146,6 @@ function WaypointNode({ data, selected }: NodeProps & { data: WaypointNodeData }
       data-tour-stop={isStop ? String(data.stopNumber) : undefined}
       data-last-read={data.isLastRead ? 'true' : undefined}
       data-start-stop={data.isStartStop ? 'true' : undefined}
-      data-arrived={data.isArrived ? 'true' : undefined}
       data-appears-here={data.appearsHere ? 'true' : undefined}
       data-testid={data.isFrame ? 'frame-box' : undefined}
       data-frame-box={data.isFrame ? 'true' : undefined}
@@ -198,10 +170,6 @@ function WaypointNode({ data, selected }: NodeProps & { data: WaypointNodeData }
       className={`nopan px-3 py-2 rounded-lg ${data.isFrame ? 'border-[3px] !border-slate-700' : 'border-2'} transition-transform text-sm font-medium max-w-[180px] shadow-sm ${colorClass} ${
         data.isActiveTourStep || data.isCurrentMatch
           ? 'scale-[1.2] ring-[6px] ring-offset-2 ring-blue-500 shadow-xl shadow-blue-500/60'
-          : data.isArrived
-            // Just arrived at by Go (Dec 11): the start stop's breathing glow,
-            // so the eye finds it after the jump; then the selected ring.
-            ? 'ring-4 ring-offset-1 ring-amber-500 ct-start-pulse'
           : data.isNew
             // Red "new" halo: added since this browser last looked (app/lib/seen.ts).
             ? 'ring-2 ring-offset-2 ring-red-400 shadow-md shadow-red-400/40'
@@ -237,33 +205,6 @@ function WaypointNode({ data, selected }: NodeProps & { data: WaypointNodeData }
           went Dec 10, feature-diagrams: "get rid of orange/white arrows"); a door
           is told by what a double-click does, and by the frame box inside. */}
       <div className="leading-tight">{data.waypoint.label}</div>
-      {data.externalGroups && data.externalGroups.length > 0 && (
-        // Boundary chips (Dec 11, diagrams-menu): one per other diagram this
-        // waypoint links to, on its bottom edge, with the link count. No line
-        // leaves the diagram; a click lists the links, each with Go.
-        <div className="absolute -bottom-3 right-2 flex gap-1">
-          {data.externalGroups.map(g => (
-            <button
-              key={g.diagramId}
-              type="button"
-              data-testid="external-chip"
-              data-diagram-id={g.diagramId}
-              title={`Links to ${g.diagramName}`}
-              aria-expanded={data.openExternalDiagramId === g.diagramId}
-              className="nodrag nopan px-1.5 py-px rounded-full bg-white border border-slate-400 text-slate-700 text-[10px] font-normal leading-tight whitespace-nowrap shadow-sm hover:bg-slate-50"
-              onPointerDown={e => e.stopPropagation()}
-              onMouseDown={e => e.stopPropagation()}
-              onDoubleClick={e => e.stopPropagation()}
-              onClick={e => {
-                e.stopPropagation();
-                data.onToggleExternal?.(data.waypoint.id, g.diagramId, e.currentTarget);
-              }}
-            >
-              ↗ {g.diagramName} · {g.links.length}
-            </button>
-          ))}
-        </div>
-      )}
       {HANDLE_SPOTS.map(h => (
         <Handle key={h.id} type="source" id={h.id} position={h.position} style={h.style} className={HANDLE_CLASS} />
       ))}
@@ -363,7 +304,7 @@ interface WaypointGraphProps {
   waypoints: Waypoint[];
   /**
    * The links to draw: both ends in `waypoints`, or one end there and the
-   * other the frame box. Links that leave the diagram are `externalLinks`.
+   * other the frame box.
    */
   edges: WaypointEdge[];
   /**
@@ -373,19 +314,6 @@ interface WaypointGraphProps {
    * on the root, which nothing opens.
    */
   frameWaypoint?: Waypoint | null;
-  /** Per waypoint here, its links to waypoints on other diagrams, by diagram: drawn as boundary chips, not lines. */
-  externalLinks?: Map<string, ExternalLinkGroup[]>;
-  /**
-   * Go in a boundary chip's list: go to that waypoint's diagram with it
-   * selected. `via` names the link followed and the diagram left.
-   */
-  onTravelTo?: (waypointId: string, via?: ExternalVia) => void;
-  /**
-   * Set when this diagram was reached by Go (Dec 11): the waypoint glows for
-   * about 4 s and, once the fit settles, its chip for the diagram left opens
-   * with the followed link highlighted. Once per arrival.
-   */
-  arrival?: Arrival | null;
   selectedWaypointId: string | null;
   activeTourWaypointIds: string[];
   /**
@@ -524,7 +452,6 @@ const NEW_NODE_HEIGHT = 60;
 const NEW_NODE_MARGIN = 16;
 
 const NO_DIAGRAM_TREE: { id: string; name: string; depth: number }[] = [];
-const NO_EXTERNALS = new Map<string, ExternalLinkGroup[]>();
 const NO_TOURS: Tour[] = [];
 const NO_IDS = new Set<string>();
 
@@ -538,9 +465,6 @@ function Graph({
   waypoints,
   edges,
   frameWaypoint = null,
-  externalLinks = NO_EXTERNALS,
-  onTravelTo,
-  arrival = null,
   selectedWaypointId,
   activeTourWaypointIds,
   onSelectWaypoint,
@@ -721,111 +645,6 @@ function Graph({
 
   const frameId = frameWaypoint?.id ?? null;
 
-  // The boundary chips' list (Dec 11, diagrams-menu): one open at a time,
-  // keyed by waypoint and diagram, placed under its chip in the window's
-  // coordinates (a portal, so it reads at any zoom and sits above the nodes).
-  const [openExternal, setOpenExternal] = useState<{ waypointId: string; diagramId: string; left: number; chipTop: number; chipBottom: number; followedEdgeId?: string } | null>(null);
-  // Where the list goes once it has a size: below the chip if it fits, else
-  // above if there is more room there; never past the window's edges, and
-  // scrolling inside when even the larger side is too short.
-  const [externalPlace, setExternalPlace] = useState<{ left: number; top: number; maxHeight: number } | null>(null);
-  const externalListRef = useRef<HTMLDivElement>(null);
-  const onToggleExternal = useCallback((waypointId: string, diagramId: string, chip: HTMLElement) => {
-    const r = chip.getBoundingClientRect();
-    setOpenExternal(prev =>
-      prev && prev.waypointId === waypointId && prev.diagramId === diagramId
-        ? null
-        : { waypointId, diagramId, left: r.left, chipTop: r.top, chipBottom: r.bottom },
-    );
-  }, []);
-  useLayoutEffect(() => {
-    if (!openExternal) { setExternalPlace(null); return; }
-    const el = externalListRef.current;
-    if (!el) return;
-    const margin = 8, gap = 4;
-    const vw = window.innerWidth, vh = window.innerHeight;
-    const natural = el.scrollHeight;
-    const below = vh - openExternal.chipBottom - gap - margin;
-    const above = openExternal.chipTop - gap - margin;
-    const useBelow = natural <= below || below >= above;
-    const maxHeight = Math.max(80, useBelow ? below : above);
-    const height = Math.min(natural, maxHeight);
-    const top = useBelow ? openExternal.chipBottom + gap : openExternal.chipTop - gap - height;
-    const left = Math.max(margin, Math.min(openExternal.left, vw - el.offsetWidth - margin));
-    setExternalPlace({ left, top, maxHeight });
-  }, [openExternal]);
-  // Arrival by Go (Dec 11; Jon: "the destinations don't look anything like
-  // what the source links describe"): the waypoint glows for about 4 s, and
-  // once the diagram's fit has settled (two frames and a 400 ms animation)
-  // its chip for the diagram left opens on its own, the followed link
-  // highlighted. Once per arrival; nothing if that chip isn't there
-  // (filtered out). The graph remounts per diagram, so this runs on entry.
-  // The glow is derived: on until its timer marks this arrival done.
-  const [glowDone, setGlowDone] = useState<Arrival | null>(null);
-  const arrivedId = arrival && glowDone !== arrival ? arrival.waypointId : null;
-  // Keyed on the arrival object, which the app makes once per Go.
-  useEffect(() => {
-    if (!arrival) return;
-    const glow = window.setTimeout(() => setGlowDone(arrival), 4000);
-    let tries = 0;
-    let open = 0;
-    const tryOpen = () => {
-      const chip = document.querySelector<HTMLElement>(
-        `.react-flow__node[data-id="${CSS.escape(arrival.waypointId)}"] [data-testid="external-chip"][data-diagram-id="${CSS.escape(arrival.fromDiagramId)}"]`,
-      );
-      if (!chip) {
-        if (++tries < 6) open = window.setTimeout(tryOpen, 200);
-        return;
-      }
-      const r = chip.getBoundingClientRect();
-      setOpenExternal({
-        waypointId: arrival.waypointId,
-        diagramId: arrival.fromDiagramId,
-        left: r.left,
-        chipTop: r.top,
-        chipBottom: r.bottom,
-        followedEdgeId: arrival.edgeId,
-      });
-    };
-    open = window.setTimeout(tryOpen, 650);
-    return () => {
-      window.clearTimeout(glow);
-      window.clearTimeout(open);
-    };
-  }, [arrival]);
-  const openExternalGroup = openExternal
-    ? externalLinks.get(openExternal.waypointId)?.find(g => g.diagramId === openExternal.diagramId) ?? null
-    : null;
-  const closeExternalOnMove = useCallback(() => setOpenExternal(null), []);
-  // Gone if its waypoint or its links are (a refresh, a filter).
-  useEffect(() => {
-    if (openExternal && (!openExternalGroup || hiddenNodeIds.has(openExternal.waypointId))) setOpenExternal(null);
-  }, [openExternal, openExternalGroup, hiddenNodeIds]);
-  // Click-away (capture-phase pointerdown, the Tours menu's pattern; a click
-  // on a chip is left to the chip, which toggles or switches) and Escape
-  // (capture phase, so it never reaches the card or anything that could
-  // leave a tour) close it.
-  useEffect(() => {
-    if (!openExternal) return;
-    const onPointer = (e: PointerEvent) => {
-      const t = e.target as HTMLElement | null;
-      if (externalListRef.current?.contains(t)) return;
-      if (t?.closest?.('[data-testid="external-chip"]')) return;
-      setOpenExternal(null);
-    };
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape') return;
-      e.stopImmediatePropagation();
-      setOpenExternal(null);
-    };
-    document.addEventListener('pointerdown', onPointer, true);
-    window.addEventListener('keydown', onKey, true);
-    return () => {
-      document.removeEventListener('pointerdown', onPointer, true);
-      window.removeEventListener('keydown', onKey, true);
-    };
-  }, [openExternal]);
-
   const nodes: Node[] = useMemo(() => {
     const visible = waypoints.filter(w => !hiddenNodeIds.has(w.id));
     const result: Node[] = visible.map(w => {
@@ -853,10 +672,6 @@ function Graph({
               stopNumber: stopIndex >= 0 ? stopIndex + 1 : undefined,
               isLastRead: inTour && w.id === lastReadStopId,
               isStartStop: inTour && highlightStartStop && stopIndex === 0,
-              externalGroups: externalLinks.get(w.id),
-              onToggleExternal,
-              openExternalDiagramId: openExternal?.waypointId === w.id ? openExternal.diagramId : null,
-              isArrived: w.id === arrivedId,
               appearsHere: appearingIds.has(w.id),
             } satisfies WaypointNodeData,
             selected: multiSelected.has(w.id) || w.id === selectedWaypointId,
@@ -923,7 +738,7 @@ function Graph({
       }
     }
     return result;
-  }, [waypoints, appearingIds, frameWaypoint, externalLinks, onToggleExternal, openExternal, arrivedId, selectedWaypointId, multiSelected, measured, activeTourWaypointIds, currentStopId, lastReadStopId, highlightStartStop, hiddenNodeIds, searching, currentMatchId, matchIds, isNewWaypoint, justCreatedIds]);
+  }, [waypoints, appearingIds, frameWaypoint, selectedWaypointId, multiSelected, measured, activeTourWaypointIds, currentStopId, lastReadStopId, highlightStartStop, hiddenNodeIds, searching, currentMatchId, matchIds, isNewWaypoint, justCreatedIds]);
 
   // Closing the dialog clears the app's selection without a click on the
   // canvas, so React Flow never hears that the node was deselected; drop it
@@ -1850,9 +1665,6 @@ function Graph({
           onPaneClick={onPaneClick}
           onEdgeClick={onEdgeClick}
           onEdgeDoubleClick={onEdgeClick}
-          // A boundary chip's list is placed in the window's coordinates, so
-          // any pan or zoom closes it rather than leave it behind its chip.
-          onMoveStart={closeExternalOnMove}
           fitView
           fitViewOptions={{ padding: 0.2 }}
           // React Flow's default minimum is 0.5, too close to show a large map
@@ -2187,70 +1999,6 @@ function Graph({
             )}
           </div>
           )}
-          {openExternal && openExternalGroup && typeof document !== 'undefined' &&
-            createPortal(
-              // A boundary chip's list (Dec 11, diagrams-menu): the links from
-              // this waypoint to one other diagram, each with Go.
-              <div
-                ref={externalListRef}
-                data-testid="external-chip-list"
-                role="dialog"
-                aria-label={`Links to ${openExternalGroup.diagramName}`}
-                style={{
-                  position: 'fixed',
-                  left: externalPlace?.left ?? openExternal.left,
-                  top: externalPlace?.top ?? openExternal.chipBottom + 4,
-                  maxHeight: externalPlace?.maxHeight,
-                  overflowY: 'auto',
-                  visibility: externalPlace ? 'visible' : 'hidden',
-                }}
-                className="z-30 w-80 max-w-[90vw] rounded-lg bg-white border border-slate-300 shadow-lg p-2 text-sm"
-              >
-                <div className="px-1 pb-1 text-xs text-slate-500">Links to {openExternalGroup.diagramName}</div>
-                <ul className="flex flex-col gap-1">
-                  {openExternalGroup.links.map(l => {
-                    const other =
-                      l.otherLabel.length > EXTERNAL_LABEL_MAX ? `${l.otherLabel.slice(0, EXTERNAL_LABEL_MAX - 1)}…` : l.otherLabel;
-                    // The link followed to get here (an arrival by Go) is marked.
-                    const followed = openExternal.followedEdgeId === l.edgeId;
-                    return (
-                      <li
-                        key={l.edgeId}
-                        data-testid="external-link-row"
-                        data-followed={followed ? 'true' : undefined}
-                        className={`flex items-center justify-between gap-2 px-1 py-0.5 ${followed ? 'bg-amber-50 ring-1 ring-amber-300 rounded' : ''}`}
-                      >
-                        {/* Two lines (Dec 11): where the link goes ("to") or
-                            comes from ("from"), then its label, if any. */}
-                        <span className="min-w-0 leading-tight">
-                          <span className="block" title={l.otherLabel}>
-                            <span className="text-slate-500">{l.outgoing ? 'to' : 'from'}</span>{' '}
-                            <span className="text-gray-800">{other}</span>
-                          </span>
-                          {l.label && <span className="block text-xs text-slate-500">{l.label}</span>}
-                        </span>
-                        <button
-                          type="button"
-                          data-testid="external-go"
-                          title={`Go to ${l.otherLabel} on ${openExternalGroup.diagramName}`}
-                          onClick={() => {
-                            setOpenExternal(null);
-                            onTravelTo?.(
-                              l.otherId,
-                              currentDiagramId ? { edgeId: l.edgeId, fromDiagramId: currentDiagramId } : undefined,
-                            );
-                          }}
-                          className="shrink-0 px-2 py-0.5 text-xs bg-blue-600 text-white rounded hover:bg-blue-700"
-                        >
-                          Go
-                        </button>
-                      </li>
-                    );
-                  })}
-                </ul>
-              </div>,
-              document.body,
-            )}
           {batchIds.length >= 2 && (
             <div
               data-testid="selection-bar"

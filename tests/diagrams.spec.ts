@@ -599,13 +599,11 @@ test('the Tours menu lists only the current diagram\'s tours, and selecting one 
 
 // The "Continue in <diagram>" test went with the card's door row (Dec 10, feature-diagrams third round: "get rid of the second row that begins with--Opens:").
 
-// The frame box and the boundary chips (feature-diagrams, Dec 10; ADR 009
+// The frame box (feature-diagrams, Dec 10; ADR 009
 // rules 2 and 3). The door that opens a diagram is drawn in it as its frame,
 // the same waypoint, centred above the diagram's waypoints, with its links to
 // them; a double-click on it goes up. A link with one end on another diagram
-// is not drawn: since Dec 11 (diagrams-menu) its inside waypoint carries a
-// chip naming the other diagram and the link count, whose list's Go travels
-// there with the waypoint selected (the Dec 10 stubs are gone). Neither the
+// is not drawn on that diagram (no stub, no chip). Neither the
 // frame nor the other waypoint is in Export full map,
 // and a drag on the frame saves nothing. Since Dec 11 (frame-box-as-stop) the
 // door is a member of the diagram it opens: the stop picker lists it first,
@@ -655,7 +653,7 @@ async function makeFramedChild(request: APIRequestContext) {
   return { ...child, firstId, firstLabel, secondId, secondLabel, rootsideId, rootsideLabel, toDoorId, crossId };
 }
 
-test('the child shows its door as the frame box with the link to it, and a link that leaves it as a chip; a double-click goes up, a chip\'s Go goes across; the picker lists the door first, the other waypoint not at all; neither is in the export; a drag on the frame saves nothing', async ({ page, request }) => {
+test('the child shows its door as the frame box with the link to it, and a link that leaves it is not drawn; a double-click goes up; the picker lists the door first, the other waypoint not at all; neither is in the export; a drag on the frame saves nothing', async ({ page, request }) => {
   const { diagramId, diagramName, doorId, doorLabel, firstLabel, secondLabel, rootsideLabel, toDoorId, crossId } =
     await makeFramedChild(request);
 
@@ -687,18 +685,10 @@ test('the child shows its door as the frame box with the link to it, and a link 
   await expect(toDoor).toContainText('reached through');
   await expect(toDoor).not.toHaveClass(/ct-dimmed/);
 
-  // The link that leaves the diagram is not drawn, and there are no stubs:
-  // the second waypoint carries one chip naming the root diagram with one
-  // link; the first (linked only to the frame box) and the frame have none.
+  // The link that leaves the diagram is not drawn: no line, no stub, no chip.
   await expect(page.getByTestId('external-stub')).toHaveCount(0);
   await expect(page.getByTestId(`rf__edge-${crossId}`)).toHaveCount(0);
-  const chip = node(page, secondLabel).getByTestId('external-chip');
-  await expect(chip).toHaveCount(1);
-  await expect(chip).toHaveText('↗ Map · 1');
-  await expect(chip).toHaveAttribute('data-diagram-id', 'd-map');
-  await expect(chip).toHaveAttribute('title', 'Links to Map');
-  await expect(page.getByTestId('external-chip')).toHaveCount(1);
-  await expect(frame.getByTestId('external-chip')).toHaveCount(0);
+  await expect(page.getByTestId('external-chip')).toHaveCount(0);
   // The root waypoint itself is not on this diagram.
   await expect(page.locator('.react-flow__node', { hasText: rootsideLabel })).toHaveCount(0);
 
@@ -742,68 +732,21 @@ test('the child shows its door as the frame box with the link to it, and a link 
   expect(Math.round(after.y)).toBe(Math.round(before.y));
   expect(doorPuts).toEqual([]);
 
-  // A click on the chip: its list, one row per link reading "to <other>" (or
-  // "from <other>") over the link's label, and Go; no card opens. Escape closes it.
   await mapSettled(page);
-  await chip.click();
-  const list = page.getByTestId('external-chip-list');
-  await expect(list).toBeVisible();
-  await expect(list).toHaveRole('dialog');
-  await expect(list).toHaveAttribute('aria-label', 'Links to Map');
-  await expect(list.getByTestId('external-link-row')).toHaveText([`to ${rootsideLabel}crosses overGo`]);
-  await expect(list.locator('[data-followed]')).toHaveCount(0);
-  await expect(list.getByTestId('external-go')).toBeVisible();
-  await page.waitForTimeout(400);
-  await expect(page.getByTestId('waypoint-dialog')).toHaveCount(0);
-  await page.keyboard.press('Escape');
-  await expect(list).toHaveCount(0);
   await expect(page.getByTestId('breadcrumb-current')).toHaveText(diagramName);
 
   // A double-click on the frame box goes up: the root, with the door (a door
   // again, still unbadged) and no frame box; the URL and breadcrumb follow.
-  // Seen from the root, the second waypoint's link to the root waypoint
-  // leaves the root, so the root waypoint gets a chip naming the child; the
-  // door's link to the first waypoint does not (it is the child's own, drawn
-  // there to the frame box), so the door has none.
+  // Seen from the root, the link to the second waypoint (on the child) is
+  // not drawn there either: no line, no chip.
   await doubleClick(page, doorLabel);
   await expect(page.getByTestId('breadcrumb-current')).toHaveText('Map');
   await expect(node(page, doorLabel).getByTestId('door-marker')).toHaveCount(0);
   await expect(page.getByTestId('frame-box')).toHaveCount(0);
-  await expect(page.getByTestId('external-stub')).toHaveCount(0);
-  const rootChip = node(page, rootsideLabel).getByTestId('external-chip');
-  await expect(rootChip).toHaveText(`↗ ${diagramName} · 1`);
-  await expect(rootChip).toHaveAttribute('data-diagram-id', diagramId);
-  await expect(node(page, doorLabel).getByTestId('external-chip')).toHaveCount(0);
+  await expect(page.getByTestId('external-chip')).toHaveCount(0);
+  await expect(page.getByTestId(`rf__edge-${crossId}`)).toHaveCount(0);
   await expect(page.locator('.react-flow__node', { hasText: firstLabel })).toHaveCount(0);
-  // Seen from this end the link comes in.
-  await mapSettled(page);
-  await rootChip.click();
-  await expect(page.getByTestId('external-link-row')).toHaveText([`from ${secondLabel}crosses overGo`]);
-  await page.keyboard.press('Escape');
-  await expect(page.getByTestId('external-chip-list')).toHaveCount(0);
   await expect.poll(() => diagramInUrl(page)).toBeNull();
-
-  // Back down, then Go in the chip's list travels to the root with that
-  // waypoint selected, glowing, and no card open; once the map settles, its
-  // chip for the diagram left opens on its own with the followed link marked.
-  await doubleClick(page, doorLabel);
-  await expect(page.getByTestId('breadcrumb-current')).toHaveText(diagramName);
-  await mapSettled(page);
-  await node(page, secondLabel).getByTestId('external-chip').click();
-  await page.getByTestId('external-go').click();
-  await expect(page.getByTestId('breadcrumb-current')).toHaveText('Map');
-  await expect(node(page, rootsideLabel)).toBeVisible();
-  await expect(page.locator('.react-flow__node.selected')).toContainText(rootsideLabel);
-  await expect(page.locator('[data-arrived="true"]')).toContainText(rootsideLabel);
-  await expect(page.getByTestId('waypoint-dialog')).toHaveCount(0);
-  await expect(node(page, rootsideLabel).getByTestId('external-chip')).toHaveText(`↗ ${diagramName} · 1`);
-  const arrivedList = page.getByTestId('external-chip-list');
-  await expect(arrivedList).toBeVisible();
-  await expect(arrivedList).toHaveAttribute('aria-label', `Links to ${diagramName}`);
-  await expect(arrivedList.locator('[data-followed="true"]')).toHaveCount(1);
-  await expect(arrivedList.locator('[data-followed="true"]')).toContainText(`from ${secondLabel}`);
-  await page.keyboard.press('Escape');
-  await expect(arrivedList).toHaveCount(0);
   await expect.poll(() => diagramInUrl(page)).toBeNull();
 });
 
@@ -1156,8 +1099,8 @@ test('the Diagrams menu: Escape and a click away close it without ending an acti
 // selection bar's Make a diagram takes a name and a door type, makes the
 // diagram and a door to it at the selection's centre, moves the selected
 // waypoints into it and descends. Links stay: one between two moved
-// waypoints is inside the child, one to a waypoint left behind is a chip on
-// each side (stubs until Dec 11). Refused while a selected waypoint is a stop of a tour here.
+// waypoints is inside the child, one to a waypoint left behind is drawn on
+// neither side. Refused while a selected waypoint is a stop of a tour here.
 
 /** A diagram P (with its door on the root) holding A, B, C in a row and D below; links A→B and C→D. */
 async function makeSelectionParent(request: APIRequestContext) {
@@ -1213,7 +1156,7 @@ type PositionedData = {
   waypoints: { id: string; label: string; diagramId?: string; opensDiagramId?: string | null; position: { x: number; y: number } }[];
 };
 
-test('Make a diagram: three selected waypoints become a child behind a door at their centre; links inside stay, a link out is a chip on both sides; Back lands with the door selected', async ({ page, request }) => {
+test('Make a diagram: three selected waypoints become a child behind a door at their centre; links inside stay, a link out is drawn on neither side; Back lands with the door selected', async ({ page, request }) => {
   const { diagramId, diagramName, ids, labels, insideEdge, crossEdge } = await makeSelectionParent(request);
   await page.goto(`/?d=${diagramId}`);
   await boxSelect(page, [labels.A, labels.B, labels.C]);
@@ -1257,8 +1200,8 @@ test('Make a diagram: three selected waypoints become a child behind a door at t
   expect(waypoints.find(w => w.id === ids.B)!.position).toEqual({ x: 260, y: 100 });
 
   // On the child: ?d=, the breadcrumb, the frame box with name and type, the
-  // three waypoints, the inside link drawn, the link out as a chip on C
-  // (not drawn, no stub); no card.
+  // three waypoints, the inside link drawn, the link out not drawn
+  // (no line, no chip, no stub); no card.
   await expect.poll(() => diagramInUrl(page)).toBe(found.diagram);
   const breadcrumb = page.getByTestId('breadcrumb');
   await expect(breadcrumb.getByTestId('breadcrumb-item')).toHaveText(['Map', diagramName]);
@@ -1272,19 +1215,11 @@ test('Make a diagram: three selected waypoints become a child behind a door at t
   await expect(inside).not.toHaveClass(/ct-dimmed/);
   await expect(page.getByTestId('external-stub')).toHaveCount(0);
   await expect(page.getByTestId(`rf__edge-${crossEdge}`)).toHaveCount(0);
-  await expect(page.getByTestId('external-chip')).toHaveCount(1);
-  const chip = node(page, labels.C).getByTestId('external-chip');
-  await expect(chip).toHaveText(`↗ ${diagramName} · 1`);
-  await expect(chip).toHaveAttribute('data-diagram-id', diagramId);
-  await mapSettled(page);
-  await chip.click();
-  await expect(page.getByTestId('external-link-row')).toHaveText([`to ${labels.D}leaves the boxGo`]);
-  await page.keyboard.press('Escape');
-  await expect(page.getByTestId('external-chip-list')).toHaveCount(0);
+  await expect(page.getByTestId('external-chip')).toHaveCount(0);
   await expect(page.getByTestId('waypoint-dialog')).toHaveCount(0);
   await expect(page.getByTestId('selection-bar')).toHaveCount(0);
 
-  // Back: P with the door selected, A B C gone, D's link out a chip naming the child.
+  // Back: P with the door selected, A B C gone, D's link out not drawn either.
   await page.goBack();
   await expect.poll(() => diagramInUrl(page)).toBe(diagramId);
   await expect(page.locator('.react-flow__node.selected')).toContainText(name);
@@ -1292,10 +1227,8 @@ test('Make a diagram: three selected waypoints become a child behind a door at t
     await expect(page.locator('.react-flow__node', { hasText: labels[key] })).toHaveCount(0);
   await expect(node(page, labels.D)).toBeVisible();
   await expect(page.getByTestId('external-stub')).toHaveCount(0);
-  const backChip = node(page, labels.D).getByTestId('external-chip');
-  await expect(backChip).toHaveCount(1);
-  await expect(backChip).toHaveText(`↗ ${name} · 1`);
-  await expect(backChip).toHaveAttribute('data-diagram-id', found.diagram);
+  await expect(page.getByTestId('external-chip')).toHaveCount(0);
+  await expect(page.getByTestId(`rf__edge-${crossEdge}`)).toHaveCount(0);
 });
 
 test('Make a diagram is refused while a selected waypoint is a tour stop here; Escape and a click away cancel it', async ({ page, request }) => {

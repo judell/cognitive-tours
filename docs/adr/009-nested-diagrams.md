@@ -69,7 +69,10 @@ rules, each from the art above:
    (DFD naming, C4 boundary).
 3. **Balance across the boundary**: a link that leaves the diagram is shown
    as a stub to a greyed external box, never silently dropped (DFD
-   balancing, IDEF0 boundary arrows, C4 externals).
+   balancing, IDEF0 boundary arrows, C4 externals). **Replaced Dec 11**
+   (stubs, then chips, were removed: "get rid of the chip-style links"): a
+   link whose other end is not on the diagram is not drawn there; rule 6
+   brings the other end onto the diagram instead.
 4. **Identity by path**: the breadcrumb and `?d=<id>` in the URL do what DFD
    numbering does; the browser's Back goes up.
 5. **Double-click goes down, the breadcrumb or the frame box goes up, and the
@@ -100,7 +103,8 @@ auto-layout, as before).
   (Dec 11): the door is drawn in the diagram as its frame box, so it counts
   as one of the diagram's waypoints, and nothing else from outside does.
 - A link may join a diagram's waypoint to that door; any other link across
-  diagrams is drawn to a stub (rule 3). Since Dec 11 (rule 6) a waypoint is
+  diagrams was drawn to a stub (rule 3), later a chip; since Dec 11 it is
+  drawn only where both ends are. Since Dec 11 (rule 6) a waypoint is
   *on* a diagram when it lives there, appears there or opens it; links,
   tour stops and drawing all use that one definition.
 - A door stop's "Continue in", which carried a story down a level, was

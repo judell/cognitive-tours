@@ -4,7 +4,7 @@ import { useState, useCallback, useEffect, useMemo, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import type { Appearance, Waypoint, WaypointEdge, Tour, TourStop, FilterState, Diagram, WaypointType } from '@/app/lib/types';
 import { WAYPOINT_TYPES } from '@/app/lib/types';
-import WaypointGraph, { type Arrival, type ExternalLinkGroup, type ExternalVia, type LinkEnds, type LinkEndsChange } from './WaypointGraph';
+import WaypointGraph, { type LinkEnds, type LinkEndsChange } from './WaypointGraph';
 import WaypointDetail, { type PanelEditGuard } from './WaypointDetail';
 import WaypointDialog, { type DialogStop } from './WaypointDialog';
 import LinkDetail from './LinkDetail';
@@ -438,11 +438,6 @@ export default function CognitiveToursApp() {
   const [diagrams, setDiagrams] = useState<Diagram[]>([ROOT_DIAGRAM]);
   const [currentDiagramId, setCurrentDiagramId] = useState<string>(ROOT_DIAGRAM_ID);
   const [diagramPathIds, setDiagramPathIds] = useState<string[]>([ROOT_DIAGRAM_ID]);
-  // Where Go in a boundary chip's list landed (Dec 11): the waypoint, the
-  // link followed and the diagram left, with the diagram arrived on. Set by
-  // travelTo, cleared by any other diagram change (goToDiagram); the graph
-  // gets it only while that diagram is shown.
-  const [arrival, setArrival] = useState<(Arrival & { diagramId: string }) | null>(null);
   // Which door each child diagram was entered through in this page view, so
   // going up lands with that door selected (else the first door that opens it).
   const doorUsedRef = useRef<Map<string, string>>(new Map());
@@ -588,51 +583,20 @@ export default function CognitiveToursApp() {
     return doors.find(d => diagramOf(d) === parentId) ?? doors[0];
   }, [waypoints, currentDiagramId, diagramPathIds]);
   // The links drawn: both ends here (home or appearing), or one end here and
-  // the other the frame box. A link with one end here and the other on another diagram is not
-  // drawn (ADR 009 rule 3, "balance across the boundary", is kept by a chip
-  // instead): `externalLinks` groups those, per waypoint here, by the other
-  // diagram, and the graph puts one chip per group on the waypoint's bottom
-  // edge (Dec 11, diagrams-menu: "These cross diagram jump points are
-  // illegible", replacing the Dec 10 stubs).
-  const { diagramEdges, externalLinks } = useMemo(() => {
+  // the other the frame box. A link with one end elsewhere is not drawn on
+  // this diagram (it stays in the data; show its other end here to see it).
+  const diagramEdges = useMemo(() => {
     const here = new Set(diagramWaypoints.map(w => w.id));
     const frameId = frameWaypoint?.id ?? null;
     const shown: WaypointEdge[] = [];
-    const external = new Map<string, ExternalLinkGroup[]>();
     for (const e of edges) {
       const s = here.has(e.source);
       const t = here.has(e.target);
-      if (s && t) {
-        shown.push(e);
-        continue;
-      }
-      if (!s && !t) continue;
-      const inside = s ? e.source : e.target;
-      const other = s ? e.target : e.source;
-      if (other === frameId) {
-        shown.push(e);
-        continue;
-      }
-      // A dangling end (its waypoint deleted elsewhere) is drawn nowhere.
-      const otherWaypoint = waypoints.find(w => w.id === other);
-      if (!otherWaypoint) continue;
-      // A link from a door here to a waypoint inside the diagram it opens is
-      // that diagram's business (drawn there, to its frame box): no chip for
-      // it, or every door on the root would carry one.
-      const insideWaypoint = diagramWaypoints.find(w => w.id === inside);
-      const otherDiagramId = diagramOf(otherWaypoint);
-      if (insideWaypoint?.opensDiagramId && otherDiagramId === insideWaypoint.opensDiagramId) continue;
-      const groups = external.get(inside) ?? [];
-      let group = groups.find(g => g.diagramId === otherDiagramId);
-      if (!group) {
-        group = { diagramId: otherDiagramId, diagramName: diagramNameOf(otherDiagramId) ?? otherDiagramId, links: [] };
-        groups.push(group);
-        external.set(inside, groups);
-      }
-      group.links.push({ edgeId: e.id, label: e.label ?? '', outgoing: s, otherId: other, otherLabel: otherWaypoint.label });
+      if (s && t) shown.push(e);
+      else if ((s && e.target === frameId) || (t && e.source === frameId)) shown.push(e);
     }
-    return { diagramEdges: shown, externalLinks: external };
-  }, [edges, waypoints, diagramWaypoints, frameWaypoint, diagramNameOf]);
+    return shown;
+  }, [edges, diagramWaypoints, frameWaypoint]);
   const currentDiagram = diagrams.find(d => d.id === currentDiagramId) ?? ROOT_DIAGRAM;
   // Off the root, exports and the markdown view title a tour with its diagram's name.
   const exportDiagramName = currentDiagramId === ROOT_DIAGRAM_ID ? null : currentDiagram.name;
@@ -881,7 +845,7 @@ export default function CognitiveToursApp() {
   // `selectId` (Dec 10, feature-diagrams): land with that waypoint selected
   // instead of a door, for travelling to a waypoint on its own diagram.
   const goToDiagram = useCallback(
-    (id: string, opts: { push?: boolean; doorId?: string; selectId?: string; arrival?: Arrival } = {}) => {
+    (id: string, opts: { push?: boolean; doorId?: string; selectId?: string } = {}) => {
       const { push = true, doorId, selectId } = opts;
       if (!diagrams.some(d => d.id === id)) {
         setErrorMessage("That diagram doesn't exist any more.");
@@ -921,28 +885,13 @@ export default function CognitiveToursApp() {
       setCreatedFocus(null);
       setCurrentDiagramId(id);
       setDiagramPathIds(path);
-      setArrival(opts.arrival ? { ...opts.arrival, diagramId: id } : null);
       if (push) window.history.pushState(null, '', `${window.location.pathname}${diagramSearch(id)}`);
     },
     [diagrams, currentDiagramId, diagramPathIds, waypoints, activeTour, clearErrorAfterDelay],
   );
   const navigateTo = useCallback(
-    (id: string, opts?: { doorId?: string; selectId?: string; arrival?: Arrival }) => guardPanelEdit(() => goToDiagram(id, opts)),
+    (id: string, opts?: { doorId?: string; selectId?: string }) => guardPanelEdit(() => goToDiagram(id, opts)),
     [guardPanelEdit, goToDiagram],
-  );
-
-  // A waypoint on another diagram (Dec 10, feature-diagrams; since Dec 11 Go
-  // in a boundary chip's list, diagrams-menu) travels to the diagram that waypoint is on, with it
-  // selected and its card closed; `?d=` is pushed and the breadcrumb path
-  // comes from goToDiagram (the path descended if the diagram is on it, else
-  // computed from doors).
-  const travelTo = useCallback(
-    (waypointId: string, via?: ExternalVia) => {
-      const w = waypoints.find(x => x.id === waypointId);
-      if (!w) return;
-      navigateTo(diagramOf(w), { selectId: w.id, arrival: via ? { waypointId: w.id, ...via } : undefined });
-    },
-    [waypoints, navigateTo],
   );
 
   // Down through a door: a double-click on the door on the map (Dec 10,
@@ -2371,9 +2320,6 @@ export default function CognitiveToursApp() {
               waypoints={diagramWaypoints}
               edges={diagramEdges}
               frameWaypoint={frameWaypoint}
-              externalLinks={externalLinks}
-              onTravelTo={travelTo}
-              arrival={arrival && arrival.diagramId === currentDiagramId ? arrival : null}
               selectedWaypointId={selectedWaypointId}
               activeTourWaypointIds={activeTour?.stops.map(s => s.waypointId) ?? []}
               onSelectWaypoint={(id, open) =>
