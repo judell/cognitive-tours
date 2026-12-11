@@ -707,7 +707,11 @@ create yourself repair your own cognitive debt. AI is a scaffold, not a substitu
   needed; a deployed site needs a redeploy like the other settings ✅ 
   (Dec 10: the launch now selects the tour like any tour selection, with 
   no stop open and the Start here arrow on stop 1; the panel and the 
-  `panelCollapsed` option are gone. See "A tour is read by clicking".)
+  `panelCollapsed` option are gone. See "A tour is read by clicking". 
+  Later on Dec 10, `doors-and-tours-per-diagram`: the pick is among the 
+  tours of the diagram the page lands on, so a `?d=` deep link to a 
+  child with tours opens on one of them instead of skipping the launch; 
+  see "Doors and tours from the app".)
 
 - **A tour is read by clicking; the map stays whole** (Dec 10; 
   `app/components/WaypointDialog.tsx` new, `WaypointGraph.tsx`, 
@@ -891,7 +895,8 @@ create yourself repair your own cognitive debt. AI is a scaffold, not a substitu
   URL** (Dec 10, `diagram-navigation`; `CognitiveToursApp.tsx`, 
   `WaypointGraph.tsx`, `WaypointDialog.tsx`, `TourBar.tsx`, 
   `app/lib/project.ts`). The app shows **one diagram**: its waypoints, the 
-  links with both ends on it, and (until `tours-per-diagram`) every tour of 
+  links with both ends on it, and (until `doors-and-tours-per-diagram`, 
+  later the same day: since then its own tours only) every tour of 
   the site. The first load opens the root `d-map`, or the diagram named in 
   the URL as **`?d=<id>`**; an unknown or deleted id falls back to the root 
   and is taken out of the URL (`history.replaceState`). Every descent or 
@@ -935,19 +940,123 @@ create yourself repair your own cognitive debt. AI is a scaffold, not a substitu
   button's tooltip says which; the Markdown view is unchanged. **Selecting 
   a tour of another diagram goes to that diagram first**, and a diagram 
   change ends a tour whose stops are elsewhere (a tour of the destination 
-  stays); the search clears on a change, the filters stay. Open on a tour 
-  (`NEXT_PUBLIC_OPEN_ON_TOUR`) is skipped when the URL names a diagram, 
-  so a deep link lands where it points. An empty child diagram reads 
+  stays) — **two interim rules, replaced later the same day by 
+  `doors-and-tours-per-diagram` (below):** the selector lists only the 
+  diagram shown's tours, so selecting one never changes diagram, and any 
+  diagram change ends the active tour; the search clears on a change, the 
+  filters stay. Open on a tour (`NEXT_PUBLIC_OPEN_ON_TOUR`) was skipped 
+  when the URL named a diagram, so a deep link landed where it points — 
+  **also replaced:** it now opens on that diagram's own tour, if it has 
+  one. An empty child diagram reads 
   "Nothing on this diagram yet" with Add first waypoint, without the 
   first-tours card (that's for an empty site). Links, the link panel, the 
   red halos, batch delete and the data model are unchanged; links are 
   drawn only with both ends present. **Not in this item:** making doors 
   or diagrams from the UI (`door-authoring`: for now through the API, as 
-  the test does), per-diagram tours (`tours-per-diagram`), a whole-site 
-  export. Covered by `tests/diagrams.spec.ts` (the marker; Open, the 
+  the test does) and per-diagram tours (`tours-per-diagram`) — both done 
+  later the same day as one item, `doors-and-tours-per-diagram`, below; a 
+  whole-site export. Covered by `tests/diagrams.spec.ts` (the marker; Open, the 
   breadcrumb's two names, Up with the door selected; the `?d=` deep link, 
   reload, Back and Forward; the unknown-id fallback; create-on-diagram and 
   the export's title) ✅
+
+- **Doors and tours from the app: a door from the waypoint form, rename 
+  and delete a diagram from the breadcrumb, and a tour belongs to its 
+  diagram** (Dec 10, `doors-and-tours-per-diagram`, one item merging the 
+  drafts `door-authoring` and `tours-per-diagram`; `WaypointForm.tsx`, 
+  `CognitiveToursApp.tsx`, `WaypointDialog.tsx`, `TourBar.tsx`, 
+  `app/lib/project.ts`, `app/lib/tour-markdown.ts`). After `89ae5a8` a 
+  site was a tree of diagrams the app walked, but doors and diagrams 
+  existed only if made through the API, and tours were site-wide: the 
+  **Tour:** dropdown listed every tour wherever its stops lived, + New 
+  Tour created on the root, the editor's stop picker offered every 
+  waypoint, and the Intro and the open-on-tour launch picked the site's 
+  first tour wherever it was. **A door from the form:** the waypoint form 
+  (create and edit) has **Opens a diagram**: *None*, each diagram of the 
+  site except the waypoint's own, and *New diagram…*, which reveals a 
+  name box prefilled with the title and following it until edited (the 
+  operation box and the diagram below it are usually the same thing). 
+  Saving with *New diagram…* creates the diagram first 
+  (`POST /api/diagrams`, `createDiagram`), then saves the waypoint with 
+  `opensDiagramId`; if the diagram can't be created the waypoint is saved 
+  without the new door (an edited waypoint keeps the door it had) and the 
+  red banner says so. *None* clears the door and leaves the diagram in 
+  place. **Not a second `<select>`:** it is a button 
+  (`opens-diagram-select`, its choice in `opens-diagram-value`) that 
+  opens an inline `role="listbox"` of `role="option"`s, with the name box 
+  `new-diagram-name`: `tests/basic.spec.ts` finds the Type select as the 
+  form's one `select` sixteen times, and a list in the flow can't be 
+  clipped by the form's scrolling body. **Rename in place:** click the 
+  current name in the breadcrumb (or the menu's **Rename diagram**) and a 
+  text box takes its place (`diagram-name-input`, Save 
+  `diagram-rename-save`, Cancel `diagram-rename-cancel`; Enter saves, 
+  Escape cancels, and neither reaches the card or the tour), 
+  `PUT /api/diagrams/<id>`, optimistic with rollback like `updateEdge` 
+  (`renameDiagram`); the root too, so "Map" can become "Overview". The 
+  breadcrumb row shows only with more than one diagram (or a tour 
+  running), so a one-diagram site renames its root once a second diagram 
+  exists; acceptable for now. **Delete diagram** in a small menu on the 
+  current diagram ("⋯", `diagram-menu-button` → `diagram-menu` with 
+  `diagram-rename` and `diagram-delete`): the server refuses the root and 
+  a diagram that still holds waypoints or tours (400) and its reason goes 
+  in the red banner (`apiFetch` now returns the `Response` and throws an 
+  `ApiError` carrying the server's `error`); on success the app lands on 
+  the parent with the door that opened the diagram selected 
+  (`deleteDiagram` calls `goToDiagram` while the door still opens it), 
+  and that door stops being a door, as the server did. **Where the menu 
+  lives:** the breadcrumb is drawn by `WaypointGraph.tsx`, which this 
+  item could not edit, so `DiagramMenu` in `CognitiveToursApp.tsx` is 
+  rendered into the breadcrumb's `nav` through `createPortal`, the nav 
+  found by a `MutationObserver` on the map area (the graph remounts per 
+  diagram); the click on the name is a listener on that nav. **It must 
+  be one instance, never keyed per diagram:** unmounting a component 
+  whose portal targets a subtree deleted in the same commit left the old 
+  diagram's whole DOM in the document (two breadcrumbs, two sets of 
+  nodes), found by the tests; it resets its menu and rename state when 
+  the nav changes instead. A `breadcrumbMenu` ReactNode prop on 
+  `WaypointGraph` would be the straight way; a follow-up. **The door's 
+  card** has a door row under the header (`dialog-door-row`): **Opens: 
+  <name>** (`dialog-opens`), **Open** (`dialog-open-diagram`, which read 
+  "Open <name>" until now) and, for a door that is a stop of the tour, 
+  **Continue in <name>** (`dialog-continue-in`), which descends and, if 
+  the child has exactly one tour, starts it at stop 1 with the card open 
+  (`continueThrough`); otherwise it just descends. Going Up afterwards 
+  doesn't resume the parent's tour (a later item if wanted). **A tour 
+  belongs to its diagram:** the **Tour:** dropdown lists the current 
+  diagram's tours only (`diagramTours`), the empty choice reads **None 
+  (show this diagram)**, and when tours exist elsewhere a greyed, 
+  unselectable line says so ("3 tours on other diagrams", 
+  `tours-elsewhere`); + New Tour creates on the diagram shown 
+  (`diagramId` sent) and the editor's stop picker offers only its 
+  waypoints (alphabetical, as before); selecting a tour never changes 
+  diagram, and descending or ascending ends the active tour (a tour 
+  moved off the diagram by a teammate ends on the next refresh). 
+  `pickStartHereTourId(tours, name, diagramId)` takes the diagram's 
+  tours, so `NEXT_PUBLIC_START_HERE_TOUR`, the Intro and the open-on-tour 
+  launch apply to the root on launch and to a child when deep-linked to 
+  it; the Intro's tour steps show only when the diagram has tours. 
+  **Markdown view and exports** title a tour off the root with its 
+  diagram's name, "<diagram>: <tour>" (`tourTitle` in 
+  `tour-markdown.ts`; the file is named the same way), like Export full 
+  map's "<diagram>: <project>"; the root's are unchanged. **What it 
+  replaces** (the Dec 10 interim rules in "Diagram navigation", marked 
+  there): selecting a tour of another diagram no longer goes there first 
+  (nothing elsewhere is listed), and the launch is no longer skipped when 
+  the URL names a diagram (it opens on that diagram's tour). Unchanged: 
+  the data, API and schema, the door marker, the breadcrumb's Up and 
+  path, `?d=`, the link panel, undo, make-room, the red halos. Covered by 
+  `tests/diagrams.spec.ts` (the form makes a door and a new diagram, 
+  Open lands on it empty, None clears the door; rename by click and by 
+  menu, Escape and Enter, the root too; delete refused while non-empty, 
+  allowed when empty, landing on the parent with the door selected (the 
+  root's refusal is in `tests/diagrams-api.spec.ts`); the scoped dropdown 
+  and the counted rest, the picker, 
+  the titled markdown view and export, Up ending the tour; Continue in 
+  with one child tour and with two), `tests/start-here.spec.ts` (the 
+  Intro on a deep-linked child selects the child's tour and stays there) 
+  and `tests/tour-dialog.spec.ts` (the empty choice; the tour's name, 
+  not the whole row, leaves on None, since the row holds the breadcrumb 
+  whenever the site has other diagrams) ✅
 
 - **"New to you only" in the filter panel** (Nov 10; `TourBar.tsx`). 
   A checkbox at the top of the panel, "New to you only (N)", shows 
@@ -1302,8 +1411,9 @@ create yourself repair your own cognitive debt. AI is a scaffold, not a substitu
   to "A Research Story Behind Cognitive Tours", the tour the ICSE paper 
   points readers to. A fourth, `NEXT_PUBLIC_OPEN_ON_TOUR=true` (Dec 10; 
   `OPEN_ON_TOUR` in `app/lib/project.ts`), makes a site open on that 
-  same tour with the waypoint panel collapsed, instead of on the full 
-  map; unset on every site (Jon's Bram Studio instance sets it in its 
+  same tour (since `doors-and-tours-per-diagram`, the one on the diagram 
+  the page lands on) instead of with no tour selected; unset on every 
+  site (Jon's Bram Studio instance sets it in its 
   local `.env`). See "A site can open on a tour" in What is built. 
   **The main demo resets itself every hour, on the hour** (nightly from 
   Nov 4, hourly since Nov 7 because visitors from the paper and LinkedIn 
@@ -1723,10 +1833,10 @@ app/
     WaypointDialog.tsx — the dialog over the map that hosts WaypointDetail or LinkDetail, with Stop N of M / Prev / Next for a tour stop, and Open <diagram> for a door (Dec 10)
     TourBar.tsx        — tour selector, New Tour, Filter, Edit tour, markdown/graph toggle, Export, tour editor (top bar)
     TourMarkdownView.tsx — read-focused markdown rendering of a tour
-    WaypointForm.tsx   — create/edit modal
+    WaypointForm.tsx   — create/edit modal, with "Opens a diagram" (a door, or a new diagram named after the waypoint)
   lib/
     types.ts           — TypeScript interfaces (source of truth; Diagram, MAP_DIAGRAM_ID since Dec 10)
-    project.ts         — per-site settings (NEXT_PUBLIC_*), the Start-here tour pick, and the diagram URL (?d=) and breadcrumb-path helpers
+    project.ts         — per-site settings (NEXT_PUBLIC_*), the Start-here tour pick (per diagram), and the diagram URL (?d=) and breadcrumb-path helpers
     db.ts              — database client (Turso in production, local SQLite in dev)
     db-mappers.ts      — Prisma rows → AppState types
     mock-data.ts       — seed data (used only on first DB run)

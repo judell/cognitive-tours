@@ -9,10 +9,22 @@ export function tourSlug(name: string): string {
     .replace(/^-|-$/g, '');
 }
 
-/** Context a deployment adds to exports; both optional. */
+/** Context a deployment adds to exports; all optional. */
 export interface ExportContext {
   projectName?: string | null;
   repoUrl?: string | null;
+  /**
+   * The diagram the tour belongs to (Dec 10, doors-and-tours-per-diagram),
+   * when it isn't the root: the tour is then titled "<diagram>: <tour>" in
+   * the markdown view and the export, like Export full map's "<diagram>:
+   * <project>". Null or absent on the root, whose tours are titled as before.
+   */
+  diagramName?: string | null;
+}
+
+/** A tour's title: its name, prefixed with its diagram's name off the root. */
+export function tourTitle(tour: Pick<Tour, 'name'>, diagramName?: string | null): string {
+  return diagramName ? `${diagramName}: ${tour.name}` : tour.name;
 }
 
 function pushWaypointBody(lines: string[], wp: Waypoint, repoUrl?: string | null): void {
@@ -54,11 +66,11 @@ export function tourByline(tour: Tour): string {
   return parts.join(' · ');
 }
 
-export function generateTourMarkdown(tour: Tour, waypoints: Waypoint[], { projectName, repoUrl }: ExportContext = {}): string {
+export function generateTourMarkdown(tour: Tour, waypoints: Waypoint[], { projectName, repoUrl, diagramName }: ExportContext = {}): string {
   const waypointMap = new Map(waypoints.map(w => [w.id, w]));
   const lines: string[] = [];
 
-  lines.push(`# ${tour.name}`);
+  lines.push(`# ${tourTitle(tour, diagramName)}`);
   lines.push('');
 
   if (projectName) {

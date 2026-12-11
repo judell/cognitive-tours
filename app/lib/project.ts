@@ -41,23 +41,31 @@ export const CANVAS_COLOR: string | null = parseSiteColor(process.env.NEXT_PUBLI
  * the name in NEXT_PUBLIC_START_HERE_TOUR, else the map's first tour. Set only
  * on the demo, to the tour the ICSE paper points readers to. Null when the map
  * has no tours (the walkthrough then skips its tour steps).
+ *
+ * Since Dec 10 (doors-and-tours-per-diagram) a tour belongs to a diagram:
+ * given `diagramId`, only that diagram's tours count (a tour the server sent
+ * without one is on the root), so the Intro and the open-on-tour launch work
+ * on the root and on a deep-linked child alike. Without it, every tour counts.
  */
 export function pickStartHereTourId(
-  tours: readonly { id: string; name: string }[],
+  tours: readonly { id: string; name: string; diagramId?: string | null }[],
   preferredName: string | null,
+  diagramId?: string,
 ): string | null {
-  const preferred = preferredName ? tours.find(t => t.name === preferredName) : undefined;
-  return (preferred ?? tours[0])?.id ?? null;
+  const here = diagramId ? tours.filter(t => (t.diagramId ?? MAP_DIAGRAM_ID) === diagramId) : tours;
+  const preferred = preferredName ? here.find(t => t.name === preferredName) : undefined;
+  return (preferred ?? here[0])?.id ?? null;
 }
 
 export const START_HERE_TOUR: string | null = process.env.NEXT_PUBLIC_START_HERE_TOUR?.trim() || null;
 
 /**
  * Open on a tour (Dec 10): when NEXT_PUBLIC_OPEN_ON_TOUR is exactly "true",
- * the app starts the Start-here tour (above: the named one, else the map's
- * first) as soon as the data loads, with the waypoint panel collapsed, instead
- * of landing on the full map with the panel's "Getting oriented" text. Off
- * everywhere by default; set per site and inlined at build time.
+ * the app selects the Start-here tour (above: the named one, else the first)
+ * of the diagram it lands on as soon as the data loads, instead of landing
+ * with no tour selected; since doors-and-tours-per-diagram that is the root's
+ * tour on a plain launch and the child's on a deep link. Off everywhere by
+ * default; set per site and inlined at build time.
  */
 export const OPEN_ON_TOUR: boolean = process.env.NEXT_PUBLIC_OPEN_ON_TOUR?.trim() === 'true';
 

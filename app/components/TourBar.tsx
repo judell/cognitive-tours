@@ -5,7 +5,7 @@ import type { FilterState, Tour, TourStop, Waypoint, WaypointType } from '@/app/
 import { WAYPOINT_TYPES } from '@/app/lib/types';
 import { WAYPOINT_COLORS } from '@/app/lib/waypoint-colors';
 import { WaypointTypeIcon } from '@/app/lib/waypoint-icons';
-import { generateFullMapMarkdown, generateTourMarkdown, tourSlug } from '@/app/lib/tour-markdown';
+import { generateFullMapMarkdown, generateTourMarkdown, tourSlug, tourTitle } from '@/app/lib/tour-markdown';
 import { PROJECT_NAME } from '@/app/lib/project';
 import { useRepoUrl } from '@/app/lib/repo';
 
@@ -23,7 +23,10 @@ const FILTER_PRESETS: { label: string; types: WaypointType[] }[] = [
 ];
 
 interface TourBarProps {
+  /** The tours of the diagram shown (Dec 10, doors-and-tours-per-diagram): the only ones the selector lists. */
   tours: Tour[];
+  /** How many tours live on other diagrams: named in a greyed line of the selector, never selectable. */
+  otherTourCount?: number;
   activeTourId: string | null;
   onSelectTour: (id: string | null) => void;
   /** The app adds the tour's diagram (the one shown) before saving. */
@@ -84,6 +87,7 @@ function editorSnapshot(e: Pick<TourEditorState, 'name' | 'description' | 'autho
 
 export default function TourBar({
   tours,
+  otherTourCount = 0,
   activeTourId,
   onSelectTour,
   onCreateTour,
@@ -251,8 +255,9 @@ export default function TourBar({
   const handleExport = () => {
     const tour = tours.find(t => t.id === activeTourId);
     if (!tour) return;
-    const markdown = generateTourMarkdown(tour, waypoints, { projectName: PROJECT_NAME, repoUrl });
-    const filename = `${filePrefix}${tourSlug(tour.name)}-${new Date().toISOString().slice(0, 10)}.md`;
+    // Off the root, the tour is titled with its diagram's name, in the heading and the file name.
+    const markdown = generateTourMarkdown(tour, waypoints, { projectName: PROJECT_NAME, repoUrl, diagramName });
+    const filename = `${filePrefix}${tourSlug(tourTitle(tour, diagramName))}-${new Date().toISOString().slice(0, 10)}.md`;
     downloadFile(markdown, filename);
   };
 
@@ -290,17 +295,25 @@ export default function TourBar({
     activeTourId ? 'border-green-600' : 'border-white/70'
   }`;
 
+  // The selector lists the tours of the diagram shown (Dec 10, doors-and-
+  // tours-per-diagram); tours elsewhere are counted in a greyed line so a
+  // reader knows they exist, and found by going to their diagram.
   const tourOptions = (
     <>
-      <option value="">None (show full map)</option>
+      <option value="">None (show this diagram)</option>
       {sortedTours.length > 0 ? (
-        <optgroup label={`Tours (${sortedTours.length})`}>
+        <optgroup label={`Tours on this diagram (${sortedTours.length})`}>
           {sortedTours.map(t => (
             <option key={t.id} value={t.id}>{t.name}</option>
           ))}
         </optgroup>
       ) : (
-        <option disabled>No tours yet: use + New Tour</option>
+        <option disabled>No tours on this diagram yet: use + New Tour</option>
+      )}
+      {otherTourCount > 0 && (
+        <option disabled data-testid="tours-elsewhere">
+          {otherTourCount} tour{otherTourCount === 1 ? '' : 's'} on other diagrams
+        </option>
       )}
     </>
   );

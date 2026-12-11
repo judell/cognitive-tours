@@ -254,10 +254,15 @@ test('selecting a tour opens no stop; the map stays whole, stops are numbered, S
   await page.keyboard.press('Escape');
   await expect(dialog).toHaveCount(0);
 
-  // The selector's None ends the tour: no badges, no header.
+  // The selector's None ends the tour: no badges, no header. (Since
+  // doors-and-tours-per-diagram it reads "show this diagram": the selector
+  // lists the diagram's tours, and None shows the diagram without one.)
+  await expect(page.locator('#tour-select option').first()).toHaveText('None (show this diagram)');
   await page.getByLabel('Tour:').selectOption({ value: '' });
   await expect(page.locator('#tour-select')).toHaveValue('');
-  await expect(page.getByTestId('tour-header')).toHaveCount(0);
+  // The tour's name leaves the row above the map (the row itself stays when
+  // the site has other diagrams: it holds the breadcrumb).
+  await expect(page.locator('#tour-header-name')).toHaveCount(0);
   await expect(page.getByTestId('stop-badge')).toHaveCount(0);
   await expect(page.locator('[data-last-read]')).toHaveCount(0);
 });

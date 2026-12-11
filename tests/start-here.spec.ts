@@ -63,6 +63,46 @@ test.describe('Start here walkthrough', () => {
     await expect(page.locator('#tour-select')).not.toHaveValue('');
   });
 
+  test('on a deep-linked diagram it selects that diagram\'s tour and stays there', async ({ page, request }) => {
+    // A child diagram with one waypoint and one tour of its own (a tour
+    // belongs to its diagram since doors-and-tours-per-diagram, Dec 10).
+    const suffix = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+    const diagramId = `d-intro-${suffix}`;
+    const diagramName = `Intro child ${suffix.slice(-6)}`;
+    const waypointId = `w-intro-${suffix}`;
+    const tourId = `t-intro-${suffix}`;
+    expect((await request.post('/api/diagrams', { data: { id: diagramId, name: diagramName } })).ok()).toBeTruthy();
+    try {
+      expect(
+        (await request.post('/api/waypoints', {
+          data: { id: waypointId, label: `Intro stop ${suffix.slice(-6)}`, type: 'Feature', diagramId, position: { x: 100, y: 100 } },
+        })).ok(),
+      ).toBeTruthy();
+      expect(
+        (await request.post('/api/tours', {
+          data: { id: tourId, name: `Intro tour ${suffix.slice(-6)}`, description: '', diagramId, stops: [{ waypointId }] },
+        })).ok(),
+      ).toBeTruthy();
+
+      await page.goto(`/?d=${diagramId}`);
+      const card = page.getByRole('dialog', { name: 'Intro', exact: true });
+      await expect(card).toContainText('1 of 4');
+      await card.getByRole('button', { name: 'Next' }).click();
+      await card.getByRole('button', { name: 'Next' }).click();
+      await expect(card).toContainText('Step through a tour');
+      // The child's tour, not the root's first; still on the child.
+      await expect(page.locator('#tour-select')).toHaveValue(tourId);
+      await expect(page.getByTestId('breadcrumb-current')).toHaveText(diagramName);
+      await expect(page.getByTestId('start-here-arrow')).toBeVisible();
+      await card.getByRole('button', { name: 'Skip' }).click();
+      await expect(card).toHaveCount(0);
+    } finally {
+      await request.delete(`/api/tours/${tourId}`);
+      await request.delete(`/api/waypoints/${waypointId}`);
+      await request.delete(`/api/diagrams/${diagramId}`);
+    }
+  });
+
   test('on an empty map it has two steps and skips the tour ones', async ({ page }) => {
     await page.route('**/api/data', route =>
       route.fulfill({ json: { waypoints: [], edges: [], tours: [] } }),

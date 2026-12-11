@@ -1,6 +1,7 @@
 'use client';
 
 import { useState, useCallback, useEffect, useMemo, useRef } from 'react';
+import { createPortal } from 'react-dom';
 import type { Waypoint, WaypointEdge, Tour, TourStop, FilterState, Diagram } from '@/app/lib/types';
 import { WAYPOINT_TYPES } from '@/app/lib/types';
 import WaypointGraph, { type LinkEnds } from './WaypointGraph';
@@ -9,7 +10,8 @@ import WaypointDialog, { type DialogDoor, type DialogStop } from './WaypointDial
 import LinkDetail from './LinkDetail';
 import TourBar from './TourBar';
 import TourMarkdownView from './TourMarkdownView';
-import WaypointForm from './WaypointForm';
+import WaypointForm, { type WaypointFormData } from './WaypointForm';
+import { tourTitle } from '@/app/lib/tour-markdown';
 import {
   OPEN_ON_TOUR,
   PROJECT_NAME,
@@ -109,11 +111,11 @@ type NewWaypointData = Omit<Waypoint, 'id' | 'position' | 'diagramId' | 'opensDi
 
 const JSON_HEADERS = { 'Content-Type': 'application/json' };
 
-// A new id for a waypoint, edge or tour, made in the browser. The timestamp
-// alone could repeat when two saves land in the same millisecond (two people
-// on one site, or parallel test runs), and the server then refuses the
-// second; the random ending makes that practically impossible.
-function newId(prefix: 'w' | 'e' | 't'): string {
+// A new id for a waypoint, edge, tour or diagram, made in the browser. The
+// timestamp alone could repeat when two saves land in the same millisecond
+// (two people on one site, or parallel test runs), and the server then
+// refuses the second; the random ending makes that practically impossible.
+function newId(prefix: 'w' | 'e' | 't' | 'd'): string {
   return `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 }
 
@@ -161,7 +163,17 @@ function askForPasscode(again: boolean): Promise<string | null> {
 // while any are, so an older copy can't overwrite an optimistic change.
 let pendingWrites = 0;
 
-async function apiFetch(url: string, options: RequestInit): Promise<void> {
+/** A refused write, with the server's reason when it gave one (`{ error }`), for the red banner. */
+class ApiError extends Error {
+  constructor(
+    public readonly status: number,
+    public readonly detail: string | null,
+  ) {
+    super(`HTTP ${status}`);
+  }
+}
+
+async function apiFetch(url: string, options: RequestInit): Promise<Response> {
   pendingWrites++;
   try {
     let passcode = savedPasscode();
@@ -170,16 +182,213 @@ async function apiFetch(url: string, options: RequestInit): Promise<void> {
       if (passcode) headers.set(EDIT_PASSCODE_HEADER, passcode);
       const res = await fetch(url, { ...options, headers });
       if (res.status !== 401) {
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        return;
+        if (!res.ok) {
+          let detail: string | null = null;
+          try {
+            detail = ((await res.json()) as { error?: string }).error ?? null;
+          } catch {
+            // No JSON body: the status is all there is.
+          }
+          throw new ApiError(res.status, detail);
+        }
+        return res;
       }
       passcode = await askForPasscode(passcode !== null);
       if (!passcode) throw new Error('Edit cancelled: this map needs a passcode');
     }
-    throw new Error('HTTP 401');
+    throw new ApiError(401, null);
   } finally {
     pendingWrites--;
   }
+}
+
+/**
+ * The current diagram's menu in the breadcrumb (Dec 10, doors-and-tours-per-
+ * diagram): rename in place, and delete. The breadcrumb is drawn by
+ * WaypointGraph, so this is rendered into its `nav` through a portal, after
+ * the names: a "⋯" button opening Rename diagram / Delete diagram, and, while
+ * renaming, a text box with Save and Cancel (Enter saves, Escape cancels) in
+ * place of the current name, which a click on also starts. The root can be
+ * renamed too (so "Map" can become "Overview"); deleting it, or a diagram
+ * that still holds anything, the server refuses and the app says so.
+ */
+function DiagramMenu({
+  container,
+  name,
+  onRename,
+  onDelete,
+}: {
+  container: HTMLElement;
+  name: string;
+  onRename: (name: string) => void;
+  onDelete: () => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const [renaming, setRenaming] = useState(false);
+  const [value, setValue] = useState(name);
+  const menuRef = useRef<HTMLDivElement>(null);
+
+  // A new nav means a new diagram: close the menu and any rename. Derived
+  // during render rather than by remounting on a key: unmounting a component
+  // whose portal targets a subtree deleted in the same commit (the graph's
+  // remount per diagram) left the old diagram's DOM in the document.
+  const [seenContainer, setSeenContainer] = useState(container);
+  if (seenContainer !== container) {
+    setSeenContainer(container);
+    setOpen(false);
+    setRenaming(false);
+  }
+
+  const startRename = useCallback(() => {
+    setValue(name);
+    setOpen(false);
+    setRenaming(true);
+  }, [name]);
+
+  // A click on the current name starts the rename (the name is WaypointGraph's
+  // element, so the listener sits on the nav).
+  useEffect(() => {
+    const current = container.querySelector<HTMLElement>('[data-testid="breadcrumb-current"]');
+    if (current) {
+      current.style.cursor = 'text';
+      current.title = `${name} (click to rename)`;
+    }
+    const onClick = (e: MouseEvent) => {
+      if ((e.target as Element | null)?.closest?.('[data-testid="breadcrumb-current"]')) startRename();
+    };
+    container.addEventListener('click', onClick);
+    return () => {
+      container.removeEventListener('click', onClick);
+      if (current) {
+        current.style.cursor = '';
+        current.title = name;
+      }
+    };
+  }, [container, name, startRename]);
+
+  // The text box takes the name's place while renaming.
+  useEffect(() => {
+    const current = container.querySelector<HTMLElement>('[data-testid="breadcrumb-current"]');
+    if (!current) return;
+    current.style.display = renaming ? 'none' : '';
+    return () => {
+      current.style.display = '';
+    };
+  }, [container, renaming]);
+
+  // The menu closes on a click anywhere else (capture phase, as the filter
+  // panel: React Flow stops pointer events from bubbling off the canvas).
+  useEffect(() => {
+    if (!open) return;
+    const onPointerDown = (e: PointerEvent) => {
+      if (menuRef.current && !menuRef.current.contains(e.target as Node)) setOpen(false);
+    };
+    document.addEventListener('pointerdown', onPointerDown, true);
+    return () => document.removeEventListener('pointerdown', onPointerDown, true);
+  }, [open]);
+
+  const finishRename = () => {
+    const next = value.trim();
+    if (next && next !== name) onRename(next);
+    setRenaming(false);
+  };
+
+  return createPortal(
+    renaming ? (
+      <form
+        data-testid="diagram-rename-form"
+        className="flex items-center gap-1 min-w-0"
+        onSubmit={e => {
+          e.preventDefault();
+          finishRename();
+        }}
+      >
+        <input
+          autoFocus
+          data-testid="diagram-name-input"
+          aria-label="Diagram name"
+          value={value}
+          onChange={e => setValue(e.target.value)}
+          onFocus={e => e.target.select()}
+          onKeyDown={e => {
+            if (e.key === 'Escape') {
+              e.stopPropagation();
+              setRenaming(false);
+            }
+          }}
+          className="border border-gray-300 rounded px-2 py-0.5 text-sm font-bold text-gray-900 w-48 max-w-[40vw]"
+        />
+        <button
+          type="submit"
+          data-testid="diagram-rename-save"
+          disabled={!value.trim()}
+          className="px-2 py-0.5 text-sm bg-blue-600 text-white rounded hover:bg-blue-700 disabled:opacity-40"
+        >
+          Save
+        </button>
+        <button
+          type="button"
+          data-testid="diagram-rename-cancel"
+          onClick={() => setRenaming(false)}
+          className="px-2 py-0.5 text-sm border border-gray-300 rounded hover:bg-gray-50"
+        >
+          Cancel
+        </button>
+      </form>
+    ) : (
+      <div
+        className="relative shrink-0"
+        ref={menuRef}
+        onKeyDown={e => {
+          if (e.key === 'Escape' && open) {
+            e.stopPropagation();
+            setOpen(false);
+          }
+        }}
+      >
+        <button
+          type="button"
+          aria-label="Diagram menu"
+          title="Rename or delete this diagram"
+          aria-haspopup="menu"
+          aria-expanded={open}
+          data-testid="diagram-menu-button"
+          onClick={() => setOpen(o => !o)}
+          className="w-6 h-6 rounded text-gray-500 hover:bg-gray-100 hover:text-gray-900 text-base leading-none"
+        >
+          ⋯
+        </button>
+        {open && (
+          <div
+            role="menu"
+            data-testid="diagram-menu"
+            className="absolute left-0 top-full mt-1 z-20 min-w-[11rem] bg-white border border-gray-200 rounded-lg shadow-lg py-1 text-sm text-gray-900"
+          >
+            <button
+              role="menuitem"
+              data-testid="diagram-rename"
+              onClick={startRename}
+              className="w-full text-left px-3 py-1.5 hover:bg-gray-50"
+            >
+              Rename diagram
+            </button>
+            <button
+              role="menuitem"
+              data-testid="diagram-delete"
+              onClick={() => {
+                setOpen(false);
+                onDelete();
+              }}
+              className="w-full text-left px-3 py-1.5 text-red-600 hover:bg-red-50"
+            >
+              Delete diagram
+            </button>
+          </div>
+        )}
+      </div>
+    ),
+    container,
+  );
 }
 
 export default function CognitiveToursApp() {
@@ -197,8 +406,13 @@ export default function CognitiveToursApp() {
   // Which door each child diagram was entered through in this page view, so
   // going up lands with that door selected (else the first door that opens it).
   const doorUsedRef = useRef<Map<string, string>>(new Map());
-  // Open on a tour (below) happens once per page load, and not when the URL
-  // asked for a diagram: a deep link lands where it points.
+  // The diagram shown, for callbacks that outlive a render (the refresh below).
+  const currentDiagramIdRef = useRef(currentDiagramId);
+  useEffect(() => {
+    currentDiagramIdRef.current = currentDiagramId;
+  }, [currentDiagramId]);
+  // Open on a tour (below) happens once per page load, on whichever diagram
+  // the page lands on (the root, or the one a deep link names).
   const launchedOnTourRef = useRef(false);
   const [selectedWaypointId, setSelectedWaypointId] = useState<string | null>(null);
   // The link shown in the dialog (About this link); never together with a waypoint.
@@ -286,14 +500,16 @@ export default function CognitiveToursApp() {
   const [newOnly, setNewOnly] = useState(false);
   if (newOnly && newWaypointIds.size === 0) setNewOnly(false);
 
-  // What the diagram shown holds: its waypoints, and the links with both ends
-  // on it (a link carries no diagram; one whose ends are on different diagrams
-  // is kept in the data and drawn nowhere). Every tour of the site is still
-  // listed; selecting one goes to its diagram.
+  // What the diagram shown holds: its waypoints, the links with both ends on
+  // it (a link carries no diagram; one whose ends are on different diagrams
+  // is kept in the data and drawn nowhere), and since doors-and-tours-per-
+  // diagram its tours: the selector lists only these, and counts the rest.
   const diagramWaypoints = useMemo(
     () => waypoints.filter(w => diagramOf(w) === currentDiagramId),
     [waypoints, currentDiagramId],
   );
+  const diagramTours = useMemo(() => tours.filter(t => diagramOf(t) === currentDiagramId), [tours, currentDiagramId]);
+  const otherTourCount = tours.length - diagramTours.length;
   const diagramEdges = useMemo(() => {
     const here = new Set(diagramWaypoints.map(w => w.id));
     return edges.filter(e => here.has(e.source) && here.has(e.target));
@@ -303,6 +519,8 @@ export default function CognitiveToursApp() {
     [diagrams],
   );
   const currentDiagram = diagrams.find(d => d.id === currentDiagramId) ?? ROOT_DIAGRAM;
+  // Off the root, exports and the markdown view title a tour with its diagram's name.
+  const exportDiagramName = currentDiagramId === ROOT_DIAGRAM_ID ? null : currentDiagram.name;
   const diagramPath = useMemo(
     () => diagramPathIds.map(id => ({ id, name: diagramNameOf(id) ?? id })),
     [diagramPathIds, diagramNameOf],
@@ -355,7 +573,6 @@ export default function CognitiveToursApp() {
         // The diagram in the URL (?d=<id>), if it exists; else the root, and
         // an unknown or deleted id is taken out of the URL so a reload agrees.
         const asked = diagramIdFromSearch(window.location.search);
-        if (asked) launchedOnTourRef.current = true;
         if (asked && loadedDiagrams.some(d => d.id === asked)) {
           setCurrentDiagramId(asked);
           setDiagramPathIds(diagramPathTo(asked, data.waypoints.map(w => ({ diagramId: diagramOf(w), opensDiagramId: w.opensDiagramId }))));
@@ -422,7 +639,10 @@ export default function CognitiveToursApp() {
         const edgeIds = new Set(data.edges.map(e => e.id));
         setSelectedWaypointId(prev => (prev && !waypointIds.has(prev) ? null : prev));
         setSelectedEdgeId(prev => (prev && !edgeIds.has(prev) ? null : prev));
-        setActiveTourId(prev => (prev && !data.tours.some(t => t.id === prev) ? null : prev));
+        // A tour deleted elsewhere, or moved off the diagram shown, ends.
+        setActiveTourId(prev =>
+          prev && !data.tours.some(t => t.id === prev && diagramOf(t) === currentDiagramIdRef.current) ? null : prev,
+        );
         // A delete someone undid or redid elsewhere: don't let undo duplicate it.
         undoStackRef.current = undoStackRef.current.filter(e =>
           e.kind === 'waypoint'
@@ -518,9 +738,10 @@ export default function CognitiveToursApp() {
   // don't). Down through a door remembers the door, so going back up lands
   // with that door selected and its card closed; up to a diagram on the path
   // keeps the path descended; anywhere else (Forward, a deep link) the path
-  // is computed from the first door that opens each diagram. A tour on
-  // another diagram ends; the search clears; the type filters stay. The
-  // graph remounts for the new diagram (its key), which fits it to the window.
+  // is computed from the first door that opens each diagram. The active tour
+  // ends (a tour belongs to its diagram, since doors-and-tours-per-diagram);
+  // the search clears; the type filters stay. The graph remounts for the new
+  // diagram (its key), which fits it to the window.
   // The breadcrumb and the card's Open ask "Save your changes?" first
   // (navigateTo, below); Back and Forward don't, like a reload.
   const goToDiagram = useCallback(
@@ -550,7 +771,7 @@ export default function CognitiveToursApp() {
       } else {
         path = diagramPathTo(id, waypoints.map(w => ({ diagramId: diagramOf(w), opensDiagramId: w.opensDiagramId })));
       }
-      if (activeTour && diagramOf(activeTour) !== id) {
+      if (activeTour) {
         setActiveTourId(null);
         setActiveTourStepRaw(0);
         setMarkdownViewOpen(false);
@@ -580,6 +801,64 @@ export default function CognitiveToursApp() {
       if (door?.opensDiagramId) navigateTo(door.opensDiagramId, { doorId });
     },
     [waypoints, navigateTo],
+  );
+
+  // Diagrams from the app (Dec 10, doors-and-tours-per-diagram). A new one
+  // comes from the waypoint form's "New diagram…" (handleFormSave, below),
+  // which needs it on the server before the door that opens it is saved, so
+  // this resolves once the server has it (null if it refused; the caller says
+  // so). Rename is optimistic with rollback, like updateEdge. Delete asks the
+  // server first: it refuses the root and a diagram that still holds
+  // waypoints or tours, and its reason goes in the red banner; on success the
+  // app lands on the parent with the door that opened the diagram selected
+  // (goToDiagram finds it while the door still opens it), and forgets the
+  // diagram and the door's opensDiagramId, as the server did.
+  const createDiagram = useCallback(async (name: string): Promise<Diagram | null> => {
+    const id = newId('d');
+    const diagram: Diagram = { id, name, createdAt: new Date().toISOString() };
+    setDiagrams(prev => [...prev, diagram]);
+    try {
+      await apiFetch('/api/diagrams', { method: 'POST', headers: JSON_HEADERS, body: JSON.stringify({ id, name }) });
+      return diagram;
+    } catch {
+      setDiagrams(prev => prev.filter(d => d.id !== id));
+      return null;
+    }
+  }, []);
+
+  const renameDiagram = useCallback(
+    (id: string, name: string) => {
+      const original = diagrams.find(d => d.id === id);
+      if (!original || original.name === name) return;
+      setDiagrams(prev => prev.map(d => (d.id === id ? { ...d, name } : d)));
+      void (async () => {
+        try {
+          await apiFetch(`/api/diagrams/${id}`, { method: 'PUT', headers: JSON_HEADERS, body: JSON.stringify({ name }) });
+        } catch {
+          setDiagrams(prev => prev.map(d => (d.id === id ? original : d)));
+          setErrorMessage('Failed to rename diagram.');
+          clearErrorAfterDelay();
+        }
+      })();
+    },
+    [diagrams, clearErrorAfterDelay],
+  );
+
+  const deleteDiagram = useCallback(
+    async (id: string) => {
+      const parentId = diagramPathIds[diagramPathIds.indexOf(id) - 1] ?? ROOT_DIAGRAM_ID;
+      try {
+        await apiFetch(`/api/diagrams/${id}`, { method: 'DELETE' });
+      } catch (err) {
+        setErrorMessage(err instanceof ApiError && err.detail ? err.detail : 'Failed to delete diagram.');
+        clearErrorAfterDelay();
+        return;
+      }
+      if (currentDiagramId === id) goToDiagram(parentId);
+      setDiagrams(prev => prev.filter(d => d.id !== id));
+      setWaypoints(prev => prev.map(w => (w.opensDiagramId === id ? { ...w, opensDiagramId: null } : w)));
+    },
+    [diagramPathIds, currentDiagramId, goToDiagram, clearErrorAfterDelay],
   );
 
   // Back and Forward: the diagram the URL now names, without a new entry.
@@ -1245,11 +1524,11 @@ export default function CognitiveToursApp() {
   // tour and opens no stop: the Start here arrow on stop 1 is the way in,
   // and any stop can be clicked. "None" ends a tour; Escape never does
   // (since Dec 10 it closes the dialog, or nothing).
+  // A tour belongs to its diagram (doors-and-tours-per-diagram): the selector
+  // offers only the diagram shown's tours, so selecting one never changes
+  // diagram (the Dec 10 interim rule that went to the tour's diagram first is
+  // gone with the scoped selector).
   const selectTour = useCallback((id: string | null) => {
-    // A tour of another diagram: go there first (the tours of every diagram
-    // are listed until tours-per-diagram scopes the selector).
-    const tour = id ? tours.find(t => t.id === id) : null;
-    if (tour && diagramOf(tour) !== currentDiagramId) goToDiagram(diagramOf(tour));
     setActiveTourId(id);
     setActiveTourStepRaw(0);
     setSelectedEdgeId(null);
@@ -1263,7 +1542,7 @@ export default function CognitiveToursApp() {
       setFilterState(DEFAULT_FILTER_STATE);
       setNewOnly(false);
     }
-  }, [tours, currentDiagramId, goToDiagram]);
+  }, []);
 
   // Ctrl/⌘-Z undoes the most recent delete, except while typing or with a
   // form, the tour editor, or a dialog (the waypoint dialog, the skills
@@ -1282,26 +1561,28 @@ export default function CognitiveToursApp() {
 
   // The Intro's "Step through a tour" selects a tour, unless one is running,
   // so the Start here arrow is on screen: the site's
-  // NEXT_PUBLIC_START_HERE_TOUR if it's on the map, else the first.
+  // NEXT_PUBLIC_START_HERE_TOUR if it's on the diagram shown, else that
+  // diagram's first tour (a tour belongs to its diagram).
   const showTourForStartHere = useCallback(() => {
     if (activeTourId) return;
-    const id = pickStartHereTourId(tours, START_HERE_TOUR);
+    const id = pickStartHereTourId(tours, START_HERE_TOUR, currentDiagramId);
     if (id) selectTour(id);
-  }, [activeTourId, tours, selectTour]);
+  }, [activeTourId, tours, currentDiagramId, selectTour]);
 
   // Open on a tour (Dec 10; NEXT_PUBLIC_OPEN_ON_TOUR): once the data has
-  // loaded, select the same tour Start here would, so a site lands in a tour
-  // rather than on the full map (Jon, Dec 10: "open on the first available
-  // tour, no panel open"); like any tour selection, no stop is open and the
-  // Start here arrow points at stop 1. Once per page load: a tour switch and
-  // the come-back-to-the-tab refresh never re-open it. A map with no tours
-  // launches as before.
+  // loaded, select the same tour Start here would on the diagram the page
+  // landed on (the root, or the one a ?d= deep link names), so a site lands
+  // in a tour rather than on a bare diagram (Jon, Dec 10: "open on the first
+  // available tour, no panel open"); like any tour selection, no stop is open
+  // and the Start here arrow points at stop 1. Once per page load: a tour
+  // switch and the come-back-to-the-tab refresh never re-open it. A diagram
+  // with no tours launches as before.
   useEffect(() => {
     if (!OPEN_ON_TOUR || launchedOnTourRef.current || loadState !== 'ready') return;
     launchedOnTourRef.current = true;
-    const id = pickStartHereTourId(tours, START_HERE_TOUR);
+    const id = pickStartHereTourId(tours, START_HERE_TOUR, currentDiagramId);
     if (id) selectTour(id);
-  }, [loadState, tours, selectTour]);
+  }, [loadState, tours, currentDiagramId, selectTour]);
 
   // Prev / Next in the dialog, and the Start here arrow: open a stop by its
   // index. The dialog stays open; the graph pans only if the stop is off
@@ -1330,11 +1611,48 @@ export default function CognitiveToursApp() {
       : null;
   const showStartHereArrow = !!activeTour && activeTourLength > 0 && !tourVisited;
 
-  // The card's Open <diagram> button, when the open waypoint is a door.
+  // Continue in <diagram> (doors-and-tours-per-diagram): from a door that is
+  // a stop of the tour, go down through it and, if the child has exactly one
+  // tour, start it at stop 1 (its card open); otherwise just go down. The
+  // descent ends the parent's tour (goToDiagram), and Up afterwards doesn't
+  // resume it. The state set after goToDiagram's wins within the batch.
+  const continueThrough = useCallback(
+    (doorId: string) => {
+      const childId = waypoints.find(w => w.id === doorId)?.opensDiagramId;
+      if (!childId) return;
+      guardPanelEdit(() => {
+        goToDiagram(childId, { doorId });
+        const childTours = tours.filter(t => diagramOf(t) === childId);
+        if (childTours.length !== 1) return;
+        const [only] = childTours;
+        setActiveTourId(only.id);
+        setActiveTourStepRaw(0);
+        setLastReadStopId(null);
+        setMarkdownViewOpen(false);
+        setFilterState(DEFAULT_FILTER_STATE);
+        setNewOnly(false);
+        const first = only.stops[0];
+        setTourVisited(!!first);
+        if (first) {
+          setSelectedWaypointId(first.waypointId);
+          setSelectedEdgeId(null);
+          setDialogOpen(true);
+        }
+      });
+    },
+    [waypoints, tours, guardPanelEdit, goToDiagram],
+  );
+
+  // The card's door row, when the open waypoint is a door: what it opens,
+  // Open, and for a stop of the tour Continue in <diagram>.
   const openDiagramName = selectedWaypoint?.opensDiagramId ? diagramNameOf(selectedWaypoint.opensDiagramId) : null;
   const dialogDoor: DialogDoor | null =
     selectedWaypoint && openDiagramName
-      ? { diagramName: openDiagramName, onOpen: () => descendThrough(selectedWaypoint.id) }
+      ? {
+          diagramName: openDiagramName,
+          onOpen: () => descendThrough(selectedWaypoint.id),
+          onContinue: openStopIndex >= 0 ? () => continueThrough(selectedWaypoint.id) : undefined,
+        }
       : null;
 
   // Make-room and the zoom-to-new run on the diagram shown; what's new on
@@ -1390,17 +1708,54 @@ export default function CognitiveToursApp() {
   );
   const closeForm = useCallback(() => setForm({ open: false }), []);
 
+  // Saving the form. With "New diagram…" chosen (doors-and-tours-per-diagram)
+  // the diagram is created first, then the waypoint saved as its door; if the
+  // diagram can't be created, the waypoint is saved without the new door (an
+  // edited waypoint keeps the door it had) and the red banner says so.
   const handleFormSave = useCallback(
-    (data: Omit<Waypoint, 'id' | 'position'>) => {
-      if (form.open && form.mode === 'create') {
-        createWaypoint(data, form.position);
-      } else if (form.open && form.mode === 'edit') {
-        updateWaypoint(form.waypoint.id, data);
-      }
+    (data: WaypointFormData) => {
+      const { newDiagramName, ...fields } = data;
+      const opened = form;
       closeForm();
+      const save = (values: Omit<WaypointFormData, 'newDiagramName'>) => {
+        if (opened.open && opened.mode === 'create') createWaypoint(values, opened.position);
+        else if (opened.open && opened.mode === 'edit') updateWaypoint(opened.waypoint.id, values);
+      };
+      if (!newDiagramName) {
+        save(fields);
+        return;
+      }
+      void (async () => {
+        const diagram = await createDiagram(newDiagramName);
+        if (diagram) {
+          save({ ...fields, opensDiagramId: diagram.id });
+          return;
+        }
+        save({ ...fields, opensDiagramId: opened.open && opened.mode === 'edit' ? opened.waypoint.opensDiagramId ?? null : null });
+        setErrorMessage(`Saved "${fields.label}" without its door: the diagram "${newDiagramName}" couldn't be created.`);
+        clearErrorAfterDelay();
+      })();
     },
-    [form, createWaypoint, updateWaypoint, closeForm],
+    [form, createWaypoint, updateWaypoint, closeForm, createDiagram, clearErrorAfterDelay],
   );
+
+  // The current diagram's menu lives in the breadcrumb, which WaypointGraph
+  // draws: find its nav whenever the map area's DOM changes (the graph
+  // remounts per diagram, and the row comes and goes), and portal into it.
+  const mapAreaRef = useRef<HTMLDivElement>(null);
+  const [breadcrumbEl, setBreadcrumbEl] = useState<HTMLElement | null>(null);
+  useEffect(() => {
+    const area = mapAreaRef.current;
+    if (!area) return;
+    const find = () => {
+      const el = area.querySelector<HTMLElement>('[data-testid="breadcrumb"]');
+      setBreadcrumbEl(prev => (prev === el ? prev : el));
+    };
+    find();
+    const observer = new MutationObserver(find);
+    observer.observe(area, { childList: true, subtree: true });
+    return () => observer.disconnect();
+  }, [loadState]);
 
   // T016: Loading and error states
   if (loadState === 'loading') {
@@ -1482,14 +1837,15 @@ export default function CognitiveToursApp() {
             walkthrough and the plugin's commands with this site filled in. The span is the
             walkthrough's ring target, so it stays a box; it wraps on its own like any pill. */}
         <TourBar
-          tours={tours}
+          tours={diagramTours}
+          otherTourCount={otherTourCount}
           activeTourId={activeTourId}
           onSelectTour={id => guardPanelEdit(() => selectTour(id))}
           onCreateTour={createTour}
           onUpdateTour={updateTour}
           onDeleteTour={deleteTour}
           waypoints={diagramWaypoints}
-          diagramName={currentDiagramId === ROOT_DIAGRAM_ID ? null : currentDiagram.name}
+          diagramName={exportDiagramName}
           isNewStop={isNewStop}
           onStopSeen={(tourId, waypointId) => markStopsSeen([stopKey(tourId, waypointId)])}
           markdownViewOpen={markdownViewOpen}
@@ -1503,7 +1859,7 @@ export default function CognitiveToursApp() {
         >
           <StartHere
             mapIsEmpty={waypoints.length === 0}
-            hasTours={tours.length > 0}
+            hasTours={diagramTours.length > 0}
             onShowTour={showTourForStartHere}
           />
           <span data-start-here="skills">
@@ -1522,9 +1878,14 @@ export default function CognitiveToursApp() {
           area isolates its stacking context, so React Flow's own z-indexes
           (node toolbars) stay under the card and the fixed dialogs. */}
       <div className="relative flex flex-1 overflow-hidden">
-        <div data-start-here="map" className="flex-1 relative overflow-hidden isolate">
+        <div ref={mapAreaRef} data-start-here="map" className="flex-1 relative overflow-hidden isolate">
           {showingMarkdown ? (
-            <TourMarkdownView tour={activeTour} waypoints={waypoints} activeStepIndex={activeTourStep} />
+            <TourMarkdownView
+              // Titled with the diagram's name off the root, as the export is.
+              tour={{ ...activeTour, name: tourTitle(activeTour, exportDiagramName) }}
+              waypoints={waypoints}
+              activeStepIndex={activeTourStep}
+            />
           ) : (
             <WaypointGraph
               // A fresh canvas per diagram: entering one fits it to the window.
@@ -1584,6 +1945,16 @@ export default function CognitiveToursApp() {
               coveredRef={cardRef}
             />
           )}
+          {/* Rename / Delete for the diagram shown, in the breadcrumb's nav (a portal).
+              One instance, never keyed: see DiagramMenu. */}
+          {breadcrumbEl && !showingMarkdown && (
+            <DiagramMenu
+              container={breadcrumbEl}
+              name={currentDiagram.name}
+              onRename={name => renameDiagram(currentDiagramId, name)}
+              onDelete={() => void deleteDiagram(currentDiagramId)}
+            />
+          )}
           {/* The reading surface: the selected link or waypoint in a card
               docked in this area's bottom-right corner, over the map (which
               never resizes for it). The fixed edit form and the "Save your
@@ -1635,6 +2006,8 @@ export default function CognitiveToursApp() {
         <WaypointForm
           mode={form.mode}
           initialValues={form.mode === 'edit' ? form.waypoint : undefined}
+          diagrams={diagrams}
+          diagramId={form.mode === 'edit' ? diagramOf(form.waypoint) : currentDiagramId}
           onSave={handleFormSave}
           onCancel={closeForm}
           onDescriptionFocus={
