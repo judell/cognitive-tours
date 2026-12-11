@@ -26,10 +26,17 @@ interface TourBarProps {
   tours: Tour[];
   activeTourId: string | null;
   onSelectTour: (id: string | null) => void;
-  onCreateTour: (data: Omit<Tour, 'id'>) => void;
+  /** The app adds the tour's diagram (the one shown) before saving. */
+  onCreateTour: (data: Omit<Tour, 'id' | 'diagramId'>) => void;
   onUpdateTour: (id: string, data: Partial<Omit<Tour, 'id'>>) => void;
   onDeleteTour: (id: string) => void;
+  /** The waypoints of the diagram shown (Dec 10): the stop picker and Export full map work on them. */
   waypoints: Waypoint[];
+  /**
+   * The diagram shown, when it isn't the root (Dec 10, diagram-navigation):
+   * Export full map then exports this diagram, titled with its name.
+   */
+  diagramName?: string | null;
   /** A stop new to this browser with no narrative yet: red halo in Edit tour. */
   isNewStop?: (tourId: string, waypointId: string, narrative: string | null | undefined) => boolean;
   /** Clicking into a stop's narrative box counts as seeing it. */
@@ -83,6 +90,7 @@ export default function TourBar({
   onUpdateTour,
   onDeleteTour,
   waypoints,
+  diagramName = null,
   isNewStop,
   onStopSeen,
   markdownViewOpen,
@@ -248,9 +256,19 @@ export default function TourBar({
     downloadFile(markdown, filename);
   };
 
+  // Export full map exports the diagram shown. On the root it is the full
+  // map as before; on a child diagram the heading is the diagram's name (the
+  // project after it, as the full map's heading has) and the file is named
+  // after it too.
   const handleExportFullMap = () => {
-    const markdown = generateFullMapMarkdown(waypoints, { projectName: PROJECT_NAME, repoUrl });
-    const filename = `${filePrefix}full-map-${new Date().toISOString().slice(0, 10)}.md`;
+    let markdown = generateFullMapMarkdown(waypoints, { projectName: PROJECT_NAME, repoUrl });
+    let slug = 'full-map';
+    if (diagramName) {
+      const heading = PROJECT_NAME ? `# ${diagramName}: ${PROJECT_NAME}` : `# ${diagramName}`;
+      markdown = markdown.replace(/^# .*$/m, heading);
+      slug = tourSlug(diagramName) || 'diagram';
+    }
+    const filename = `${filePrefix}${slug}-${new Date().toISOString().slice(0, 10)}.md`;
     downloadFile(markdown, filename);
   };
 
@@ -401,7 +419,11 @@ export default function TourBar({
           Export tour ↓
         </button>
       ) : (
-        <button onClick={handleExportFullMap} className={PILL}>
+        <button
+          onClick={handleExportFullMap}
+          className={PILL}
+          title={diagramName ? `Export the diagram "${diagramName}" as markdown` : 'Export the full map as markdown'}
+        >
           Export full map ↓
         </button>
       )}

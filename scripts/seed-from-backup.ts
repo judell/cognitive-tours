@@ -1,6 +1,7 @@
 /**
  * Refresh local dev.db from a production backup JSON (the shape returned by
- * GET /api/data: { waypoints, edges, tours }).
+ * GET /api/data: { diagrams, waypoints, edges, tours }; backups before Dec 10
+ * have no diagrams, and everything in them lands on the one diagram, d-map).
  *
  * Usage:
  *   npx tsx scripts/seed-from-backup.ts <path-to-backup.json>
@@ -14,12 +15,14 @@ import { PrismaClient } from '../app/generated/prisma/client';
 import { PrismaBetterSqlite3 } from '@prisma/adapter-better-sqlite3';
 import * as path from 'path';
 import * as fs from 'fs';
-import type { Waypoint, WaypointEdge, Tour } from '../app/lib/types';
+import type { Diagram, Waypoint, WaypointEdge, Tour } from '../app/lib/types';
+import { MAP_DIAGRAM_ID } from '../app/lib/types';
 
 const PROJECT_ROOT = path.resolve(__dirname, '..');
 const DEV_DB_PATH = path.resolve(PROJECT_ROOT, 'prisma/dev.db');
 
 interface Backup {
+  diagrams?: Diagram[];
   waypoints: Waypoint[];
   edges: WaypointEdge[];
   tours: Tour[];
@@ -81,7 +84,16 @@ async function main() {
   await prisma.tour.deleteMany();
   await prisma.edge.deleteMany();
   await prisma.waypoint.deleteMany();
-  console.log('✓ Cleared existing waypoints, edges, and tours');
+  await prisma.diagram.deleteMany();
+  console.log('✓ Cleared existing diagrams, waypoints, edges, and tours');
+
+  // Diagrams first: d-map "Map" is always among them, so waypoints and tours
+  // without a diagramId (every backup before Dec 10) have somewhere to be.
+  const diagrams = backup.diagrams ?? [];
+  if (!diagrams.some(d => d.id === MAP_DIAGRAM_ID)) diagrams.unshift({ id: MAP_DIAGRAM_ID, name: 'Map', createdAt: new Date(0).toISOString() });
+  await prisma.diagram.createMany({
+    data: diagrams.map(d => ({ id: d.id, name: d.name, ...(d.createdAt ? { createdAt: new Date(d.createdAt) } : {}) })),
+  });
 
   await prisma.waypoint.createMany({
     data: backup.waypoints.map(w => ({
@@ -93,6 +105,8 @@ async function main() {
       filePath: w.filePath ?? null,
       posX: w.position.x,
       posY: w.position.y,
+      diagramId: w.diagramId ?? MAP_DIAGRAM_ID,
+      opensDiagramId: w.opensDiagramId ?? null,
     })),
   });
 
@@ -112,6 +126,7 @@ async function main() {
         name: t.name,
         description: t.description ?? '',
         author: t.author?.trim() || null,
+        diagramId: t.diagramId ?? MAP_DIAGRAM_ID,
         // Older backups predate these fields; the database defaults to now().
         ...(t.createdAt ? { createdAt: new Date(t.createdAt) } : {}),
         ...(t.updatedAt ? { updatedAt: new Date(t.updatedAt) } : {}),
@@ -126,7 +141,7 @@ async function main() {
     });
   }
 
-  console.log(`Imported ${backup.waypoints.length} waypoints, ${backup.edges.length} edges, ${backup.tours.length} tours`);
+  console.log(`Imported ${diagrams.length} diagrams, ${backup.waypoints.length} waypoints, ${backup.edges.length} edges, ${backup.tours.length} tours`);
   await prisma.$disconnect();
 }
 

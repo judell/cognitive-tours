@@ -1,3 +1,5 @@
+import { MAP_DIAGRAM_ID } from './types';
+
 /**
  * The project this deployment's map belongs to, e.g. "Acme" on a team site.
  * Set per Vercel project via NEXT_PUBLIC_PROJECT_NAME (inlined at build time);
@@ -58,3 +60,52 @@ export const START_HERE_TOUR: string | null = process.env.NEXT_PUBLIC_START_HERE
  * everywhere by default; set per site and inlined at build time.
  */
 export const OPEN_ON_TOUR: boolean = process.env.NEXT_PUBLIC_OPEN_ON_TOUR?.trim() === 'true';
+
+/**
+ * Diagrams (Dec 10): a site is a tree of linked diagrams, each small enough
+ * to read without zooming, and the app shows one at a time. The root every
+ * site has is `d-map`, "Map"; a waypoint whose `opensDiagramId` names another
+ * diagram is a door into it. The URL carries the current diagram as `?d=<id>`
+ * (nothing for the root), pushed on every descent or ascent, so Back goes up
+ * and a reload lands where you were.
+ */
+export const ROOT_DIAGRAM_ID: string = MAP_DIAGRAM_ID;
+export const DIAGRAM_PARAM = 'd';
+
+/** The diagram id in a URL's search string (`?d=<id>`), or null when there is none. */
+export function diagramIdFromSearch(search: string): string | null {
+  const value = new URLSearchParams(search).get(DIAGRAM_PARAM)?.trim();
+  return value || null;
+}
+
+/** The search string for a diagram: '' for the root, so the root's URL stays clean. */
+export function diagramSearch(id: string): string {
+  return id === ROOT_DIAGRAM_ID ? '' : `?${DIAGRAM_PARAM}=${encodeURIComponent(id)}`;
+}
+
+/**
+ * The path from the root to a diagram, for the breadcrumb on a reload or a
+ * deep link (when the path descended isn't known): each diagram's parent is
+ * the diagram of the first door that opens it. Stops at the root, at a
+ * diagram no door opens (the root is then put in front, so Up always has
+ * somewhere to go), or on a cycle. Ids only; the root alone for the root.
+ */
+export function diagramPathTo(
+  id: string,
+  waypoints: readonly { diagramId: string; opensDiagramId?: string | null }[],
+): string[] {
+  const path = [id];
+  const seen = new Set(path);
+  let current = id;
+  while (current !== ROOT_DIAGRAM_ID) {
+    const door = waypoints.find(w => w.opensDiagramId === current);
+    if (!door || seen.has(door.diagramId)) {
+      if (path[0] !== ROOT_DIAGRAM_ID) path.unshift(ROOT_DIAGRAM_ID);
+      break;
+    }
+    current = door.diagramId;
+    seen.add(current);
+    path.unshift(current);
+  }
+  return path;
+}

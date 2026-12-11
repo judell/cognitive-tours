@@ -1,7 +1,7 @@
 import { requireEditPasscode } from '@/app/lib/edit-passcode';
 import { prisma } from '@/app/lib/db';
-import { toTour } from '@/app/lib/db-mappers';
-import type { Tour } from '@/app/lib/types';
+import { stopOffDiagram, toTour } from '@/app/lib/db-mappers';
+import { MAP_DIAGRAM_ID, type Tour } from '@/app/lib/types';
 
 export async function POST(request: Request) {
   const denied = requireEditPasscode(request);
@@ -11,12 +11,23 @@ export async function POST(request: Request) {
     if (!body.id || !body.name) {
       return Response.json({ error: 'Missing required fields' }, { status: 400 });
     }
+    const diagramId = body.diagramId || MAP_DIAGRAM_ID;
+    if (!(await prisma.diagram.findUnique({ where: { id: diagramId } }))) {
+      return Response.json({ error: `Unknown diagram ${diagramId}` }, { status: 400 });
+    }
+    const stops = body.stops ?? [];
+    const offDiagram = stopOffDiagram(stops, diagramId, await prisma.waypoint.findMany({
+      where: { id: { in: stops.map(s => s.waypointId) } },
+      select: { id: true, label: true, diagramId: true },
+    }));
+    if (offDiagram) return Response.json({ error: offDiagram }, { status: 400 });
     const row = await prisma.tour.create({
       data: {
         id: body.id,
         name: body.name,
         description: body.description ?? '',
         author: body.author?.trim() || null,
+        diagramId,
         waypoints: {
           create: (body.stops ?? []).map((s, order) => ({
             waypointId: s.waypointId,

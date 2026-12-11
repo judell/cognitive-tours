@@ -1,4 +1,11 @@
-import type { Waypoint, WaypointEdge, Tour, TourStop } from './types';
+import type { Diagram, Waypoint, WaypointEdge, Tour, TourStop } from './types';
+import { MAP_DIAGRAM_ID } from './types';
+
+// The one diagram every site starts with; the seed's waypoints and tours are
+// all on it (they carry no diagramId, so the database default puts them there).
+export const INITIAL_DIAGRAMS: Omit<Diagram, 'createdAt'>[] = [
+  { id: MAP_DIAGRAM_ID, name: 'Map' },
+];
 
 export const INITIAL_WAYPOINTS: Waypoint[] = [
   {

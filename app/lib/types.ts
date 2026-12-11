@@ -29,6 +29,20 @@ export const WAYPOINT_TYPES: WaypointType[] = [
 
 export type FilterState = Record<WaypointType, boolean>;
 
+/** The id of the diagram every site has: the one map everything was on before Dec 10. */
+export const MAP_DIAGRAM_ID = 'd-map';
+
+/**
+ * A view of part of the map (Dec 10): at most about fifteen waypoints, linked
+ * into a tree by door waypoints (Waypoint.opensDiagramId). A link belongs
+ * where its ends are and carries no diagram.
+ */
+export interface Diagram {
+  id: string;
+  name: string;
+  createdAt: string; // ISO timestamp, set by the database
+}
+
 export interface Waypoint {
   id: string;
   label: string;
@@ -37,6 +51,11 @@ export interface Waypoint {
   notes?: string;
   filePath?: string;
   position: { x: number; y: number };
+  // The diagram this waypoint is drawn on. Always present from the server;
+  // the client's optimistic creates leave it out, meaning MAP_DIAGRAM_ID.
+  diagramId?: string;
+  // A door: the diagram this waypoint opens (null or absent for none).
+  opensDiagramId?: string | null;
 }
 
 /** The symbol drawn at one end of a link. */
@@ -81,10 +100,14 @@ export interface Tour {
   author?: string;
   createdAt?: string; // ISO timestamp, set by the database
   updatedAt?: string; // ISO timestamp, set by the database on every save
+  // The diagram every stop is on. Always present from the server; the
+  // client's optimistic creates leave it out, meaning MAP_DIAGRAM_ID.
+  diagramId?: string;
   stops: TourStop[];
 }
 
 export interface AppState {
+  diagrams: Diagram[];
   waypoints: Waypoint[];
   edges: WaypointEdge[];
   tours: Tour[];

@@ -23,7 +23,7 @@ import {
   type NodeTypes,
   type NodeProps,
 } from '@xyflow/react';
-import { Eye } from 'lucide-react';
+import { ArrowDownRight, ArrowUp, Eye } from 'lucide-react';
 import type { Waypoint, WaypointEdge, FilterState, EdgeMarker, HandleId } from '@/app/lib/types';
 import { HANDLE_IDS } from '@/app/lib/types';
 import { WAYPOINT_COLORS } from '@/app/lib/waypoint-colors';
@@ -42,6 +42,8 @@ type WaypointNodeData = {
   stopNumber?: number;
   /** The stop whose dialog was closed last ("where you left off"): a dashed amber ring. */
   isLastRead?: boolean;
+  /** A door (Dec 10): the name of the diagram this waypoint opens. A corner marker. */
+  opensDiagram?: string;
 };
 
 /**
@@ -179,6 +181,19 @@ function WaypointNode({ data, selected }: NodeProps & { data: WaypointNodeData }
         <span className="opacity-60">{data.waypoint.type}</span>
       </div>
       <div className="leading-tight">{data.waypoint.label}</div>
+      {data.opensDiagram && (
+        // A door into another diagram: a small round amber badge in the
+        // bottom-right corner (the stop number has the top-left). Opening it
+        // is the card's Open button; this only marks the waypoint.
+        <span
+          data-testid="door-marker"
+          aria-label={`Opens ${data.opensDiagram}`}
+          title={`Opens the diagram "${data.opensDiagram}"`}
+          className="absolute -bottom-2 -right-2 w-5 h-5 rounded-full bg-amber-500 text-white flex items-center justify-center shadow-sm pointer-events-none"
+        >
+          <ArrowDownRight size={14} aria-hidden="true" />
+        </span>
+      )}
       {HANDLE_SPOTS.map(h => (
         <Handle key={h.id} type="source" id={h.id} position={h.position} style={h.style} className={HANDLE_CLASS} />
       ))}
@@ -325,6 +340,17 @@ interface WaypointGraphProps {
   onSearchChange: (q: string) => void;
   tourName?: string;
   tourDescription?: string;
+  /**
+   * Diagrams (Dec 10): the path from the root to the diagram shown, for the
+   * breadcrumb row above the map (the root alone on the root). Each name is
+   * a button that goes up to that diagram; the Up control goes to the parent.
+   * The row shows when the site has more than one diagram, or during a tour
+   * (the tour's name joins it). `diagramName(id)` names the diagram a door opens.
+   */
+  diagramPath?: { id: string; name: string }[];
+  diagramCount?: number;
+  onGoToDiagram?: (id: string) => void;
+  diagramName?: (id: string) => string | null;
   /** During a tour: the index in activeTourWaypointIds of the stop open in
    *  the dialog, else of the stop closed last, else -1 (nothing walked yet).
    *  Stops before it are the trail walked so far; it → next is the bridge. */
@@ -382,6 +408,10 @@ function Graph({
   onSearchChange,
   tourName,
   tourDescription,
+  diagramPath = [],
+  diagramCount = 1,
+  onGoToDiagram,
+  diagramName,
   tourStepIndex = -1,
   currentStopId = null,
   lastReadStopId = null,
@@ -554,6 +584,7 @@ function Graph({
               isNew: (isNewWaypoint?.(w) ?? false) || !!justCreatedIds?.includes(w.id),
               stopNumber: stopIndex >= 0 ? stopIndex + 1 : undefined,
               isLastRead: inTour && w.id === lastReadStopId,
+              opensDiagram: w.opensDiagramId ? diagramName?.(w.opensDiagramId) ?? undefined : undefined,
             },
             selected: multiSelected.has(w.id) || w.id === selectedWaypointId,
             measured: measured.get(w.id),
@@ -562,7 +593,7 @@ function Graph({
             style: opacity !== undefined ? { opacity } : undefined,
           };
         }),
-    [waypoints, selectedWaypointId, multiSelected, measured, activeTourWaypointIds, currentStopId, lastReadStopId, hiddenNodeIds, searching, currentMatchId, matchIds, isNewWaypoint, justCreatedIds]
+    [waypoints, selectedWaypointId, multiSelected, measured, activeTourWaypointIds, currentStopId, lastReadStopId, hiddenNodeIds, searching, currentMatchId, matchIds, isNewWaypoint, justCreatedIds, diagramName]
   );
 
   // Closing the dialog clears the app's selection without a click on the
@@ -1139,25 +1170,78 @@ function Graph({
     return () => window.removeEventListener('keydown', handler, true);
   }, [describingTour]);
 
-  const tourHeader = tourName && (
+  // The row above the map (Dec 10): the breadcrumb of diagrams, from the
+  // root to the one shown, at the left; the tour's name (and the eye that
+  // opens its description) in the middle during a tour. Shown when the site
+  // has more than one diagram or a tour is running; on a one-diagram site
+  // with no tour it takes no room, as before.
+  const isRoot = diagramPath.length <= 1;
+  const parent = diagramPath.length >= 2 ? diagramPath[diagramPath.length - 2] : null;
+  const showBreadcrumb = diagramCount > 1 || diagramPath.length > 1;
+  const breadcrumb = showBreadcrumb && (
+    <nav aria-label="Diagrams" data-testid="breadcrumb" className="flex items-center gap-1 min-w-0 text-sm">
+      <button
+        onClick={() => parent && onGoToDiagram?.(parent.id)}
+        disabled={!parent}
+        title={parent ? `Up to ${parent.name}` : 'This is the top diagram'}
+        data-testid="breadcrumb-up"
+        className="shrink-0 flex items-center gap-0.5 px-2 py-0.5 rounded-md border border-gray-300 text-gray-700 hover:bg-gray-100 disabled:opacity-40 disabled:hover:bg-white"
+      >
+        <ArrowUp size={14} aria-hidden="true" />
+        Up
+      </button>
+      <ol className="flex items-center gap-1 min-w-0">
+        {diagramPath.map((d, i) => {
+          const last = i === diagramPath.length - 1;
+          return (
+            <li key={d.id} className="flex items-center gap-1 min-w-0">
+              {i > 0 && <span aria-hidden="true" className="text-gray-400">›</span>}
+              {last ? (
+                <span aria-current="page" data-testid="breadcrumb-current" className="font-bold text-gray-900 truncate max-w-[24ch]" title={d.name}>
+                  {d.name}
+                </span>
+              ) : (
+                <button
+                  onClick={() => onGoToDiagram?.(d.id)}
+                  data-testid="breadcrumb-item"
+                  title={`Up to ${d.name}`}
+                  className="text-gray-700 hover:text-gray-900 hover:underline truncate max-w-[24ch]"
+                >
+                  {d.name}
+                </button>
+              )}
+            </li>
+          );
+        })}
+      </ol>
+    </nav>
+  );
+
+  const tourHeader = (tourName || showBreadcrumb) && (
     <div
       data-testid="tour-header"
-      className="shrink-0 bg-white border-b border-gray-200 px-4 py-1.5 flex items-center justify-center gap-2 min-w-0"
+      className="shrink-0 bg-white border-b border-gray-200 px-4 py-1.5 flex items-center gap-3 min-w-0"
     >
-      <h2 id="tour-header-name" className="text-lg font-bold text-gray-900 truncate" title={tourName}>
-        {tourName}
-      </h2>
-      {describedTour && (
-        <button
-          onClick={() => setDescribingTour(true)}
-          aria-label="About this tour"
-          title="About this tour"
-          data-testid="tour-description-button"
-          className="shrink-0 w-7 h-7 rounded-full border border-gray-400 text-gray-600 flex items-center justify-center hover:bg-gray-100 hover:text-gray-900"
-        >
-          <Eye size={16} aria-hidden="true" />
-        </button>
-      )}
+      {breadcrumb}
+      {/* The tour's name takes the middle of what the breadcrumb leaves. */}
+      <div className="flex-1 min-w-0 flex items-center justify-center gap-2">
+        {tourName && (
+          <h2 id="tour-header-name" className="text-lg font-bold text-gray-900 truncate" title={tourName}>
+            {tourName}
+          </h2>
+        )}
+        {tourName && describedTour && (
+          <button
+            onClick={() => setDescribingTour(true)}
+            aria-label="About this tour"
+            title="About this tour"
+            data-testid="tour-description-button"
+            className="shrink-0 w-7 h-7 rounded-full border border-gray-400 text-gray-600 flex items-center justify-center hover:bg-gray-100 hover:text-gray-900"
+          >
+            <Eye size={16} aria-hidden="true" />
+          </button>
+        )}
+      </div>
       {describingTour && describedTour && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/30"
@@ -1192,9 +1276,10 @@ function Graph({
       <div className="h-full w-full flex flex-col">
         {tourHeader}
         <div className="flex-1 min-h-0 overflow-y-auto flex items-center justify-start pt-16 pb-8 px-4 text-gray-400 flex-col gap-3">
-          <p>No waypoints yet.</p>
-          <FirstToursCard />
-          <p className="mt-2 text-gray-500">Or manually start adding waypoints:</p>
+          <p>{isRoot ? 'No waypoints yet.' : 'Nothing on this diagram yet.'}</p>
+          {/* The first-tours card is for an empty site; a child diagram just starts empty. */}
+          {isRoot && <FirstToursCard />}
+          <p className="mt-2 text-gray-500">{isRoot ? 'Or manually start adding waypoints:' : 'Start adding waypoints:'}</p>
           <button
             onClick={onAddWaypointClick}
             className="px-4 py-2 bg-blue-600 text-white rounded-lg text-sm hover:bg-blue-700"

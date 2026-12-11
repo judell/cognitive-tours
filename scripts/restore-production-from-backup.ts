@@ -1,6 +1,7 @@
 /**
- * Turn a site backup (the shape GET /api/data returns: { waypoints, edges,
- * tours }) into one SQL file that puts that site back exactly as the backup
+ * Turn a site backup (the shape GET /api/data returns: { diagrams, waypoints,
+ * edges, tours }; backups before Dec 10 have no diagrams and land on the one
+ * diagram, d-map) into one SQL file that puts that site back exactly as the backup
  * had it.
  *
  * Usage:
@@ -25,12 +26,14 @@ import 'dotenv/config'; // SITE_NAMES (see app/lib/sites.ts)
 import * as path from 'path';
 import * as fs from 'fs';
 import { getSites } from '../app/lib/sites';
-import type { Waypoint, WaypointEdge, Tour } from '../app/lib/types';
+import type { Diagram, Waypoint, WaypointEdge, Tour } from '../app/lib/types';
+import { MAP_DIAGRAM_ID } from '../app/lib/types';
 
 const PROJECT_ROOT = path.resolve(__dirname, '..');
 const RESTORE_DIR = path.resolve(PROJECT_ROOT, 'backups/restore');
 
 interface Backup {
+  diagrams?: Diagram[];
   waypoints: Waypoint[];
   edges: WaypointEdge[];
   tours: Tour[];
@@ -69,17 +72,31 @@ function loadBackup(filePath: string): Backup {
   return parsed as Backup;
 }
 
-// The database has no foreign keys from edges or tour stops to waypoints, so
-// nothing else would catch a backup that points at waypoints it doesn't have.
+// The diagrams to put back: the backup's, with d-map "Map" added when it is
+// missing (every backup before Dec 10), so everything without a diagramId has
+// somewhere to be.
+function diagramsOf(backup: Backup): Diagram[] {
+  const diagrams = backup.diagrams ?? [];
+  if (diagrams.some(d => d.id === MAP_DIAGRAM_ID)) return diagrams;
+  return [{ id: MAP_DIAGRAM_ID, name: 'Map', createdAt: '' }, ...diagrams];
+}
+
+// The database has no foreign keys from edges or tour stops to waypoints, or
+// from waypoints and tours to diagrams, so nothing else would catch a backup
+// that points at waypoints or diagrams it doesn't have.
 function problemsIn(backup: Backup): string[] {
   const problems: string[] = [];
-  const duplicates = (kind: string, ids: string[]) => {
-    const seen = new Set<string>();
-    for (const id of ids) {
-      if (seen.has(id)) problems.push(`duplicate ${kind} id ${id}`);
-      seen.add(id);
-    }
-  };
+  const diagramIds = new Set(diagramsOf(backup).map(d => d.id));
+  duplicatesOf('diagram', diagramsOf(backup).map(d => d.id), problems);
+  for (const w of backup.waypoints) {
+    if (w.diagramId && !diagramIds.has(w.diagramId)) problems.push(`waypoint ${w.id} is on missing diagram ${w.diagramId}`);
+    if (w.opensDiagramId && !diagramIds.has(w.opensDiagramId)) problems.push(`waypoint ${w.id} opens missing diagram ${w.opensDiagramId}`);
+    if (w.opensDiagramId && w.opensDiagramId === (w.diagramId ?? MAP_DIAGRAM_ID)) problems.push(`waypoint ${w.id} opens its own diagram`);
+  }
+  for (const t of backup.tours) {
+    if (t.diagramId && !diagramIds.has(t.diagramId)) problems.push(`tour "${t.name}" is on missing diagram ${t.diagramId}`);
+  }
+  const duplicates = (kind: string, ids: string[]) => duplicatesOf(kind, ids, problems);
   duplicates('waypoint', backup.waypoints.map(w => w.id));
   duplicates('edge', backup.edges.map(e => e.id));
   duplicates('tour', backup.tours.map(t => t.id));
@@ -103,6 +120,14 @@ function problemsIn(backup: Backup): string[] {
   return problems;
 }
 
+function duplicatesOf(kind: string, ids: string[], problems: string[]) {
+  const seen = new Set<string>();
+  for (const id of ids) {
+    if (seen.has(id)) problems.push(`duplicate ${kind} id ${id}`);
+    seen.add(id);
+  }
+}
+
 function text(value: string | null | undefined): string {
   return value === null || value === undefined ? 'NULL' : `'${value.replace(/'/g, "''")}'`;
 }
@@ -123,12 +148,18 @@ function restoreSql(backup: Backup, source: string, site: string): string {
     'DELETE FROM "Tour";',
     'DELETE FROM "Edge";',
     'DELETE FROM "Waypoint";',
+    'DELETE FROM "Diagram";',
   ];
+  for (const d of diagramsOf(backup)) {
+    lines.push(
+      `INSERT INTO "Diagram" ("id", "name", "createdAt") VALUES (${text(d.id)}, ${text(d.name)}, ${date(d.createdAt || undefined)});`
+    );
+  }
   for (const w of backup.waypoints) {
     lines.push(
-      `INSERT INTO "Waypoint" ("id", "label", "type", "description", "notes", "filePath", "posX", "posY") VALUES (` +
+      `INSERT INTO "Waypoint" ("id", "label", "type", "description", "notes", "filePath", "posX", "posY", "diagramId", "opensDiagramId") VALUES (` +
         `${text(w.id)}, ${text(w.label)}, ${text(w.type)}, ${text(w.description)}, ${text(w.notes)}, ` +
-        `${text(w.filePath)}, ${w.position.x}, ${w.position.y});`
+        `${text(w.filePath)}, ${w.position.x}, ${w.position.y}, ${text(w.diagramId ?? MAP_DIAGRAM_ID)}, ${text(w.opensDiagramId)});`
     );
   }
   for (const e of backup.edges) {
@@ -139,9 +170,9 @@ function restoreSql(backup: Backup, source: string, site: string): string {
   }
   for (const t of backup.tours) {
     lines.push(
-      `INSERT INTO "Tour" ("id", "name", "description", "author", "createdAt", "updatedAt") VALUES (` +
+      `INSERT INTO "Tour" ("id", "name", "description", "author", "createdAt", "updatedAt", "diagramId") VALUES (` +
         `${text(t.id)}, ${text(t.name)}, ${text(t.description ?? '')}, ${text(t.author?.trim() || null)}, ` +
-        `${date(t.createdAt)}, ${date(t.updatedAt)});`
+        `${date(t.createdAt)}, ${date(t.updatedAt)}, ${text(t.diagramId ?? MAP_DIAGRAM_ID)});`
     );
     (t.stops ?? []).forEach((s, order) => {
       lines.push(
@@ -175,7 +206,7 @@ function main() {
   const stops = backup.tours.reduce((n, t) => n + (t.stops?.length ?? 0), 0);
 
   console.log(`Wrote ${rel}`);
-  console.log(`It puts back ${backup.waypoints.length} waypoints, ${backup.edges.length} edges and ${backup.tours.length} tours (${stops} stops):`);
+  console.log(`It puts back ${diagramsOf(backup).length} diagrams, ${backup.waypoints.length} waypoints, ${backup.edges.length} edges and ${backup.tours.length} tours (${stops} stops):`);
   for (const t of backup.tours) console.log(`  - ${t.name}`);
   console.log(`\nNothing has changed yet. To restore the "${site}" site (database ${database}):`);
   console.log('  1. npx tsx scripts/backup-all-sites.ts      (a fresh backup first)');

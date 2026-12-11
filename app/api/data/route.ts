@@ -1,6 +1,7 @@
 import { prisma } from '@/app/lib/db';
-import { toWaypoint, toEdge, toTour } from '@/app/lib/db-mappers';
-import { INITIAL_WAYPOINTS, INITIAL_EDGES, INITIAL_TOURS } from '@/app/lib/mock-data';
+import { toDiagram, toWaypoint, toEdge, toTour } from '@/app/lib/db-mappers';
+import { INITIAL_DIAGRAMS, INITIAL_WAYPOINTS, INITIAL_EDGES, INITIAL_TOURS } from '@/app/lib/mock-data';
+import { MAP_DIAGRAM_ID } from '@/app/lib/types';
 
 export async function GET() {
   try {
@@ -9,6 +10,9 @@ export async function GET() {
     const seedOnEmpty = process.env.SEED_ON_EMPTY !== 'false';
     const count = await prisma.waypoint.count();
     if (seedOnEmpty && count === 0) {
+      for (const d of INITIAL_DIAGRAMS) {
+        await prisma.diagram.upsert({ where: { id: d.id }, update: {}, create: d });
+      }
       for (const w of INITIAL_WAYPOINTS) {
         await prisma.waypoint.create({
           data: {
@@ -45,13 +49,23 @@ export async function GET() {
       }
     }
 
-    const [waypointRows, edgeRows, tourRows] = await Promise.all([
+    // Every diagramId names a diagram, and d-map always exists. A database
+    // that got its columns without the migration (a dev.db synced with db
+    // push, a restore from an old backup) has waypoints on d-map but no
+    // Diagram row: put it there now, so no separate repair step is needed.
+    if ((await prisma.diagram.count({ where: { id: MAP_DIAGRAM_ID } })) === 0) {
+      await prisma.diagram.create({ data: { id: MAP_DIAGRAM_ID, name: 'Map' } });
+    }
+
+    const [diagramRows, waypointRows, edgeRows, tourRows] = await Promise.all([
+      prisma.diagram.findMany({ orderBy: { createdAt: 'asc' } }),
       prisma.waypoint.findMany(),
       prisma.edge.findMany(),
       prisma.tour.findMany({ include: { waypoints: true } }),
     ]);
 
     return Response.json({
+      diagrams: diagramRows.map(toDiagram),
       waypoints: waypointRows.map(toWaypoint),
       edges: edgeRows.map(toEdge),
       tours: tourRows.map(toTour),

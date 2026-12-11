@@ -7,15 +7,27 @@ datasource db {
   provider = "sqlite"
 }
 
+// A view of part of the map: at most about fifteen boxes, linked into a
+// tree by door waypoints (Waypoint.opensDiagramId). Every site has d-map
+// "Map", which every waypoint and tour belongs to unless told otherwise.
+model Diagram {
+  id        String   @id
+  name      String
+  createdAt DateTime @default(now())
+}
+
 model Waypoint {
-  id          String  @id
-  label       String
-  type        String
-  description String?
-  notes       String?
-  filePath    String?
-  posX        Float
-  posY        Float
+  id             String  @id
+  label          String
+  type           String
+  description    String?
+  notes          String?
+  filePath       String?
+  posX           Float
+  posY           Float
+  // The diagram this waypoint is drawn on, and, for a door, the one it opens.
+  diagramId      String  @default("d-map")
+  opensDiagramId String?
 }
 
 model Edge {
@@ -41,6 +53,8 @@ model Tour {
   author      String?
   createdAt   DateTime       @default(now())
   updatedAt   DateTime       @default(now()) @updatedAt
+  // The diagram every stop of this tour is on.
+  diagramId   String         @default("d-map")
   waypoints   TourWaypoint[]
 }
 

@@ -26,6 +26,20 @@ export async function PUT(
     }
     const style = edgeStyleData(body);
     if ('error' in style) return Response.json({ error: style.error }, { status: 400 });
+    // Moving an end (reconnect, Reverse): both ends must stay on one diagram.
+    if (body.source !== undefined || body.target !== undefined) {
+      const current = await prisma.edge.findUnique({ where: { id } });
+      if (!current) return Response.json({ error: 'Edge not found' }, { status: 404 });
+      const source = body.source ?? current.source;
+      const target = body.target ?? current.target;
+      const ends = await prisma.waypoint.findMany({
+        where: { id: { in: [source, target] } },
+        select: { id: true, diagramId: true },
+      });
+      if (new Set(ends.map(w => w.diagramId)).size > 1) {
+        return Response.json({ error: 'A link cannot join waypoints on different diagrams' }, { status: 400 });
+      }
+    }
     const row = await prisma.edge.update({
       where: { id },
       data: {

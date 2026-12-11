@@ -13,6 +13,17 @@ export async function POST(request: Request) {
     }
     const style = edgeStyleData(body);
     if ('error' in style) return Response.json({ error: style.error }, { status: 400 });
+    // A link belongs where its ends are: both on one diagram. (An end that
+    // doesn't exist yet is let through, as before; undo restores waypoints
+    // first and the map never shows a link without both ends.)
+    const ends = await prisma.waypoint.findMany({
+      where: { id: { in: [body.source, body.target] } },
+      select: { id: true, diagramId: true },
+    });
+    const diagrams = new Set(ends.map(w => w.diagramId));
+    if (diagrams.size > 1) {
+      return Response.json({ error: 'A link cannot join waypoints on different diagrams' }, { status: 400 });
+    }
     const row = await prisma.edge.create({
       data: {
         id: body.id,

@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useRef, type ReactNode, type RefObject } from 'react';
+import { ArrowDownRight } from 'lucide-react';
 
 /**
  * The reading surface (Dec 10): a compact card docked in the map area's
@@ -19,7 +20,9 @@ import { useEffect, useRef, type ReactNode, type RefObject } from 'react';
  *
  * When the open waypoint is a stop of the active tour, the header reads
  * "Stop N of M" with Prev and Next, each titled with the neighbouring stop's
- * label.
+ * label. When it is a door (Dec 10, diagram-navigation: a waypoint whose
+ * opensDiagramId names another diagram), the header also holds **Open
+ * <diagram name>**, which descends into that diagram.
  */
 export interface DialogStop {
   /** 1-based, for "Stop 2 of 5". */
@@ -32,6 +35,12 @@ export interface DialogStop {
   onNext: () => void;
 }
 
+/** A door: the diagram the open waypoint opens, and how to go there. */
+export interface DialogDoor {
+  diagramName: string;
+  onOpen: () => void;
+}
+
 /** The card's width and inset, in CSS px (also used by the graph's step rule). */
 export const CARD_WIDTH = 380;
 export const CARD_INSET = 16;
@@ -41,6 +50,8 @@ interface WaypointDialogProps {
   labelledBy?: string;
   ariaLabel?: string;
   stop: DialogStop | null;
+  /** The diagram this waypoint opens, if it is a door. */
+  door?: DialogDoor | null;
   onClose: () => void;
   /**
    * While true, Escape leaves the card alone: another modal (the edit form,
@@ -60,7 +71,7 @@ function isTyping(): boolean {
   return el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT' || el.isContentEditable;
 }
 
-export default function WaypointDialog({ labelledBy, ariaLabel, stop, onClose, escapeBlocked, cardRef, children }: WaypointDialogProps) {
+export default function WaypointDialog({ labelledBy, ariaLabel, stop, door, onClose, escapeBlocked, cardRef, children }: WaypointDialogProps) {
   const ownRef = useRef<HTMLDivElement>(null);
   const dialogRef = cardRef ?? ownRef;
   const closeRef = useRef<HTMLButtonElement>(null);
@@ -132,6 +143,18 @@ export default function WaypointDialog({ labelledBy, ariaLabel, stop, onClose, e
               Next
             </button>
           </>
+        )}
+        {door && (
+          // The way down: amber like the door's marker on the map.
+          <button
+            onClick={door.onOpen}
+            title={`Open the diagram "${door.diagramName}"`}
+            data-testid="dialog-open-diagram"
+            className="flex items-center gap-1 min-w-0 px-2.5 py-1 text-sm font-semibold rounded-md bg-amber-500 text-white hover:bg-amber-600"
+          >
+            <ArrowDownRight size={14} aria-hidden="true" className="shrink-0" />
+            <span className="truncate">Open {door.diagramName}</span>
+          </button>
         )}
         <button
           ref={closeRef}

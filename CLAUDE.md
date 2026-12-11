@@ -839,6 +839,116 @@ create yourself repair your own cognitive debt. AI is a scaffold, not a substitu
   updated; tests that reach Edit, Delete or a file link open **More** 
   first (`tests/undo.spec.ts` still needs that one line) ✅
 
+- **Diagrams: the data and API** (Dec 10, `diagrams-schema-and-api`; 
+  `prisma/schema.prisma`, migration `20261210120000_add_diagrams`, 
+  `app/lib/types.ts`, `db-mappers.ts`, `app/api/diagrams/`, the waypoint, 
+  edge and tour routes, the reset and restore scripts). A site was one flat 
+  map. Jon, Dec 10, on the 26-box, 39-link Bram Studio map: "a diagram like 
+  the above is not legible with zooming and if the ui expects zoom and pan 
+  for basic use it fails." The plan is a tree of linked **diagrams**, each 
+  at most about fifteen boxes, with **door** waypoints that open the diagram 
+  below. **This changes the owner's one-map-per-site model**, which the 
+  Dec 9 hand-over left as her call; this instance went ahead because its 
+  own map had already outgrown one screen at a scale where labels read. 
+  Data and API only: a new `Diagram` table (`id`, `name`, `createdAt`); 
+  `Waypoint.diagramId` (not null, default `d-map`) and 
+  `Waypoint.opensDiagramId` (nullable: the door); `Tour.diagramId` (not 
+  null, default `d-map`). The migration creates the one diagram every site 
+  already has, `d-map` "Map", and the defaults point every existing 
+  waypoint and tour at it, so old code keeps working on the new schema 
+  (as the Dec 9 Edge columns did). **Invariants:** every `diagramId` names 
+  a diagram (`GET /api/data` inserts `d-map` on read if a database has 
+  waypoints but no `Diagram` row, e.g. a dev.db synced with `db push` or an 
+  old restore); a door never opens its own diagram (400); `d-map` can't be 
+  deleted, nor a diagram that still holds waypoints or tours (400; a 
+  delete clears `opensDiagramId` on every door that opened it); a link's two 
+  ends must be on one diagram (`POST /api/edges` and an ends change through 
+  `PUT` give 400 otherwise); every stop must be on its tour's diagram (400 
+  naming the stop). **The stranded-link rule:** moving a waypoint to 
+  another diagram (`PUT` with `diagramId`) is allowed even with links; a 
+  link whose ends end up on different diagrams is kept in the data and 
+  drawn on no diagram (the client draws only links with both ends present), 
+  so a rebuild through the API can move waypoints in any order and the 
+  links reappear as their ends arrive. **Reads:** `/api/data` adds 
+  `diagrams: [{id, name, createdAt}]`, each waypoint carries `diagramId` 
+  and `opensDiagramId`, each tour `diagramId`. **Writes** (passcode-checked 
+  like the other eight): `POST /api/diagrams {id?, name}` → 201; 
+  `PUT /api/diagrams/<id> {name}`; `DELETE /api/diagrams/<id>`; 
+  `POST`/`PUT /api/waypoints` accept `diagramId` (default `d-map`, 400 if 
+  unknown) and `opensDiagramId` (null to clear); `POST`/`PUT /api/tours` 
+  accept `diagramId`. Backups now include `diagrams`; the seed, restore and 
+  nightly-reset code writes diagrams first and takes `diagramId ?? 'd-map'`, 
+  so every existing backup (and `demo-canonical.json`, unchanged) still 
+  loads as one Map. The plugin skills write waypoints without a diagram, so 
+  they land on Map; teaching them diagrams is later. **Owner's step before 
+  the next release to `stable`:** run the new migration on every Turso 
+  database per "Applying a schema migration to production", the same 
+  procedure as Dec 9; the columns have defaults, so `stable` sites on the 
+  old code keep working on the new schema meanwhile. Covered by 
+  `tests/diagrams-api.spec.ts` ✅
+
+- **Diagram navigation: one diagram at a time, doors, breadcrumb and the 
+  URL** (Dec 10, `diagram-navigation`; `CognitiveToursApp.tsx`, 
+  `WaypointGraph.tsx`, `WaypointDialog.tsx`, `TourBar.tsx`, 
+  `app/lib/project.ts`). The app shows **one diagram**: its waypoints, the 
+  links with both ends on it, and (until `tours-per-diagram`) every tour of 
+  the site. The first load opens the root `d-map`, or the diagram named in 
+  the URL as **`?d=<id>`**; an unknown or deleted id falls back to the root 
+  and is taken out of the URL (`history.replaceState`). Every descent or 
+  ascent pushes `?d=` (`history.pushState`, which Next's router integrates), 
+  so the browser's **Back goes up**, Forward comes back down, and a reload 
+  lands where you were; the come-back-to-the-tab refresh keeps the diagram 
+  (one deleted elsewhere falls back to the root). Entering a diagram fits 
+  it to the window: the graph is keyed on the diagram id, so it remounts 
+  and React Flow's first fit runs, which is the legibility rule in practice 
+  (a diagram is sized to read without zooming). **Doors:** a waypoint whose 
+  `opensDiagramId` names a diagram shows a small corner marker, lucide 
+  `ArrowDownRight` in a round amber badge at its bottom-right 
+  (`data-testid="door-marker"`, `aria-label="Opens <name>"`; the stop 
+  number keeps the top-left), and its card's header gets an amber **Open 
+  <diagram name>** button (`dialog-open-diagram`) that descends; a 
+  waypoint that isn't a door has neither. Double-click is still edit. 
+  **The breadcrumb row** (`data-testid="breadcrumb"`, a `nav` labelled 
+  "Diagrams") sits in the row above the map where the tour title sits 
+  (`tour-header`; the tour's name and its eye icon take the middle of that 
+  row during a tour): an **↑ Up** control (`breadcrumb-up`, disabled on 
+  the root) then each diagram's name from the root, `›`-separated, as a 
+  button that goes up to it (`breadcrumb-item`), the current diagram last 
+  and bold (`breadcrumb-current`, `aria-current="page"`). The row shows 
+  when the site has more than one diagram or a tour is running; a 
+  one-diagram site with no tour gives the map the room, as before. **The 
+  path** is the one descended (`diagramPathIds`); on a reload or deep link 
+  it is computed from the first door that opens each diagram up to the 
+  root (`diagramPathTo` in `project.ts`; a diagram no door opens, or a 
+  cycle, sits under the root so Up always has somewhere to go). Going up, 
+  or Back, lands with **the door you came through selected** (blue ring, 
+  remembered per child this page view; else the first door on that 
+  diagram that opens it) and its card closed. **The rest follows the 
+  diagram shown:** + Add Waypoint creates on it (the client now sends 
+  `diagramId`; the fallback placement uses the diagram's own extent); a 
+  new tour from + New Tour belongs to it and the stop picker offers its 
+  waypoints; search, the type filters, the selection bar, undo and 
+  make-room work within it (make-room and the zoom-to-new run only for 
+  new waypoints on the diagram shown; the rest wait for theirs); 
+  **Export full map** exports the diagram shown, headed `# <name>: 
+  <project>` and named after it (the root's export is unchanged), and the 
+  button's tooltip says which; the Markdown view is unchanged. **Selecting 
+  a tour of another diagram goes to that diagram first**, and a diagram 
+  change ends a tour whose stops are elsewhere (a tour of the destination 
+  stays); the search clears on a change, the filters stay. Open on a tour 
+  (`NEXT_PUBLIC_OPEN_ON_TOUR`) is skipped when the URL names a diagram, 
+  so a deep link lands where it points. An empty child diagram reads 
+  "Nothing on this diagram yet" with Add first waypoint, without the 
+  first-tours card (that's for an empty site). Links, the link panel, the 
+  red halos, batch delete and the data model are unchanged; links are 
+  drawn only with both ends present. **Not in this item:** making doors 
+  or diagrams from the UI (`door-authoring`: for now through the API, as 
+  the test does), per-diagram tours (`tours-per-diagram`), a whole-site 
+  export. Covered by `tests/diagrams.spec.ts` (the marker; Open, the 
+  breadcrumb's two names, Up with the door selected; the `?d=` deep link, 
+  reload, Back and Forward; the unknown-id fallback; create-on-diagram and 
+  the export's title) ✅
+
 - **"New to you only" in the filter panel** (Nov 10; `TourBar.tsx`). 
   A checkbox at the top of the panel, "New to you only (N)", shows 
   only the waypoints with a red halo (new to this browser and not yet 
@@ -1608,14 +1718,15 @@ Full constitution: .specify/memory/constitution.md
 app/
   components/
     CognitiveToursApp.tsx — root state, all mutation handlers, Tour Controls panel
-    WaypointGraph.tsx  — React Flow canvas (left panel)
+    WaypointGraph.tsx  — React Flow canvas (the map), with the breadcrumb/tour-title row above it
     WaypointDetail.tsx — About this waypoint: the body of the waypoint dialog (a right panel until Dec 10)
-    WaypointDialog.tsx — the dialog over the map that hosts WaypointDetail or LinkDetail, with Stop N of M / Prev / Next for a tour stop (Dec 10)
+    WaypointDialog.tsx — the dialog over the map that hosts WaypointDetail or LinkDetail, with Stop N of M / Prev / Next for a tour stop, and Open <diagram> for a door (Dec 10)
     TourBar.tsx        — tour selector, New Tour, Filter, Edit tour, markdown/graph toggle, Export, tour editor (top bar)
     TourMarkdownView.tsx — read-focused markdown rendering of a tour
     WaypointForm.tsx   — create/edit modal
   lib/
-    types.ts           — TypeScript interfaces (source of truth)
+    types.ts           — TypeScript interfaces (source of truth; Diagram, MAP_DIAGRAM_ID since Dec 10)
+    project.ts         — per-site settings (NEXT_PUBLIC_*), the Start-here tour pick, and the diagram URL (?d=) and breadcrumb-path helpers
     db.ts              — database client (Turso in production, local SQLite in dev)
     db-mappers.ts      — Prisma rows → AppState types
     mock-data.ts       — seed data (used only on first DB run)
@@ -1624,8 +1735,9 @@ app/
     waypoints/         — POST create, PUT/DELETE by id
     edges/             — POST create, DELETE by id
     tours/             — POST create, PUT/DELETE by id
+    diagrams/          — POST create, PUT rename / DELETE by id (Dec 10; d-map can't be deleted)
 prisma/
-  schema.prisma        — DB schema (Waypoint, Edge, Tour, TourWaypoint)
+  schema.prisma        — DB schema (Diagram, Waypoint, Edge, Tour, TourWaypoint)
   dev.db               — SQLite database (gitignored)
 tests/                 — Playwright tests (isolated prisma/test.db)
 scripts/
