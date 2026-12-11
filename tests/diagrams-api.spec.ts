@@ -209,6 +209,72 @@ test.describe('diagrams API', () => {
     expect((await moved.json()).diagramId).toBe(other.id);
   });
 
+  // The door that opens a diagram is a member of it (Dec 11, frame-box-as-stop):
+  // a tour of the diagram may include it, and a link may join it to a
+  // waypoint inside. Nothing else from outside.
+  test('the door that opens a diagram may be a stop of its tour; another diagram\'s waypoint still may not', async ({ request }) => {
+    const below = await makeDiagram(request);
+    const door = await makeWaypoint(request, 'Door stop', { opensDiagramId: below.id });
+    const inside = await makeWaypoint(request, 'Inside stop', { diagramId: below.id });
+    const rootside = await makeWaypoint(request, 'Rootside stop');
+    made.waypoints.push(door.id, inside.id, rootside.id);
+
+    const tourId = `t-test-${rand()}`;
+    const created = await request.post('/api/tours', {
+      data: { id: tourId, name: 'Door first', description: '', diagramId: below.id, stops: [{ waypointId: door.id }, { waypointId: inside.id }] },
+    });
+    expect(created.status(), await created.text()).toBe(200);
+    made.tours.push(tourId);
+
+    const put = await request.put(`/api/tours/${tourId}`, { data: { stops: [{ waypointId: inside.id }, { waypointId: door.id }] } });
+    expect(put.status(), await put.text()).toBe(200);
+    expect((await getData(request)).tours.find(t => t.id === tourId)?.stops.map(s => s.waypointId)).toEqual([inside.id, door.id]);
+
+    const refused = await request.put(`/api/tours/${tourId}`, { data: { stops: [{ waypointId: door.id }, { waypointId: rootside.id }] } });
+    expect(refused.status()).toBe(400);
+    expect((await refused.json()).error).toMatch(/Stop 2 \(Rootside stop\)/);
+    const refusedPost = await request.post('/api/tours', {
+      data: { id: `t-test-${rand()}`, name: 'Outside', description: '', diagramId: below.id, stops: [{ waypointId: rootside.id }] },
+    });
+    expect(refusedPost.status()).toBe(400);
+    expect((await refusedPost.json()).error).toMatch(/Stop 1 \(Rootside stop\)/);
+  });
+
+  test('a link may join a waypoint to the door that opens its diagram, on create and on reconnect; to any other outside waypoint it may not', async ({ request }) => {
+    const below = await makeDiagram(request);
+    const door = await makeWaypoint(request, 'Door end', { opensDiagramId: below.id });
+    const inside = await makeWaypoint(request, 'Inside end', { diagramId: below.id });
+    const inside2 = await makeWaypoint(request, 'Inside end 2', { diagramId: below.id });
+    const rootside = await makeWaypoint(request, 'Rootside end');
+    made.waypoints.push(door.id, inside.id, inside2.id, rootside.id);
+
+    const toDoorId = `e-test-${rand()}`;
+    const toDoor = await request.post('/api/edges', { data: { id: toDoorId, source: inside.id, target: door.id, label: 'reached through' } });
+    expect(toDoor.status(), await toDoor.text()).toBe(200);
+    made.edges.push(toDoorId);
+    // The other way round too.
+    const fromDoorId = `e-test-${rand()}`;
+    const fromDoor = await request.post('/api/edges', { data: { id: fromDoorId, source: door.id, target: inside2.id } });
+    expect(fromDoor.status(), await fromDoor.text()).toBe(200);
+    made.edges.push(fromDoorId);
+
+    const toRoot = await request.post('/api/edges', { data: { id: `e-test-${rand()}`, source: inside.id, target: rootside.id } });
+    expect(toRoot.status()).toBe(400);
+
+    // A link inside the diagram, its end moved onto the door: accepted.
+    const innerId = `e-test-${rand()}`;
+    expect((await request.post('/api/edges', { data: { id: innerId, source: inside.id, target: inside2.id } })).status()).toBe(200);
+    made.edges.push(innerId);
+    const onto = await request.put(`/api/edges/${innerId}`, { data: { target: door.id } });
+    expect(onto.status(), await onto.text()).toBe(200);
+    // ...onto a root waypoint that is not the door: refused, and unchanged.
+    expect((await request.put(`/api/edges/${innerId}`, { data: { target: rootside.id } })).status()).toBe(400);
+    expect((await getData(request)).edges.find(e => e.id === innerId)?.target).toBe(door.id);
+    // Reverse sends both ends, and passes the same way.
+    const reversed = await request.put(`/api/edges/${toDoorId}`, { data: { source: door.id, target: inside.id } });
+    expect(reversed.status(), await reversed.text()).toBe(200);
+  });
+
   test('moving a waypoint strands its link; GET /api/data still lists it', async ({ request }) => {
     const other = await makeDiagram(request);
     const a = await makeWaypoint(request, 'Moves');

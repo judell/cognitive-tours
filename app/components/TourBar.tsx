@@ -36,6 +36,13 @@ interface TourBarProps {
   /** The waypoints of the diagram shown (Dec 10): the stop picker and Export full map work on them. */
   waypoints: Waypoint[];
   /**
+   * The door that opens the diagram shown, drawn in it as its frame box
+   * (Dec 11, frame-box-as-stop): a tour may include it, so the stop picker
+   * lists it first and the stop rows and tour export resolve it. Kept apart
+   * from `waypoints`, since Export full map leaves it out. Null on the root.
+   */
+  frameWaypoint?: Waypoint | null;
+  /**
    * The diagram shown, when it isn't the root (Dec 10, diagram-navigation):
    * Export full map then exports this diagram, titled with its name.
    */
@@ -94,6 +101,7 @@ export default function TourBar({
   onUpdateTour,
   onDeleteTour,
   waypoints,
+  frameWaypoint = null,
   diagramName = null,
   isNewStop,
   onStopSeen,
@@ -125,6 +133,11 @@ export default function TourBar({
   // Hidden types, plus one for "New to you only" when it's on.
   const hiddenCount = WAYPOINT_TYPES.filter(t => !filterState[t]).length + (newOnly ? 1 : 0);
 
+  // What a tour's stops can be: the diagram's waypoints and its frame box.
+  const stopWaypoints = useMemo(
+    () => (frameWaypoint ? [frameWaypoint, ...waypoints] : waypoints),
+    [frameWaypoint, waypoints],
+  );
   const sortedTours = useMemo(
     () => [...tours].sort((a, b) => a.name.localeCompare(b.name)),
     [tours]
@@ -256,7 +269,7 @@ export default function TourBar({
     const tour = tours.find(t => t.id === activeTourId);
     if (!tour) return;
     // Off the root, the tour is titled with its diagram's name, in the heading and the file name.
-    const markdown = generateTourMarkdown(tour, waypoints, { projectName: PROJECT_NAME, repoUrl, diagramName });
+    const markdown = generateTourMarkdown(tour, stopWaypoints, { projectName: PROJECT_NAME, repoUrl, diagramName });
     const filename = `${filePrefix}${tourSlug(tourTitle(tour, diagramName))}-${new Date().toISOString().slice(0, 10)}.md`;
     downloadFile(markdown, filename);
   };
@@ -493,9 +506,10 @@ export default function TourBar({
               )}
               <ul className="flex flex-col gap-1">
                 {editor.stops.map((stop, idx) => {
-                  const wp = waypoints.find(w => w.id === stop.waypointId);
+                  const wp = stopWaypoints.find(w => w.id === stop.waypointId);
                   const nextStop = editor.stops[idx + 1];
-                  const nextWp = nextStop && waypoints.find(w => w.id === nextStop.waypointId);
+                  const nextWp = nextStop && stopWaypoints.find(w => w.id === nextStop.waypointId);
+                  const isDoor = !!frameWaypoint && stop.waypointId === frameWaypoint.id;
                   const descShown = shownDescriptions.has(stop.waypointId);
                   const tourId = editor.mode === 'edit' ? editor.tourId : undefined;
                   const isNew = !!tourId && !!isNewStop?.(tourId, stop.waypointId, stop.narrative);
@@ -514,6 +528,7 @@ export default function TourBar({
                               <span className="mr-1 text-xs font-semibold text-red-600" title="Added since you last looked: write its narrative below">new</span>
                             )}
                             {wp?.label ?? stop.waypointId}
+                            {isDoor && <span className="text-gray-400 font-normal" data-testid="tour-editor-door"> (opens this diagram)</span>}
                           </span>
                           {wp && (
                             <span className={`shrink-0 inline-flex items-center gap-1 text-xs px-1.5 py-0.5 rounded border ${WAYPOINT_COLORS[wp.type]}`}>
@@ -570,6 +585,9 @@ export default function TourBar({
                 onChange={e => { if (e.target.value) { addWaypointToTour(e.target.value); e.target.value = ''; } }}
               >
                 <option value="">Add a waypoint…</option>
+                {frameWaypoint && (
+                  <option value={frameWaypoint.id}>{frameWaypoint.label} (opens this diagram)</option>
+                )}
                 {[...waypoints].sort((a, b) => a.label.localeCompare(b.label)).map(w => (
                   <option key={w.id} value={w.id}>{w.label}</option>
                 ))}

@@ -110,16 +110,13 @@ function storedLinkLabelSize(): number {
 
 // The tour's path on the map. The bridge (current stop → next) is drawn in
 // the narrative's amber, so the dialog's narrative and the line it is about
-// match; a guide is a view-only dotted line where two consecutive stops have
-// no link of their own.
+// match. Where two consecutive stops have no link of their own nothing is
+// drawn (the dotted guide line went Dec 11, frame-box-as-stop).
 const BRIDGE_COLOR = '#d97706';
 // The stops' amber (Tailwind amber-500), for the dashed "where you left off" ring.
 const STOP_COLOR = '#f59e0b';
-const TOUR_GUIDE_PREFIX = 'tour-guide-';
-const isGuideEdgeId = (id: string) => id.startsWith(TOUR_GUIDE_PREFIX);
 // Stubs (Dec 10, feature-diagrams) are view-only nodes, `stub-<waypointId>`,
-// standing for a waypoint on another diagram; like the guides they are never
-// in the data, and every handler that could reach the API skips them.
+// standing for a waypoint on another diagram; they are never in the data, and every handler that could reach the API skips them.
 const STUB_PREFIX = 'stub-';
 const isStubId = (id: string) => id.startsWith(STUB_PREFIX);
 const stubIdFor = (waypointId: string) => `${STUB_PREFIX}${waypointId}`;
@@ -146,12 +143,8 @@ const GRAPH_CSS = `
 .ct-graph .react-flow__node:hover .react-flow__handle,
 .ct-graph[data-connecting] .react-flow__handle { opacity: 1; }
 .ct-graph .react-flow__edge.ct-dimmed { opacity: 0.2; }
-/* The tour's path: ct-trail (walked), ct-bridge (current stop to the next,
-   amber) and ct-guide (view-only dotted line where consecutive stops have no
-   link). Their stroke and dashes are set on each edge's own style; the guide
-   takes no pointer events, since it isn't a link. */
-.ct-graph .react-flow__edge.ct-guide { pointer-events: none; }
-.ct-graph .react-flow__edge.ct-guide .react-flow__edge-path { stroke-linecap: round; }
+/* The tour's path: ct-trail (walked) and ct-bridge (current stop to the
+   next, amber). Their stroke is set on each edge's own style. */
 .ct-graph .react-flow__edge:hover .react-flow__edgeupdater,
 .ct-graph .react-flow__edge.selected .react-flow__edgeupdater { fill: rgb(59 130 246 / 0.4); }
 .ct-graph.ct-room-animating .react-flow__node { transition: transform 300ms ease; }
@@ -193,7 +186,7 @@ function WaypointNode({ data, selected }: NodeProps & { data: WaypointNodeData }
           ? 'scale-[1.2] ring-[6px] ring-offset-2 ring-blue-500 shadow-xl shadow-blue-500/60'
           : data.isNew
             // Red "new" halo: added since this browser last looked (app/lib/seen.ts).
-            ? 'ring-4 ring-offset-2 ring-red-500 shadow-lg shadow-red-500/60'
+            ? 'ring-2 ring-offset-2 ring-red-400 shadow-md shadow-red-400/40'
             : selected
               ? 'ring-2 ring-offset-1 ring-blue-500'
               : data.isStartStop
@@ -342,6 +335,8 @@ export interface LinkEnds {
   sourceHandle?: HandleId;
   targetHandle?: HandleId;
 }
+/** What a reattach changes: only the fields that moved (see onReconnect). */
+export type LinkEndsChange = Partial<LinkEnds>;
 
 const isHandleId = (id: string | null | undefined): id is HandleId =>
   !!id && (HANDLE_IDS as readonly string[]).includes(id);
@@ -380,7 +375,7 @@ interface WaypointGraphProps {
   onDescendThrough: (id: string) => void;
   onConnect: (connection: LinkEnds & { label?: string }) => void;
   /** An end of a link dragged to another attachment point (possibly on another waypoint). */
-  onReconnectEdge: (id: string, ends: LinkEnds) => void;
+  onReconnectEdge: (id: string, change: LinkEndsChange) => void;
   onDeleteEdge: (id: string) => void;
   /** The link shown in the panel (About this link); clicking or double-clicking a link selects it. */
   selectedEdgeId: string | null;
@@ -749,6 +744,13 @@ function Graph({
       const faded = searching ? { opacity: 0.2 } : undefined;
       if (frameWaypoint) {
         const s = sizeOf(frameWaypoint.id);
+        // The door is a member of its diagram (Dec 11, frame-box-as-stop): a
+        // tour may open with it, so it carries the stop marks a waypoint here
+        // does (badge, amber ring, stop-1 glow, the open stop's ring, the
+        // dashed "left off" mark), computed the same way.
+        const inTour = !searching && activeTourWaypointIds.length > 0;
+        const stopIndex = activeTourWaypointIds.indexOf(frameWaypoint.id);
+        const isCurrentStop = inTour && frameWaypoint.id === currentStopId;
         result.push({
           id: frameWaypoint.id,
           type: 'waypointNode',
@@ -756,14 +758,18 @@ function Graph({
           data: {
             waypoint: frameWaypoint,
             isFrame: true,
-            isActiveTourStep: false,
+            isActiveTourStep: isCurrentStop,
             isCurrentMatch: false,
             isNew: false,
+            stopNumber: stopIndex >= 0 ? stopIndex + 1 : undefined,
+            isLastRead: inTour && frameWaypoint.id === lastReadStopId,
+            isStartStop: inTour && highlightStartStop && stopIndex === 0,
           } satisfies WaypointNodeData,
           draggable: false,
           connectable: false,
           selected: frameWaypoint.id === selectedWaypointId,
           measured: measured.get(frameWaypoint.id),
+          zIndex: isCurrentStop ? 1000 : undefined,
           style: faded,
         });
       }
@@ -1013,8 +1019,6 @@ function Graph({
 
   const rfEdges: Edge[] = useMemo(() => {
     const pairKey = (a: string, b: string) => `${a}|${b}`;
-    // Pairs with a link of their own (either way round); the rest get a guide.
-    const linkedPairs = new Set<string>();
     // A link that leaves the diagram ends on the external waypoint's stub
     // (its stored attachment point at that end is dropped: the stub has one
     // handle), and is dimmed like a non-tour link. One whose stub isn't
@@ -1032,10 +1036,7 @@ function Graph({
         const backward = pairKey(e.target, e.source);
         const isTrail = tourPath.trail.has(forward) || tourPath.trail.has(backward);
         const isBridge = !!tourPath.bridge && (tourPath.bridge.key === forward || tourPath.bridge.key === backward);
-        if (isTrail || isBridge) {
-          linkedPairs.add(forward);
-          linkedPairs.add(backward);
-        } else if (tourPath.trail.size > 0 || tourPath.bridge) {
+        if (!isTrail && !isBridge && (tourPath.trail.size > 0 || tourPath.bridge)) {
           // During a tour, links between two stops that aren't consecutive
           // dim like the rest: the path is the thing.
           dimmed = true;
@@ -1071,35 +1072,6 @@ function Graph({
           },
         };
       });
-    // View-only guides where consecutive stops have no link: never in the
-    // data, never saved, not selectable or reconnectable, and ignored by
-    // every link handler (see isGuideEdgeId).
-    const guide = (key: string, index: number, isBridge: boolean): Edge | null => {
-      if (linkedPairs.has(key)) return null;
-      const [source, target] = key.split('|');
-      if (hiddenNodeIds.has(source) || hiddenNodeIds.has(target)) return null;
-      const stroke = linkSize.stroke * (isBridge ? 1.5 : 1);
-      return {
-        id: `${TOUR_GUIDE_PREFIX}${index}`,
-        source,
-        target,
-        className: isBridge ? 'ct-guide ct-bridge' : 'ct-guide',
-        selectable: false,
-        reconnectable: false,
-        focusable: false,
-        deletable: false,
-        zIndex: 1,
-        style: { stroke: BRIDGE_COLOR, strokeWidth: stroke, strokeDasharray: `${stroke} ${stroke * 3}` },
-      };
-    };
-    for (const [key, index] of tourPath.trail) {
-      const g = guide(key, index, false);
-      if (g) result.push(g);
-    }
-    if (tourPath.bridge) {
-      const g = guide(tourPath.bridge.key, tourPath.bridge.index, true);
-      if (g) result.push(g);
-    }
     return result;
   }, [edges, externals, stubs, activeTourWaypointIds, tourPath, selectedEdgeId, hiddenNodeIds, searching, matchIds, linkLabelSize, linkSize, relabelling]);
 
@@ -1122,6 +1094,11 @@ function Graph({
   // Dropped on an attachment point: the dragged end moves there, the other
   // end stays exactly as it was (stored or default). Dropped on empty canvas,
   // React Flow never calls this, and the link stays: detaching never deletes.
+  // Only what changed is sent (Dec 11, frame-box-as-stop): the moved end's
+  // attachment point, its waypoint only if it is another one, and the fixed
+  // end's attachment point only if it had none stored (so it keeps the
+  // default it was drawn with). Never the fixed end's waypoint, so a
+  // handle-only change never asks the server to check the link's diagrams.
   const onReconnect = useCallback(
     (oldEdge: Edge, connection: Connection) => {
       const [moved] = reconnectEdge(oldEdge, connection, [oldEdge], { shouldReplaceId: false });
@@ -1129,25 +1106,19 @@ function Graph({
       reconnectingEndRef.current = null;
       if (!moved) return;
       // Never onto a stub, and a stub's link isn't reconnectable (rfEdges);
-      // the frame box isn't connectable, so neither end can land on it.
+      // the frame box isn't connectable, so a moved end can't land on it.
       if ([moved.source, moved.target, oldEdge.source, oldEdge.target].some(isStubId)) return;
-      const oldSourceHandle = isHandleId(oldEdge.sourceHandle) ? oldEdge.sourceHandle : 'right';
-      const oldTargetHandle = isHandleId(oldEdge.targetHandle) ? oldEdge.targetHandle : 'left';
-      const ends: LinkEnds =
-        draggedEnd === 'source'
-          ? {
-              source: moved.source,
-              sourceHandle: isHandleId(moved.sourceHandle) ? moved.sourceHandle : undefined,
-              target: oldEdge.target,
-              targetHandle: oldTargetHandle,
-            }
-          : {
-              source: oldEdge.source,
-              sourceHandle: oldSourceHandle,
-              target: moved.target,
-              targetHandle: isHandleId(moved.targetHandle) ? moved.targetHandle : undefined,
-            };
-      onReconnectEdge(oldEdge.id, ends);
+      const change: LinkEndsChange = {};
+      if (draggedEnd === 'source') {
+        if (moved.source !== oldEdge.source) change.source = moved.source;
+        if (isHandleId(moved.sourceHandle)) change.sourceHandle = moved.sourceHandle;
+        if (!isHandleId(oldEdge.targetHandle)) change.targetHandle = 'left';
+      } else {
+        if (moved.target !== oldEdge.target) change.target = moved.target;
+        if (isHandleId(moved.targetHandle)) change.targetHandle = moved.targetHandle;
+        if (!isHandleId(oldEdge.sourceHandle)) change.sourceHandle = 'right';
+      }
+      onReconnectEdge(oldEdge.id, change);
     },
     [onReconnectEdge]
   );
@@ -1518,7 +1489,6 @@ function Graph({
   // Delete lives there, where it can be seen before it happens.
   const onEdgeClick = useCallback(
     (_: React.MouseEvent, edge: Edge) => {
-      if (isGuideEdgeId(edge.id)) return;
       if (edge.id !== selectedEdgeId) onSelectEdge(edge.id);
     },
     [onSelectEdge, selectedEdgeId]

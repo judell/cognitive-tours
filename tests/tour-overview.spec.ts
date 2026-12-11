@@ -6,7 +6,8 @@ import { keepPositions } from './keep-positions';
 // once and the map then holds still; a step pans only if the new stop is
 // out of view. Emphasis moves along the path: visited stops at full
 // strength, the walked links a heavier trail, the current → next link the
-// bridge in amber, a dotted guide where consecutive stops have no link.
+// bridge in amber. Where consecutive stops have no link nothing is drawn
+// (the dotted guide line went Dec 11, frame-box-as-stop).
 // This is the only tour view: the Oct 20 follow-the-stop camera, kept
 // behind a toggle on Dec 9, was removed on Dec 10. Since Dec 10 a stop is
 // opened by clicking (the Start here arrow, or any stop) and stepped with the
@@ -108,7 +109,7 @@ async function inView(page: Page, label: string) {
 
 const edgeClass = (page: Page, edgeId: string) => page.getByTestId(`rf__edge-${edgeId}`).getAttribute('class');
 
-test('the whole tour stays in frame as you step; the path is drawn as trail, bridge and guide', async ({ page, request }) => {
+test('the whole tour stays in frame as you step; the path is drawn as trail and bridge, with no guide', async ({ page, request }) => {
   const labels = [`Ov A ${rand()}`, `Ov B ${rand()}`, `Ov C ${rand()}`];
   const [a, b, c] = await addWaypoints(request, labels);
   // Stops 1 → 2 are linked (the other way round still counts); 2 → 3 are not.
@@ -121,7 +122,7 @@ test('the whole tour stays in frame as you step; the path is drawn as trail, bri
   await settled(page);
   for (const label of labels) expect(await inView(page, label), `${label} in view`).toBe(true);
   await expect(page.getByRole('button', { name: 'Follow the stop' })).toHaveCount(0);
-  // Nothing walked yet: no bridge, no trail, no guide.
+  // Nothing walked yet: no bridge, no trail; never a guide.
   expect(await edgeClass(page, ab)).not.toContain('ct-bridge');
   await expect(page.locator('[data-testid^="rf__edge-tour-guide-"]')).toHaveCount(0);
 
@@ -132,7 +133,7 @@ test('the whole tour stays in frame as you step; the path is drawn as trail, bri
   await page.waitForTimeout(700);
   expect(await camera(page)).toEqual(fitted);
 
-  // On stop 1 the link to stop 2 is the bridge; there is no guide yet for 2 → 3.
+  // On stop 1 the link to stop 2 is the bridge; nothing is drawn for 2 → 3.
   expect(await edgeClass(page, ab)).toContain('ct-bridge');
   await expect(page.locator('[data-testid^="rf__edge-tour-guide-"]')).toHaveCount(0);
   // Stop 3, not yet reached, is as legible as the rest (no fade since Dec 10).
@@ -145,13 +146,13 @@ test('the whole tour stays in frame as you step; the path is drawn as trail, bri
   await page.waitForTimeout(700);
   expect(await camera(page)).toEqual(before);
 
-  // The walked link is now the trail, with its label; 2 → 3 has a dotted guide as the bridge.
+  // The walked link is now the trail, with its label; 2 → 3 has no link, so
+  // no bridge is drawn and no guide stands in for one (Dec 11).
   expect(await edgeClass(page, ab)).toContain('ct-trail');
   await expect(page.getByTestId(`rf__edge-${ab}`)).toContainText('follows');
   const guide = page.locator('[data-testid^="rf__edge-tour-guide-"]');
-  await expect(guide).toHaveCount(1);
-  expect(await guide.getAttribute('class')).toContain('ct-guide');
-  expect(await guide.getAttribute('class')).toContain('ct-bridge');
+  await expect(guide).toHaveCount(0);
+  await expect(page.locator('.react-flow__edge.ct-bridge')).toHaveCount(0);
   // Stop 1, visited, is back at full strength (no opacity set).
   await expect(page.locator('.react-flow__node', { hasText: labels[0] })).not.toHaveAttribute('style', /opacity/);
 

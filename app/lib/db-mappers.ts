@@ -37,24 +37,43 @@ export function edgeStyleData(
 }
 
 /**
- * Every stop of a tour is on the tour's diagram (Dec 10). Given the stops and
- * the waypoint rows they point at, returns the 400 message for the first stop
- * that isn't, or null. A stop at a waypoint that isn't among the rows (one
- * that doesn't exist) is let through, as before.
+ * Every stop of a tour is on the tour's diagram, or is the door that opens it
+ * (Dec 10; the door since Dec 11: the frame box is the diagram's own waypoint
+ * drawn inside it, so a tour may begin with it). Given the stops and the
+ * waypoint rows they point at, returns the 400 message for the first stop
+ * that is neither, or null. A stop at a waypoint that isn't among the rows
+ * (one that doesn't exist) is let through, as before.
  */
 export function stopOffDiagram(
   stops: { waypointId: string }[],
   diagramId: string,
-  rows: Pick<DbWaypoint, 'id' | 'label' | 'diagramId'>[],
+  rows: Pick<DbWaypoint, 'id' | 'label' | 'diagramId' | 'opensDiagramId'>[],
 ): string | null {
   const byId = new Map(rows.map(w => [w.id, w]));
   for (let i = 0; i < stops.length; i++) {
     const w = byId.get(stops[i].waypointId);
-    if (w && w.diagramId !== diagramId) {
+    if (w && w.diagramId !== diagramId && w.opensDiagramId !== diagramId) {
       return `Stop ${i + 1} (${w.label}) is on diagram ${w.diagramId}, not the tour's diagram ${diagramId}`;
     }
   }
   return null;
+}
+
+/**
+ * A link belongs where its ends are: both on one diagram, or (Dec 11) one end
+ * the door that opens the diagram the other is on, since the door is drawn in
+ * that diagram as its frame box. Given the waypoint rows of the ends found
+ * (an end that doesn't exist is let through, as before), returns the 400
+ * message for a pair that is neither, or null.
+ */
+export function linkAcrossDiagrams(
+  ends: Pick<DbWaypoint, 'id' | 'diagramId' | 'opensDiagramId'>[],
+): string | null {
+  if (ends.length < 2) return null;
+  const [a, b] = ends;
+  if (a.diagramId === b.diagramId) return null;
+  if (a.opensDiagramId === b.diagramId || b.opensDiagramId === a.diagramId) return null;
+  return 'A link cannot join waypoints on different diagrams';
 }
 
 export function toDiagram(row: DbDiagram): Diagram {

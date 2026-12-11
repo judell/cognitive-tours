@@ -352,7 +352,11 @@ create yourself repair your own cognitive debt. AI is a scaffold, not a substitu
   This page view only, never added to the seen list. The map centres on 
   it (zoom 1.0–1.5). On load, the map zooms to fit the new waypoints a 
   skill or teammate added. Covered by `tests/basic.spec.ts` and 
-  `tests/new-halo.spec.ts` ✅
+  `tests/new-halo.spec.ts` ✅ 
+  **A lighter ring** (Dec 11, `frame-box-as-stop`; Jon: "make the adr 
+  border less red"): the halo is `ring-2 ring-offset-2 ring-red-400 
+  shadow-md shadow-red-400/40`, half the weight of the first 
+  `ring-4 ring-red-500`, still told apart from a tour's amber rings.
 
 - **The map makes room for new waypoints** (Nov 7; `app/lib/make-room.ts`), 
   like pushing sticky notes aside: layout *adjustment*, not automatic 
@@ -679,7 +683,9 @@ create yourself repair your own cognitive debt. AI is a scaffold, not a substitu
   guide and least-pan step stay, but no stop opens on select, the 60 % 
   fade of unreached stops is gone, and stepping is the dialog's 
   Prev/Next; `tests/tour-bubble.spec.ts` became `tests/tour-dialog.spec.ts`. 
-  See "A tour is read by clicking".)
+  See "A tour is read by clicking".) (Dec 11: the dotted amber guide is 
+  gone; where consecutive stops have no link nothing is drawn. See "The 
+  door is a member of its diagram".)
 
 - **A site can open on a tour** (Dec 10; `app/lib/project.ts`, 
   `CognitiveToursApp.tsx`). The app launches on the full map with no 
@@ -1400,7 +1406,7 @@ create yourself repair your own cognitive debt. AI is a scaffold, not a substitu
   **Unchanged:** data, API and schema, the breadcrumb, 
   `?d=`, the card, the tour path, the link panel (a frame link's Reverse 
   or reconnect is refused by the server as a link across diagrams and 
-  rolls back), undo, make-room, the red halos, the markdown view. 
+  rolls back; until Dec 11: see "The door is a member of its diagram"), undo, make-room, the red halos, the markdown view. 
   **Not here:** the draft's part 4, rebuilding the Studio map to the new 
   shape (data, through the API; the orchestrator's); teaching the plugin 
   skills the Product type. Covered by `tests/diagrams.spec.ts` (the 
@@ -1696,6 +1702,80 @@ create yourself repair your own cognitive debt. AI is a scaffold, not a substitu
   on the root with the door selected and glowing; Escape, a blank name by 
   Enter and by Create, and a canvas click cancel and make nothing; Escape 
   during a tour closes the popover and keeps the tour) ✅
+
+- **The door is a member of its diagram: a tour may open with it, links 
+  may join it; no guide lines** (Dec 11, `frame-box-as-stop`; 
+  `app/lib/db-mappers.ts`, `app/api/tours/`, `app/api/edges/`, 
+  `CognitiveToursApp.tsx`, `WaypointGraph.tsx`, `TourBar.tsx`). The frame 
+  box (the door that opens a diagram, drawn in it as "the parent box 
+  opened", ADR 009 rule 2) was still a foreign waypoint to two server 
+  rules written before it: a tour's stops had to be on its diagram, so 
+  the card hid Add to tour on the frame (Jon, Dec 11, on "Cinematic 
+  approach" in Screencast: "Why can't this tour start with the 
+  feature?"), and a link's ends had to be on one diagram, while the 
+  client's reconnect sent both ends on every reattach, so moving even an 
+  attachment point on a link to the frame box was a 400 and "Failed to 
+  update link." (Jon: "why are link reattachments failing"). **The 
+  rule now:** the door that opens a diagram counts as one of its 
+  waypoints, and nothing else from outside does. **Tours:** 
+  `stopOffDiagram` accepts a stop whose waypoint is on the tour's diagram 
+  *or opens it* (both tour routes select `opensDiagramId`); any other 
+  outside waypoint is refused with the same message. A door that later 
+  stops opening the diagram leaves its stop in the tour (not drawn, Prev 
+  and Next still reach it, removable in Edit tour); accepted for now. 
+  **The card:** `tourMembership` treats the frame box as a waypoint of 
+  the diagram, so it offers **Add to tour** and, once a stop, **Remove 
+  from tour**; **Add to tour on the frame box puts it first**, as the 
+  open stop (stop 1 of N): the door is the establishing shot, and a 
+  minimal map has no reordering. Every other waypoint still appends. 
+  **The map:** the frame node carries the stop marks a diagram waypoint 
+  does (numbered badge, amber ring, the stop-1 glow, the open stop's ring 
+  and 1.2×, the dashed "left off" mark), computed the same way; its links 
+  to inner stops are drawn already, so the trail and the amber bridge run 
+  from it. It stays undraggable, `connectable: false` (drawing a new link 
+  to it is a follow-up) and its position is never saved; the whole-tour 
+  fit (setting off) includes it like any stop. **Edit tour** (sites with 
+  the header): the stop picker lists the door first, as "<label> (opens 
+  this diagram)", and its stop row says so (`tour-editor-door`); the app 
+  passes it to `TourBar` as a separate, nullable `frameWaypoint`, so 
+  Export full map still leaves it out, while **Export tour** now 
+  resolves stops from the diagram's waypoints plus the door (it used the 
+  diagram's waypoints only, so a door stop would have printed as its 
+  id). The markdown view resolves stops from every waypoint already. 
+  **Links:** one helper, `linkAcrossDiagrams(ends)` in `db-mappers.ts`, 
+  for `POST /api/edges` and an ends change through `PUT`: two ends pass 
+  when they are on one diagram, or one opens the diagram the other is 
+  on; Reverse sends both ends and passes the same way. **A reattach 
+  sends only what changed** (`onReconnect`, `LinkEndsChange`): the moved 
+  end's attachment point, its waypoint only if it is another one, and 
+  the fixed end's point only if it had none stored (the Dec 9 "new links 
+  record theirs too" rule); never the fixed end's waypoint, so a 
+  handle-only change never runs the check. `reconnectEdgeEnds` merges the 
+  change over the link to check self-loops and duplicates as before. 
+  **No guide lines** (Jon: "get rid of these dotted lines until we 
+  figure out what they mean"): the dotted amber guide between consecutive 
+  stops with no link (`tour-guide-<i>`, `ct-guide`, `isGuideEdgeId`, 
+  Dec 9) is gone; there nothing is drawn, and the trail and bridge still 
+  colour the links that exist (in git history from `68b761e` for when 
+  the meaning is settled). **Also:** the red "new" halo is lighter (see 
+  "A red halo on what's new to you"). **Every site**; no schema change. 
+  **Unchanged:** stubs (another diagram's waypoint, never a stop or a 
+  link end here), the Tours menu, the card's layout, `?d=`, undo, 
+  make-room, the markdown view. **Not here:** drawing a new link from or 
+  to the frame box; a "No stops yet" hint; moving Add to tour out of 
+  More. Covered by `tests/diagrams-api.spec.ts` (the door accepted as a 
+  stop by POST and PUT, another diagram's waypoint still refused naming 
+  it; a link to the door accepted either way round, to a root waypoint 
+  that is not the door refused; an end moved onto the door accepted, 
+  Reverse accepted), `tests/diagrams.spec.ts` (Add to tour on the frame 
+  box gives Stop 1 of 2 with the badge on the frame and the bridge from 
+  it, Remove from tour clears it, a tour that opens with the door glows 
+  it before it is opened; the picker lists the door first and the stop 
+  row names it; a frame link's inner end reattaches and saves, and 
+  Reverse saves), `tests/link-reconnect.spec.ts` (a handle-only reattach 
+  sends `{targetHandle, sourceHandle}` and no waypoint), 
+  `tests/tour-overview.spec.ts` and `tests/tour-dialog.spec.ts` (no 
+  guide) ✅
 
 ### What is NOT yet built
 - File content preview in detail panel

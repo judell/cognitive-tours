@@ -1,7 +1,7 @@
 import { requireEditPasscode } from '@/app/lib/edit-passcode';
 import { prisma } from '@/app/lib/db';
 import { Prisma } from '@/app/generated/prisma/client';
-import { edgeStyleData, toEdge } from '@/app/lib/db-mappers';
+import { edgeStyleData, linkAcrossDiagrams, toEdge } from '@/app/lib/db-mappers';
 import type { WaypointEdge } from '@/app/lib/types';
 
 /**
@@ -26,7 +26,8 @@ export async function PUT(
     }
     const style = edgeStyleData(body);
     if ('error' in style) return Response.json({ error: style.error }, { status: 400 });
-    // Moving an end (reconnect, Reverse): both ends must stay on one diagram.
+    // Moving an end (reconnect, Reverse): both ends must stay on one diagram,
+    // or one end be the door that opens the other's diagram (linkAcrossDiagrams).
     if (body.source !== undefined || body.target !== undefined) {
       const current = await prisma.edge.findUnique({ where: { id } });
       if (!current) return Response.json({ error: 'Edge not found' }, { status: 404 });
@@ -34,11 +35,10 @@ export async function PUT(
       const target = body.target ?? current.target;
       const ends = await prisma.waypoint.findMany({
         where: { id: { in: [source, target] } },
-        select: { id: true, diagramId: true },
+        select: { id: true, diagramId: true, opensDiagramId: true },
       });
-      if (new Set(ends.map(w => w.diagramId)).size > 1) {
-        return Response.json({ error: 'A link cannot join waypoints on different diagrams' }, { status: 400 });
-      }
+      const across = linkAcrossDiagrams(ends);
+      if (across) return Response.json({ error: across }, { status: 400 });
     }
     const row = await prisma.edge.update({
       where: { id },

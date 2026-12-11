@@ -87,8 +87,13 @@ auto-layout, as before).
 - Existing sites are unchanged: the migration puts everything on one
   diagram, `d-map`, and old code runs on the new schema. The owner's
   one-map-per-site model is a special case of the tree.
-- A tour lives on one diagram; a story that crosses levels is told by a door
-  stop's "Continue in", not by one tour.
+- A tour lives on one diagram, and may open with the door that opens it
+  (Dec 11): the door is drawn in the diagram as its frame box, so it counts
+  as one of the diagram's waypoints, and nothing else from outside does.
+- A link may join a diagram's waypoint to that door; any other link across
+  diagrams is drawn to a stub (rule 3).
+- A door stop's "Continue in", which carried a story down a level, was
+  removed on Dec 10; a story that crosses levels is not yet one tour.
 - Every site needs the migration on its Turso database before the next
   release to `stable` (CLAUDE.md, "Applying a schema migration to
   production").

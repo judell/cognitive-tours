@@ -18,7 +18,7 @@ export async function POST(request: Request) {
     const stops = body.stops ?? [];
     const offDiagram = stopOffDiagram(stops, diagramId, await prisma.waypoint.findMany({
       where: { id: { in: stops.map(s => s.waypointId) } },
-      select: { id: true, label: true, diagramId: true },
+      select: { id: true, label: true, diagramId: true, opensDiagramId: true },
     }));
     if (offDiagram) return Response.json({ error: offDiagram }, { status: 400 });
     const row = await prisma.tour.create({

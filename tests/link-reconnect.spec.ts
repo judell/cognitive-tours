@@ -258,3 +258,34 @@ test('a new link drawn between two points records both of them', async ({ page, 
   await expect(page.getByText(/There's already a link from New A/)).toBeVisible();
   expect((await getEdges(request)).filter(e => e.source === a && e.target === b)).toHaveLength(1);
 });
+
+// A reattach sends only what changed (Dec 11, frame-box-as-stop): the moved
+// end's attachment point (its waypoint only if it is another one) and the
+// fixed end's point only if it had none stored; never the fixed end's
+// waypoint, so a handle-only change never asks the server to check diagrams.
+test('a handle-only reattach sends the moved end\'s point and no fixed-end waypoint', async ({ page, request }) => {
+  const aLabel = `Only A ${rand()}`;
+  const [a, b] = await addWaypoints(request, 5, [aLabel, `Only B ${rand()}`]);
+  const edgeId = await addEdge(request, a, b, 'stays put');
+  const bodies: Record<string, unknown>[] = [];
+  page.on('request', r => {
+    if (r.method() === 'PUT' && r.url().includes(`/api/edges/${edgeId}`)) bodies.push(JSON.parse(r.postData() ?? '{}'));
+  });
+  await page.goto('/');
+  await zoomTo(page, aLabel);
+  const edge = page.getByTestId(`rf__edge-${edgeId}`);
+  await expect(edge).toHaveCount(1);
+
+  // The target end moves to another point on the same waypoint, B.
+  const grip = await centre(page, edge.locator('.react-flow__edgeupdater-target'));
+  const drop = await centre(page, handle(page, b, 'top'));
+  await drag(page, grip, drop);
+
+  await expect.poll(async () => {
+    const e = (await getEdges(request)).find(x => x.id === edgeId);
+    return e && `${e.source === a}/${e.target === b}/${e.sourceHandle}/${e.targetHandle}`;
+  }).toBe('true/true/right/top');
+  expect(bodies).toHaveLength(1);
+  // The fixed end (A, the source) had no stored point, so its default goes along; neither waypoint does.
+  expect(bodies[0]).toEqual({ targetHandle: 'top', sourceHandle: 'right' });
+});

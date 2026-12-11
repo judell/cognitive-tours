@@ -188,9 +188,8 @@ test('selecting a tour opens no stop; the map stays whole, stops are numbered, s
   await expect(left).toHaveAttribute('style', /dashed/);
   await expect(node(page, labels[0]).locator('[data-last-read]')).toHaveCount(0);
   expect(await edgeClass(page, ab)).toContain('ct-trail');
-  const guide = page.locator('[data-testid^="rf__edge-tour-guide-"]');
-  await expect(guide).toHaveCount(1);
-  expect(await guide.getAttribute('class')).toContain('ct-bridge');
+  // No dotted guide where consecutive stops have no link (removed Dec 11).
+  await expect(page.locator('[data-testid^="rf__edge-tour-guide-"]')).toHaveCount(0);
   await expect(start).toHaveCount(0);
   await expect(page.locator('.react-flow__node.selected')).toHaveCount(0);
   await page.waitForTimeout(500);

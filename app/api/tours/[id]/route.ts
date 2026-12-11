@@ -28,7 +28,7 @@ export async function PUT(
       const stops = body.stops ?? [...current.waypoints].sort((a, b) => a.order - b.order);
       const offDiagram = stopOffDiagram(stops, diagramId, await prisma.waypoint.findMany({
         where: { id: { in: stops.map(s => s.waypointId) } },
-        select: { id: true, label: true, diagramId: true },
+        select: { id: true, label: true, diagramId: true, opensDiagramId: true },
       }));
       if (offDiagram) return Response.json({ error: offDiagram }, { status: 400 });
     }

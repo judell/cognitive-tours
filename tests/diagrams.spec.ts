@@ -548,10 +548,11 @@ test('the Tour: selector lists the current diagram\'s tours only; a tour never c
   const text = await readFile(await download.path(), 'utf8');
   expect(text.split('\n')[0]).toBe(`# ${diagramName}: ${childTour.name}`);
 
-  // + New Tour here: the stop picker offers only this diagram's waypoints.
+  // + New Tour here: the stop picker offers only this diagram's waypoints,
+  // the door that opens it first (Dec 11, frame-box-as-stop).
   await page.getByRole('button', { name: '+ New Tour' }).click();
   const editor = page.locator('.fixed.inset-0.z-50');
-  await expect(editor.locator('select option')).toHaveText(['Add a waypoint…', insideLabel]);
+  await expect(editor.locator('select option')).toHaveText(['Add a waypoint…', `${doorLabel} (opens this diagram)`, insideLabel]);
   await editor.getByRole('button', { name: 'Cancel' }).click();
   await expect(editor).toHaveCount(0);
 
@@ -603,8 +604,11 @@ test('the Tours menu lists only the current diagram\'s tours, and selecting one 
 // waypoint, centred above the diagram's waypoints, with its links to them; a
 // double-click on it goes up. A link with one end on another diagram is drawn
 // to a stub naming that waypoint and its diagram; a double-click on the stub
-// travels there with the waypoint selected. Neither is in the stop picker or
-// Export full map, and a drag on the frame saves nothing.
+// travels there with the waypoint selected. Neither is in Export full map,
+// and a drag on the frame saves nothing. Since Dec 11 (frame-box-as-stop) the
+// door is a member of the diagram it opens: the stop picker lists it first,
+// its card offers Add to tour (it goes in as stop 1), and its links to the
+// diagram's waypoints can be reattached and reversed.
 
 /**
  * A child diagram with a door on the root and two waypoints inside; a root
@@ -649,7 +653,7 @@ async function makeFramedChild(request: APIRequestContext) {
   return { ...child, firstId, firstLabel, secondId, secondLabel, rootsideId, rootsideLabel, toDoorId, crossId };
 }
 
-test('the child shows its door as the frame box with the link to it, and a link that leaves it as a stub; double-clicks go up and across; neither is in the picker or the export; a drag on the frame saves nothing', async ({ page, request }) => {
+test('the child shows its door as the frame box with the link to it, and a link that leaves it as a stub; double-clicks go up and across; the picker lists the door first, the stub not at all; neither is in the export; a drag on the frame saves nothing', async ({ page, request }) => {
   const { diagramId, diagramName, doorId, doorLabel, firstLabel, secondLabel, rootsideLabel, toDoorId, crossId } =
     await makeFramedChild(request);
 
@@ -697,11 +701,22 @@ test('the child shows its door as the frame box with the link to it, and a link 
   // The root waypoint itself is not on this diagram.
   await expect(page.locator('.react-flow__node:not([data-id^="stub-"])', { hasText: rootsideLabel })).toHaveCount(0);
 
-  // Not in the stop picker (+ New Tour offers this diagram's two waypoints only)...
+  // The stop picker (+ New Tour) offers the door first, as the diagram's own
+  // (Dec 11), then this diagram's two waypoints; never the stub's waypoint...
   await page.getByRole('button', { name: '+ New Tour' }).click();
   const editor = page.locator('.fixed.inset-0.z-50');
-  await expect(editor.locator('select option')).toHaveText(['Add a waypoint…', firstLabel, secondLabel]);
+  await expect(editor.locator('select option')).toHaveText([
+    'Add a waypoint…',
+    `${doorLabel} (opens this diagram)`,
+    firstLabel,
+    secondLabel,
+  ]);
+  // ...and a stop row names the door as such.
+  await editor.locator('select').selectOption(doorId);
+  await expect(editor.getByTestId('tour-editor-stop')).toHaveCount(1);
+  await expect(editor.getByTestId('tour-editor-door')).toContainText('(opens this diagram)');
   await editor.getByRole('button', { name: 'Cancel' }).click();
+  await page.getByRole('button', { name: 'Discard' }).click();
   await expect(editor).toHaveCount(0);
   // ...nor in Export full map.
   const exportButton = page.getByRole('button', { name: 'Export full map ↓' });
@@ -768,8 +783,8 @@ test('the child shows its door as the frame box with the link to it, and a link 
   await expect.poll(() => diagramInUrl(page)).toBeNull();
 });
 
-test('no Add to tour on the frame box; a waypoint of the diagram gets it', async ({ page, request }) => {
-  const { diagramId, doorLabel, firstId, secondLabel } = await makeFramedChild(request);
+test('the frame box takes Add to tour and goes in as stop 1, with the bridge from it; Remove from tour clears it; a tour that opens with it glows it', async ({ page, request }) => {
+  const { diagramId, doorId, doorLabel, firstId, firstLabel, secondLabel, toDoorId } = await makeFramedChild(request);
   const tour = await makeTour(request, diagramId, [{ waypointId: firstId }]);
 
   await page.goto(`/?d=${diagramId}`);
@@ -777,8 +792,10 @@ test('no Add to tour on the frame box; a waypoint of the diagram gets it', async
   await page.getByTestId('tour-menu').click();
   await page.getByTestId('tour-menu-popover').locator(`[data-tour-id="${tour.id}"]`).click();
   await expect(page.getByTestId('tour-header')).toContainText(tour.name);
+  await expect(node(page, firstLabel).getByTestId('stop-badge')).toHaveText('1');
 
-  // The frame box is the parent's waypoint: its card offers neither button.
+  // The frame box is the diagram's own door (Dec 11): its card offers Add to
+  // tour, and the door goes in first, as the open stop.
   await page.locator('.react-flow__controls-fitview').click();
   await mapSettled(page);
   await page.getByTestId('frame-box').click();
@@ -787,9 +804,23 @@ test('no Add to tour on the frame box; a waypoint of the diagram gets it', async
   await expect(dialog.getByTestId('dialog-stop-count')).toHaveCount(0);
   const more = dialog.getByTestId('section-more');
   if ((await more.getAttribute('aria-expanded')) !== 'true') await more.click();
-  await expect(dialog.getByRole('button', { name: 'Edit' })).toBeVisible();
-  await expect(dialog.getByTestId('add-to-tour')).toHaveCount(0);
   await expect(dialog.getByTestId('remove-from-tour')).toHaveCount(0);
+  await dialog.getByTestId('add-to-tour').click();
+  await expect(dialog.getByTestId('dialog-stop-count')).toHaveText('Stop 1 of 2');
+  const frame = page.getByTestId('frame-box');
+  await expect(frame.getByTestId('stop-badge')).toHaveText('1');
+  await expect(frame).toHaveAttribute('data-current-stop', 'true');
+  await expect(node(page, firstLabel).getByTestId('stop-badge')).toHaveText('2');
+  await expect.poll(async () => (await data(request)).tours.find(t => t.id === tour.id) as unknown as { stops: { waypointId: string }[] })
+    .toMatchObject({ stops: [{ waypointId: doorId }, { waypointId: firstId }] });
+  // The link from stop 1 (the frame) to stop 2 is the amber bridge.
+  await expect(page.getByTestId(`rf__edge-${toDoorId}`)).toHaveClass(/ct-bridge/);
+
+  // Remove from tour on the frame: no badge on it, the inside stop is 1 again, Add to tour is back.
+  await dialog.getByTestId('remove-from-tour').click();
+  await expect(frame.getByTestId('stop-badge')).toHaveCount(0);
+  await expect(node(page, firstLabel).getByTestId('stop-badge')).toHaveText('1');
+  await expect(dialog.getByTestId('add-to-tour')).toBeVisible();
 
   // A waypoint of the diagram that is not a stop: Add to tour appends it.
   await mapSettled(page);
@@ -799,6 +830,62 @@ test('no Add to tour on the frame box; a waypoint of the diagram gets it', async
   await dialog.getByTestId('add-to-tour').click();
   await expect(dialog.getByTestId('dialog-stop-count')).toHaveText('Stop 2 of 2');
   await expect(node(page, secondLabel).getByTestId('stop-badge')).toHaveText('2');
+
+  // A tour that opens with the door: selected, the frame is stop 1 and glows before it is opened.
+  await page.keyboard.press('Escape');
+  await expect(dialog).toHaveCount(0);
+  const opening = await makeTour(request, diagramId, [{ waypointId: doorId }, { waypointId: firstId }]);
+  await page.reload();
+  await expect(page.getByTestId('frame-box')).toBeVisible();
+  await page.getByTestId('tour-menu').click();
+  await page.getByTestId('tour-menu-popover').locator(`[data-tour-id="${opening.id}"]`).click();
+  await expect(page.getByTestId('tour-header')).toContainText(opening.name);
+  await expect(page.getByTestId('frame-box')).toHaveAttribute('data-start-stop', 'true');
+  await expect(page.getByTestId('frame-box').getByTestId('stop-badge')).toHaveText('1');
+});
+
+/** Drag from one point on screen to another, as a person would. */
+async function drag(page: Page, from: { x: number; y: number }, to: { x: number; y: number }) {
+  await page.mouse.move(from.x, from.y);
+  await page.mouse.down();
+  await page.mouse.move(from.x + (to.x - from.x) / 2, from.y + (to.y - from.y) / 2, { steps: 8 });
+  await page.mouse.move(to.x, to.y, { steps: 8 });
+  await page.mouse.up();
+}
+const centreOf = async (locator: import('@playwright/test').Locator) => {
+  const box = (await locator.boundingBox())!;
+  return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+};
+
+test('a link to the frame box: its inner end reattaches to another point and saves; Reverse saves', async ({ page, request }) => {
+  const { diagramId, doorId, firstId, firstLabel, toDoorId } = await makeFramedChild(request);
+  type EdgeRow = { id: string; source: string; target: string; sourceHandle?: string | null; targetHandle?: string | null };
+  const edgeOf = async () => ((await (await request.get('/api/data')).json()) as { edges: EdgeRow[] }).edges.find(e => e.id === toDoorId);
+
+  await page.goto(`/?d=${diagramId}`);
+  await expect(node(page, firstLabel)).toBeVisible();
+  const edge = page.getByTestId(`rf__edge-${toDoorId}`);
+  await expect(edge).toHaveCount(1);
+  await mapSettled(page);
+
+  // The link runs first → door; drag its source grip (at the first waypoint) to the first's bottom point.
+  const grip = await centreOf(edge.locator('.react-flow__edgeupdater-source'));
+  const drop = await centreOf(page.locator(`.react-flow__node[data-id="${firstId}"] .react-flow__handle.source[data-handleid="bottom"]`));
+  await drag(page, grip, drop);
+  await expect.poll(async () => {
+    const e = await edgeOf();
+    return e && `${e.source === firstId}/${e.target === doorId}/${e.sourceHandle}`;
+  }).toBe('true/true/bottom');
+  await expect(page.getByText('Failed to update link.')).toHaveCount(0);
+
+  // Reverse in the link's card: the ends swap on the server, no banner.
+  await edge.locator('path').first().dispatchEvent('click');
+  await page.getByTestId('link-detail').getByRole('button', { name: 'Reverse' }).click();
+  await expect.poll(async () => {
+    const e = await edgeOf();
+    return e && `${e.source === doorId}/${e.target === firstId}`;
+  }).toBe('true/true');
+  await expect(page.getByText('Failed to update link.')).toHaveCount(0);
 });
 
 // The New diagram icon (new-diagram-and-close-refit Part B, Dec 11): between

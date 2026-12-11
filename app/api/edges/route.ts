@@ -1,6 +1,6 @@
 import { requireEditPasscode } from '@/app/lib/edit-passcode';
 import { prisma } from '@/app/lib/db';
-import { edgeStyleData, toEdge } from '@/app/lib/db-mappers';
+import { edgeStyleData, linkAcrossDiagrams, toEdge } from '@/app/lib/db-mappers';
 import type { WaypointEdge } from '@/app/lib/types';
 
 export async function POST(request: Request) {
@@ -13,17 +13,16 @@ export async function POST(request: Request) {
     }
     const style = edgeStyleData(body);
     if ('error' in style) return Response.json({ error: style.error }, { status: 400 });
-    // A link belongs where its ends are: both on one diagram. (An end that
+    // A link belongs where its ends are: both on one diagram, or one end the
+    // door that opens the other's diagram (linkAcrossDiagrams). An end that
     // doesn't exist yet is let through, as before; undo restores waypoints
-    // first and the map never shows a link without both ends.)
+    // first and the map never shows a link without both ends.
     const ends = await prisma.waypoint.findMany({
       where: { id: { in: [body.source, body.target] } },
-      select: { id: true, diagramId: true },
+      select: { id: true, diagramId: true, opensDiagramId: true },
     });
-    const diagrams = new Set(ends.map(w => w.diagramId));
-    if (diagrams.size > 1) {
-      return Response.json({ error: 'A link cannot join waypoints on different diagrams' }, { status: 400 });
-    }
+    const across = linkAcrossDiagrams(ends);
+    if (across) return Response.json({ error: across }, { status: 400 });
     const row = await prisma.edge.create({
       data: {
         id: body.id,

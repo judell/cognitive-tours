@@ -4,7 +4,7 @@ import { useState, useCallback, useEffect, useMemo, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import type { Waypoint, WaypointEdge, Tour, TourStop, FilterState, Diagram, WaypointType } from '@/app/lib/types';
 import { WAYPOINT_TYPES } from '@/app/lib/types';
-import WaypointGraph, { type LinkEnds } from './WaypointGraph';
+import WaypointGraph, { type LinkEnds, type LinkEndsChange } from './WaypointGraph';
 import WaypointDetail, { type PanelEditGuard } from './WaypointDetail';
 import WaypointDialog, { type DialogStop } from './WaypointDialog';
 import LinkDetail from './LinkDetail';
@@ -1263,19 +1263,23 @@ export default function CognitiveToursApp() {
   );
 
   // An end dragged to another attachment point (WaypointGraph's onReconnect).
-  // Refused with a message, and the link snaps back, if that would make a
-  // self-loop or a duplicate. Not undoable: drag the end back.
+  // The change carries only what moved (Dec 11), so the ends are checked as
+  // they would be: the change merged over the link as it is. Refused with a
+  // message, and the link snaps back, if that would make a self-loop or a
+  // duplicate. Not undoable: drag the end back.
   const reconnectEdgeEnds = useCallback(
-    (id: string, ends: LinkEnds) => {
-      const problem = linkProblem(ends, id);
+    (id: string, change: LinkEndsChange) => {
+      const edge = edges.find(e => e.id === id);
+      if (!edge) return;
+      const problem = linkProblem({ source: change.source ?? edge.source, target: change.target ?? edge.target }, id);
       if (problem) {
         setErrorMessage(problem);
         clearErrorAfterDelay();
         return;
       }
-      updateEdge(id, ends);
+      updateEdge(id, change);
     },
-    [linkProblem, updateEdge, clearErrorAfterDelay],
+    [edges, linkProblem, updateEdge, clearErrorAfterDelay],
   );
 
   // Reverse (the link panel): the two ends swap, each keeping its attachment point's side.
@@ -1754,28 +1758,37 @@ export default function CognitiveToursApp() {
 
   // Stops are defined from the card (Dec 10, tour-icon): during a tour, a
   // waypoint of this diagram that is not a stop offers Add to tour, a stop
-  // offers Remove from tour. Neither on the frame box (the parent's waypoint:
-  // the server would refuse the stop) or a link's card. The card renders only.
+  // offers Remove from tour. The frame box counts as one of this diagram's
+  // waypoints (Dec 11, frame-box-as-stop: the door is a member of the diagram
+  // it opens). Neither on a link's card. The card renders only.
+  const isFrameSelected = !!selectedWaypoint && selectedWaypoint.id === frameWaypoint?.id;
   const tourMembership: 'add' | 'remove' | null =
     activeTour &&
     selectedWaypoint &&
     !selectedEdge &&
-    selectedWaypoint.id !== frameWaypoint?.id &&
-    diagramOf(selectedWaypoint) === currentDiagramId
+    (isFrameSelected || diagramOf(selectedWaypoint) === currentDiagramId)
       ? selectedStopIndex >= 0
         ? 'remove'
         : 'add'
       : null;
-  // Appends the open waypoint as the last stop. A PUT replaces the whole
-  // stop list, so every other stop goes back with its narrative unchanged.
-  // The card then reads Stop N of M for it (it is the open stop), so the
-  // first stop's glow goes as if it had been clicked.
+  // Appends the open waypoint as the last stop; the frame box goes first
+  // instead (Dec 11): the door is the establishing shot, and a minimal map
+  // has no reordering. A PUT replaces the whole stop list, so every other
+  // stop goes back with its narrative unchanged. The card then reads Stop N
+  // of M for it (it is the open stop), so the first stop's glow goes as if
+  // it had been clicked.
   const addToTour = useCallback(() => {
     if (!activeTour || !selectedWaypoint) return;
-    updateTour(activeTour.id, { stops: [...activeTour.stops, { waypointId: selectedWaypoint.id }] });
-    setActiveTourStepRaw(activeTour.stops.length);
+    const stop = { waypointId: selectedWaypoint.id };
+    if (isFrameSelected) {
+      updateTour(activeTour.id, { stops: [stop, ...activeTour.stops] });
+      setActiveTourStepRaw(0);
+    } else {
+      updateTour(activeTour.id, { stops: [...activeTour.stops, stop] });
+      setActiveTourStepRaw(activeTour.stops.length);
+    }
     setTourVisited(true);
-  }, [activeTour, selectedWaypoint, updateTour]);
+  }, [activeTour, selectedWaypoint, isFrameSelected, updateTour]);
   // Drops the open stop; asks first only if it has a narrative. The tour
   // stays active and the card stays open on the waypoint, now not a stop
   // (as a single delete of the current stop just moves the tour on).
@@ -1980,6 +1993,7 @@ export default function CognitiveToursApp() {
           onUpdateTour={updateTour}
           onDeleteTour={deleteTour}
           waypoints={diagramWaypoints}
+          frameWaypoint={frameWaypoint}
           diagramName={exportDiagramName}
           isNewStop={isNewStop}
           onStopSeen={(tourId, waypointId) => markStopsSeen([stopKey(tourId, waypointId)])}
