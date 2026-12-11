@@ -290,6 +290,47 @@ export default function WaypointDetail({
     ) : (
       <p className="text-sm text-gray-400">No description yet.</p>
     );
+  // Add to tour / Remove from tour, Edit and Delete: under More, or on a
+  // minimal map directly under the Description.
+  const actionButtons = (
+    <>
+        {/* Add to tour / Remove from tour (Dec 10, tour-icon), before Edit
+            and Delete; only during a tour, for a waypoint of this diagram. */}
+        {tourMembership === 'add' && onAddToTour && (
+          <button
+            onClick={onAddToTour}
+            data-testid="add-to-tour"
+            className="w-full px-3 py-1.5 text-sm border border-amber-400 bg-amber-50 text-amber-900 rounded-lg hover:bg-amber-100"
+          >
+            Add to tour
+          </button>
+        )}
+        {tourMembership === 'remove' && onRemoveFromTour && (
+          <button
+            onClick={onRemoveFromTour}
+            data-testid="remove-from-tour"
+            className="w-full px-3 py-1.5 text-sm border border-amber-400 text-amber-900 rounded-lg hover:bg-amber-50"
+          >
+            Remove from tour
+          </button>
+        )}
+        <div className="flex gap-2">
+          <button
+            onClick={() => onEdit(waypoint)}
+            className="flex-1 px-3 py-1.5 text-sm border border-gray-300 rounded-lg hover:bg-gray-50"
+          >
+            Edit
+          </button>
+          <button
+            onClick={() => onDelete(waypoint.id)}
+            className="flex-1 px-3 py-1.5 text-sm border border-red-200 text-red-600 rounded-lg hover:bg-red-50"
+          >
+            Delete
+          </button>
+        </div>
+    </>
+  );
+
   // A full https:// file path links straight to that page; no setup needed.
   const isLink = !!waypoint.filePath && isLinkPath(waypoint.filePath);
   const webLink = waypoint.filePath ? githubFileLink(repoUrl, waypoint.filePath) : null;
@@ -416,7 +457,13 @@ export default function WaypointDetail({
             )}
           </Section>
         )}
-        {/* File links, Edit and Delete: optional, so folded until wanted. */}
+        {/* On a minimal map (Dec 11, card-buttons-top-level; Jon: "get rid of
+            this and keep the buttons top-level"): no More and no file links,
+            the buttons sit under the Description. */}
+        {MINIMAL_MAP ? (
+          <div className="space-y-2">{actionButtons}</div>
+        ) : (
+        /* File links, Edit and Delete: optional, so folded until wanted. */
         <Section section="more" title="More" open={sections.open.more} onToggle={() => sections.toggle('more')}>
           {waypoint.filePath && (
             <div className="text-sm text-gray-500">
@@ -572,41 +619,9 @@ export default function WaypointDetail({
               )}
             </div>
           )}
-          {/* Add to tour / Remove from tour (Dec 10, tour-icon), before Edit
-              and Delete; only during a tour, for a waypoint of this diagram. */}
-          {tourMembership === 'add' && onAddToTour && (
-            <button
-              onClick={onAddToTour}
-              data-testid="add-to-tour"
-              className="w-full px-3 py-1.5 text-sm border border-amber-400 bg-amber-50 text-amber-900 rounded-lg hover:bg-amber-100"
-            >
-              Add to tour
-            </button>
-          )}
-          {tourMembership === 'remove' && onRemoveFromTour && (
-            <button
-              onClick={onRemoveFromTour}
-              data-testid="remove-from-tour"
-              className="w-full px-3 py-1.5 text-sm border border-amber-400 text-amber-900 rounded-lg hover:bg-amber-50"
-            >
-              Remove from tour
-            </button>
-          )}
-          <div className="flex gap-2">
-            <button
-              onClick={() => onEdit(waypoint)}
-              className="flex-1 px-3 py-1.5 text-sm border border-gray-300 rounded-lg hover:bg-gray-50"
-            >
-              Edit
-            </button>
-            <button
-              onClick={() => onDelete(waypoint.id)}
-              className="flex-1 px-3 py-1.5 text-sm border border-red-200 text-red-600 rounded-lg hover:bg-red-50"
-            >
-              Delete
-            </button>
-          </div>
+          {actionButtons}
         </Section>
+        )}
     </div>
   );
 }
