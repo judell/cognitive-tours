@@ -23,9 +23,9 @@ import {
   type NodeTypes,
   type NodeProps,
 } from '@xyflow/react';
-import { Check, Eye, Route, SquareDashed } from 'lucide-react';
-import type { Waypoint, WaypointEdge, FilterState, EdgeMarker, HandleId, Tour } from '@/app/lib/types';
-import { HANDLE_IDS } from '@/app/lib/types';
+import { Boxes, Check, Eye, Route, SquareDashed } from 'lucide-react';
+import type { Waypoint, WaypointEdge, FilterState, EdgeMarker, HandleId, Tour, WaypointType } from '@/app/lib/types';
+import { HANDLE_IDS, WAYPOINT_TYPES } from '@/app/lib/types';
 import { WAYPOINT_COLORS } from '@/app/lib/waypoint-colors';
 import { WaypointTypeIcon } from '@/app/lib/waypoint-icons';
 import { makeRoom, type Box } from '@/app/lib/make-room';
@@ -433,6 +433,14 @@ interface WaypointGraphProps {
   /** Zoom to these waypoints once they're drawn; a new key asks again. */
   focusRequest?: { ids: string[]; key: number } | null;
   /**
+   * Ask for the fit again (Dec 11, new-diagram-and-close-refit Part A): each
+   * change runs the same fit as a tour selection (on a minimal map the whole
+   * diagram; elsewhere the tour's stops or the diagram). The app bumps it
+   * when the card closes on a minimal map, so the diagram comes back whole
+   * after the steps' pans; with the setting off it never changes.
+   */
+  fitRequest: number;
+  /**
    * The reading card docked over the map's bottom-right corner (the app
    * renders it): a stop under it counts as off screen for the step rule.
    */
@@ -452,6 +460,13 @@ interface WaypointGraphProps {
   onDeleteTour?: (id: string) => void;
   /** Told when the menu opens or closes, so the card's Escape yields to it. */
   onTourMenuOpenChange?: (open: boolean) => void;
+  /**
+   * The New diagram icon between New waypoint and Tours (Dec 11,
+   * new-diagram-and-close-refit Part B): its popover takes a name and a
+   * waypoint type, and the app makes the diagram, a door to it of that type
+   * on the diagram shown, and descends (createDiagramWithDoor).
+   */
+  onCreateDiagram?: (name: string, type: WaypointType) => void;
 }
 
 // Roughly a waypoint node's size on screen at zoom 1 (nodes are max-w-[180px]),
@@ -507,6 +522,7 @@ function Graph({
   onRoomMade,
   justCreatedIds,
   focusRequest,
+  fitRequest,
   coveredRef,
   tours = NO_TOURS,
   activeTourId = null,
@@ -514,6 +530,7 @@ function Graph({
   onCreateTour,
   onDeleteTour,
   onTourMenuOpenChange,
+  onCreateDiagram,
 }: WaypointGraphProps) {
   // Several waypoints at once: Shift+drag a box, or ⌘/Ctrl-click to add one
   // (React Flow's defaults). The panel's single selection is always part of
@@ -714,9 +731,12 @@ function Graph({
     // the bottommost, left to right by the x of their inside ends. Both are
     // recomputed as waypoints load or move, and never saved.
     const extent = visible.length > 0 ? visible : waypoints;
-    if (extent.length > 0 && (frameWaypoint || stubs.size > 0)) {
+    // A diagram with nothing on it yet (Dec 11, new-diagram-and-close-refit
+    // Part B: the one just made from the New diagram icon) still shows the
+    // box it is: its frame alone, at the origin.
+    if (frameWaypoint || (extent.length > 0 && stubs.size > 0)) {
       const sizeOf = (id: string) => measured.get(id) ?? { width: NEW_NODE_WIDTH, height: NEW_NODE_HEIGHT };
-      let top = Infinity;
+      let top = extent.length > 0 ? Infinity : FRAME_GAP;
       let bottom = -Infinity;
       let sumCentreX = 0;
       for (const w of extent) {
@@ -725,7 +745,7 @@ function Graph({
         bottom = Math.max(bottom, w.position.y + s.height);
         sumCentreX += w.position.x + s.width / 2;
       }
-      const centreX = sumCentreX / extent.length;
+      const centreX = extent.length > 0 ? sumCentreX / extent.length : (frameWaypoint ? sizeOf(frameWaypoint.id).width : NEW_NODE_WIDTH) / 2;
       const faded = searching ? { opacity: 0.2 } : undefined;
       if (frameWaypoint) {
         const s = sizeOf(frameWaypoint.id);
@@ -771,12 +791,17 @@ function Graph({
   // Closing the dialog clears the app's selection without a click on the
   // canvas, so React Flow never hears that the node was deselected; drop it
   // from the box selection too, or it would keep its blue ring and stay in
-  // the next batch.
+  // the next batch. The same whenever the open waypoint changes without a
+  // click on the map (Prev, Next, Add to tour; Dec 11,
+  // new-diagram-and-close-refit Part A): until then the earlier stop stayed
+  // in the box selection and a phantom "2 waypoints selected" bar appeared.
+  // A ⌘/Ctrl-click and a shift-drag never change selectedWaypointId, so a
+  // real multi-selection is untouched.
   const prevSelectedRef = useRef(selectedWaypointId);
   useEffect(() => {
     const prev = prevSelectedRef.current;
     prevSelectedRef.current = selectedWaypointId;
-    if (prev && selectedWaypointId === null) {
+    if (prev && prev !== selectedWaypointId) {
       setMultiSelected(s => {
         if (!s.has(prev)) return s;
         const next = new Set(s);
@@ -887,7 +912,7 @@ function Graph({
       cancelAnimationFrame(raf1);
       cancelAnimationFrame(raf2);
     };
-  }, [tourKey, currentMatchId, filterState, getNodesBounds, setViewport, setCenter, getInternalNode, getViewport]);
+  }, [tourKey, currentMatchId, filterState, fitRequest, getNodesBounds, setViewport, setCenter, getInternalNode, getViewport]);
 
   // On a step (Prev or Next in the card, from one open stop to another; not
   // on selecting the tour, which the fit above handles, nor on opening a
@@ -1376,6 +1401,46 @@ function Graph({
     return () => window.removeEventListener('keydown', handler, true);
   }, [tourMenuOpen, namingTour, confirmingTourDelete, cancelNaming, closeTourMenu]);
 
+  // The New diagram popover (Dec 11, new-diagram-and-close-refit Part B),
+  // above its Boxes button between New waypoint and Tours: a name box, a type
+  // select for the door (default Feature) and Create. Enter or Create hands
+  // the pair to the app; a blank name cancels, as Escape does. The popover is
+  // a role="dialog", so the card's own Escape yields to it (it yields to any
+  // other dialog) without the app having to be told it is open, as it is for
+  // the Tours menu. Click-away and Escape follow the Tours menu's pattern.
+  const [diagramPopoverOpen, setDiagramPopoverOpen] = useState(false);
+  const [newDiagramName, setNewDiagramName] = useState('');
+  const [newDiagramType, setNewDiagramType] = useState<WaypointType>('Feature');
+  const diagramPopoverRef = useRef<HTMLDivElement>(null);
+  const closeDiagramPopover = useCallback(() => {
+    setDiagramPopoverOpen(false);
+    setNewDiagramName('');
+    setNewDiagramType('Feature');
+  }, []);
+  const submitNewDiagram = useCallback(() => {
+    const name = newDiagramName.trim();
+    if (name) onCreateDiagram?.(name, newDiagramType);
+    closeDiagramPopover();
+  }, [newDiagramName, newDiagramType, onCreateDiagram, closeDiagramPopover]);
+  useEffect(() => {
+    if (!diagramPopoverOpen) return;
+    const handler = (e: PointerEvent) => {
+      if (diagramPopoverRef.current && !diagramPopoverRef.current.contains(e.target as globalThis.Node)) closeDiagramPopover();
+    };
+    document.addEventListener('pointerdown', handler, true);
+    return () => document.removeEventListener('pointerdown', handler, true);
+  }, [diagramPopoverOpen, closeDiagramPopover]);
+  useEffect(() => {
+    if (!diagramPopoverOpen) return;
+    const handler = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      e.stopPropagation();
+      closeDiagramPopover();
+    };
+    window.addEventListener('keydown', handler, true);
+    return () => window.removeEventListener('keydown', handler, true);
+  }, [diagramPopoverOpen, closeDiagramPopover]);
+
   // A stub's card (Dec 10): the external waypoint's label and diagram, with
   // Go; nothing editable. Keyed by the waypoint's id; cleared by a click on
   // the canvas, Escape or its ×.
@@ -1574,7 +1639,11 @@ function Graph({
     </div>
   );
 
-  if (waypoints.length === 0) {
+  // A diagram that has a frame box (Dec 11, Part B: one just made from the New
+  // diagram icon) keeps the canvas, so the frame, the stack and the breadcrumb
+  // are there; the hint is a panel on it. The root, which nothing opens, and
+  // a child no door opens get the plain screen.
+  if (waypoints.length === 0 && !frameWaypoint) {
     return (
       <div className="h-full w-full flex flex-col">
         {tourHeader}
@@ -1640,6 +1709,13 @@ function Graph({
           deleteKeyCode={null}
         >
           <Background />
+          {/* An empty diagram's hint, on the canvas (Dec 11, Part B): the frame
+              box is the only node, and the stack below is the way to add. */}
+          {waypoints.length === 0 && (
+            <Panel position="top-center" className="text-sm text-gray-400 pointer-events-none">
+              Nothing on this diagram yet.
+            </Panel>
+          )}
           {/* The bottom-left stack: New waypoint above React Flow's controls
               (+ − fit lock) and the Aa button. One Panel holds both, so the
               Controls' own panel is made a plain flex child (it is otherwise
@@ -1661,6 +1737,72 @@ function Graph({
             >
               <SquareDashed size={18} aria-hidden="true" />
             </button>
+            {/* New diagram (Dec 11, new-diagram-and-close-refit Part B): a name, a
+                type for the door, Create; the app makes all three and descends. */}
+            <div ref={diagramPopoverRef} className="relative">
+              {diagramPopoverOpen && (
+                <div
+                  role="dialog"
+                  aria-label="New diagram"
+                  data-testid="create-diagram-popover"
+                  className="absolute bottom-full left-0 mb-2 w-64 rounded-lg bg-white border border-gray-300 shadow-lg p-2.5 text-sm flex flex-col gap-2"
+                >
+                  <label className="flex flex-col gap-1">
+                    <span className="text-xs font-medium text-gray-600">Name</span>
+                    <input
+                      type="text"
+                      data-testid="diagram-name"
+                      placeholder="Diagram name"
+                      autoFocus
+                      value={newDiagramName}
+                      onChange={e => setNewDiagramName(e.target.value)}
+                      onKeyDown={e => {
+                        if (e.key === 'Enter') {
+                          e.preventDefault();
+                          submitNewDiagram();
+                        }
+                      }}
+                      className="w-full min-w-0 border border-blue-300 rounded px-2 py-1 text-sm focus:outline-none focus:ring-2 focus:ring-blue-400"
+                    />
+                  </label>
+                  <label className="flex flex-col gap-1">
+                    <span className="text-xs font-medium text-gray-600">Type</span>
+                    <select
+                      data-testid="diagram-door-type"
+                      value={newDiagramType}
+                      onChange={e => setNewDiagramType(e.target.value as WaypointType)}
+                      className="w-full border border-gray-300 rounded px-2 py-1 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-blue-400"
+                    >
+                      {WAYPOINT_TYPES.map(t => (
+                        <option key={t} value={t}>
+                          {t}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <button
+                    type="button"
+                    data-testid="diagram-create"
+                    onClick={submitNewDiagram}
+                    className="self-end px-2.5 py-1 text-sm font-medium text-white bg-blue-600 rounded hover:bg-blue-700"
+                  >
+                    Create
+                  </button>
+                </div>
+              )}
+              <button
+                type="button"
+                onClick={() => (diagramPopoverOpen ? closeDiagramPopover() : setDiagramPopoverOpen(true))}
+                data-testid="create-diagram"
+                aria-label="New diagram"
+                title="New diagram"
+                aria-haspopup="dialog"
+                aria-expanded={diagramPopoverOpen}
+                className={STACK_BUTTON_CLASS}
+              >
+                <Boxes size={18} aria-hidden="true" />
+              </button>
+            </div>
             {/* The Tours menu (Dec 10, tour-icon), anchored above its button. */}
             <div ref={tourMenuRef} className="relative">
               {tourMenuOpen && (

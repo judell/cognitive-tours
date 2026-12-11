@@ -343,3 +343,77 @@ test('the glow on stop 1 goes once any stop is opened, and the usual marks remai
   await expect(page.locator('[data-start-stop]')).toHaveCount(0);
   await expect(node(page, labels[1]).locator('[data-last-read="true"]')).toHaveCount(1);
 });
+
+// Dec 11 (new-diagram-and-close-refit, Part A): stepping with Prev or Next,
+// or adding the open waypoint to the tour, changes the open waypoint without
+// a click on the map, so React Flow never heard that the earlier one was
+// deselected: it stayed in the box selection and a phantom "2 waypoints
+// selected" bar appeared. Now the previous waypoint leaves the box selection
+// whenever the open one changes; a real multi-selection (a ⌘/Ctrl-click, a
+// shift-drag, which never change the open waypoint) still shows the bar.
+test('Prev, Next and Add to tour leave one waypoint selected: no selection bar; a ⌘-click still shows it', async ({ page, request }) => {
+  const labels = [`Bar A ${rand()}`, `Bar B ${rand()}`, `Bar C ${rand()}`, `Bar Other ${rand()}`];
+  const [a, b, c] = await addWaypoints(request, labels, [
+    { x: 0, y: 0 },
+    { x: 0, y: 250 },
+    { x: 0, y: 500 },
+    { x: 0, y: 660 },
+  ]);
+  const name = await addTour(request, [{ waypointId: a }, { waypointId: b }, { waypointId: c }]);
+
+  await page.goto('/');
+  await page.getByLabel('Tour:').selectOption({ label: name });
+  await settled(page);
+  const dialog = page.getByTestId('waypoint-dialog');
+  const bar = page.getByTestId('selection-bar');
+  const selected = page.locator('.react-flow__node.selected');
+
+  // Click stop 1: it is the one selected node, no bar.
+  await node(page, labels[0]).click();
+  await expect(page.getByTestId('dialog-stop-count')).toHaveText('Stop 1 of 3');
+  await expect(selected).toHaveCount(1);
+  await expect(bar).toHaveCount(0);
+
+  // Next: stop 2 is open and the only selected node; still no bar.
+  await page.getByTestId('dialog-next').click();
+  await expect(page.getByTestId('dialog-stop-count')).toHaveText('Stop 2 of 3');
+  await expect(bar).toHaveCount(0);
+  await expect(selected).toHaveCount(1);
+  await expect(selected).toContainText(labels[1]);
+
+  // Next again, then Prev: the same.
+  await page.getByTestId('dialog-next').click();
+  await expect(page.getByTestId('dialog-stop-count')).toHaveText('Stop 3 of 3');
+  await expect(bar).toHaveCount(0);
+  await page.getByTestId('dialog-prev').click();
+  await expect(page.getByTestId('dialog-stop-count')).toHaveText('Stop 2 of 3');
+  await expect(bar).toHaveCount(0);
+  await expect(selected).toHaveCount(1);
+  await expect(selected).toContainText(labels[1]);
+
+  // Add to tour on a waypoint outside the tour (its card, More → Add to
+  // tour): it becomes stop 4 and the open waypoint; no bar either.
+  await node(page, labels[3]).click();
+  await expect(page.getByRole('dialog', { name: labels[3] })).toBeVisible();
+  const more = dialog.getByTestId('section-more');
+  if ((await more.getAttribute('aria-expanded')) !== 'true') await more.click();
+  await dialog.getByTestId('add-to-tour').click();
+  await expect(page.getByTestId('dialog-stop-count')).toHaveText('Stop 4 of 4');
+  await expect(bar).toHaveCount(0);
+  await expect(selected).toHaveCount(1);
+  await page.getByTestId('dialog-prev').click();
+  await expect(page.getByTestId('dialog-stop-count')).toHaveText('Stop 3 of 4');
+  await expect(bar).toHaveCount(0);
+
+  // A ⌘/Ctrl-click adds to the batch without changing the open waypoint: the bar shows.
+  await node(page, labels[0]).click({ modifiers: ['ControlOrMeta'] });
+  await expect(bar).toBeVisible();
+  await expect(bar).toContainText('2 waypoints selected');
+  await expect(page.getByTestId('dialog-stop-count')).toHaveText('Stop 3 of 4');
+  await expect(selected).toHaveCount(2);
+  // Clear empties it; the card and the tour stay.
+  await bar.getByRole('button', { name: 'Clear' }).click();
+  await expect(bar).toHaveCount(0);
+  await expect(page.getByTestId('dialog-stop-count')).toHaveText('Stop 3 of 4');
+  await expect(page.locator('#tour-select')).not.toHaveValue('');
+});

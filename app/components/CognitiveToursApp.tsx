@@ -2,7 +2,7 @@
 
 import { useState, useCallback, useEffect, useMemo, useRef } from 'react';
 import { createPortal } from 'react-dom';
-import type { Waypoint, WaypointEdge, Tour, TourStop, FilterState, Diagram } from '@/app/lib/types';
+import type { Waypoint, WaypointEdge, Tour, TourStop, FilterState, Diagram, WaypointType } from '@/app/lib/types';
 import { WAYPOINT_TYPES } from '@/app/lib/types';
 import WaypointGraph, { type LinkEnds } from './WaypointGraph';
 import WaypointDetail, { type PanelEditGuard } from './WaypointDetail';
@@ -775,12 +775,19 @@ export default function CognitiveToursApp() {
   // Closing the card (Escape, a click on empty canvas, Close) leaves the tour
   // active and the map where it is; a stop just closed is marked as where you
   // left off. The selection clears with it, so nothing stays highlighted.
+  // On a minimal map (Dec 11, new-diagram-and-close-refit Part A) the close
+  // also asks the graph to fit the diagram again (fitRequest, a counter), so
+  // the pans the steps made to clear the card are undone and the whole
+  // diagram is back in frame; with the setting off a hand pan or zoom is
+  // never undone by a close, as it is never undone by a step.
+  const [fitRequest, setFitRequest] = useState(0);
   const closeDialog = useCallback(() => {
     guardPanelEdit(() => {
       if (currentStopWaypointId) setLastReadStopId(currentStopWaypointId);
       setDialogOpen(false);
       setSelectedWaypointId(null);
       setSelectedEdgeId(null);
+      if (MINIMAL_MAP) setFitRequest(n => n + 1);
     });
   }, [guardPanelEdit, currentStopWaypointId]);
 
@@ -945,9 +952,12 @@ export default function CognitiveToursApp() {
     return () => window.removeEventListener('popstate', onPop);
   }, []);
 
-  // T018
+  // T018. Resolves with the new id once the server has it, null if it refused
+  // (the waypoint is then taken off the map and the banner says so), so a
+  // caller that needs the waypoint to exist before going on, such as
+  // createDiagramWithDoor, can wait; the form doesn't.
   const createWaypoint = useCallback(
-    (data: NewWaypointData, placement: { x: number; y: number } | null) => {
+    async (data: NewWaypointData, placement: { x: number; y: number } | null): Promise<string | null> => {
       const id = newId('w');
       // Normally where the cursor last was on the map (see WaypointGraph's
       // placementRef). When the map isn't showing (markdown view, or the
@@ -969,21 +979,66 @@ export default function CognitiveToursApp() {
       setCreatedNeedingRoom(prev => [...prev, id]);
       setJustCreated(prev => [...prev, id]);
       setCreatedFocus({ ids: [id], key: Date.now() });
-      void (async () => {
-        try {
-          await apiFetch('/api/waypoints', {
-            method: 'POST',
-            headers: JSON_HEADERS,
-            body: JSON.stringify(newWaypoint),
-          });
-        } catch {
-          setWaypoints(prev => prev.filter(w => w.id !== id));
-          setErrorMessage('Failed to save waypoint.');
-          clearErrorAfterDelay();
-        }
-      })();
+      try {
+        await apiFetch('/api/waypoints', {
+          method: 'POST',
+          headers: JSON_HEADERS,
+          body: JSON.stringify(newWaypoint),
+        });
+        return id;
+      } catch {
+        setWaypoints(prev => prev.filter(w => w.id !== id));
+        setErrorMessage('Failed to save waypoint.');
+        clearErrorAfterDelay();
+        return null;
+      }
     },
     [diagramWaypoints, currentDiagramId, clearErrorAfterDelay, markWaypointsSeen],
+  );
+
+  // The New diagram icon in the map's bottom-left stack (Dec 11,
+  // new-diagram-and-close-refit Part B): three things in order. The diagram
+  // (createDiagram); a door to it on the diagram shown, with the name as its
+  // label, the chosen type, no description (so it glows red on the parent
+  // until it has one) and placed by the New waypoint rule (the last click,
+  // else the cursor, else mid-view, with make-room); then the descent through
+  // that door, as a double-click on it would. If the diagram can't be created
+  // nothing else happens; if the door can't be saved the diagram is deleted
+  // again; the red banner says which. The descent reads the latest
+  // descendThrough through a ref: this callback's own closure predates the
+  // waypoint and the diagram it just made. (Placed after createWaypoint, not
+  // right after createDiagram, because it lists createWaypoint among its
+  // dependencies, which is declared between the two.)
+  const descendThroughRef = useRef(descendThrough);
+  useEffect(() => {
+    descendThroughRef.current = descendThrough;
+  }, [descendThrough]);
+  const createDiagramWithDoor = useCallback(
+    async (name: string, type: WaypointType) => {
+      const diagram = await createDiagram(name);
+      if (!diagram) {
+        setErrorMessage(`The diagram "${name}" couldn't be created.`);
+        clearErrorAfterDelay();
+        return;
+      }
+      const doorId = await createWaypoint(
+        { label: name, type, description: '', opensDiagramId: diagram.id },
+        placementRef.current?.() ?? null,
+      );
+      if (!doorId) {
+        setDiagrams(prev => prev.filter(d => d.id !== diagram.id));
+        try {
+          await apiFetch(`/api/diagrams/${diagram.id}`, { method: 'DELETE' });
+        } catch {
+          // The server kept an empty diagram; the banner below already says the door failed.
+        }
+        setErrorMessage(`The door to "${name}" couldn't be saved, so the diagram wasn't made.`);
+        clearErrorAfterDelay();
+        return;
+      }
+      descendThroughRef.current(doorId);
+    },
+    [createDiagram, createWaypoint, clearErrorAfterDelay],
   );
 
   // T019
@@ -2024,6 +2079,7 @@ export default function CognitiveToursApp() {
               onRoomMade={onRoomMade}
               justCreatedIds={glowingCreated}
               focusRequest={focusRequestHere}
+              fitRequest={fitRequest}
               coveredRef={cardRef}
               tours={diagramTours}
               activeTourId={activeTourId}
@@ -2031,6 +2087,7 @@ export default function CognitiveToursApp() {
               onCreateTour={createTourFromMenu}
               onDeleteTour={deleteTour}
               onTourMenuOpenChange={setTourMenuOpen}
+              onCreateDiagram={createDiagramWithDoor}
             />
           )}
           {/* Rename / Delete for the diagram shown, in the breadcrumb's nav (a portal).

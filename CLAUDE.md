@@ -1,5 +1,5 @@
 @AGENTS.md
-Last updated: December 10 2026
+Last updated: December 11 2026
 
 # CLAUDE.md — The Cognitive Bridge
 > This file is the cognitive layer — the bridge between intent (Spec Kit), 
@@ -1579,7 +1579,10 @@ create yourself repair your own cognitive debt. AI is a scaffold, not a substitu
   state. Seen on the way, and left as is: the whole-tour fit is keyed on 
   the stop list, so on a site without `MINIMAL_MAP` each Add to tour 
   refits the camera to the tour's stops (on a minimal map the whole 
-  diagram is fitted, so nothing moves). **Unchanged:** `TourBar.tsx` and 
+  diagram is fitted, so nothing moves). Also seen, and fixed on Dec 11 
+  (`new-diagram-and-close-refit` Part A, below): Add to tour, like Prev 
+  and Next, left the earlier waypoint in React Flow's box selection, so 
+  a phantom "2 waypoints selected" bar appeared. **Unchanged:** `TourBar.tsx` and 
   its editor popup (name, description, author, narratives and reordering 
   stay there, to be woven into the minimal map in later rounds), data, 
   API and schema, the markdown view, undo, the link panel, the red 
@@ -1595,6 +1598,104 @@ create yourself repair your own cognitive debt. AI is a scaffold, not a substitu
   menu lists only the current diagram's tours, as the selector does, and 
   selecting one stays on the child; no Add to tour on the frame box, 
   while a waypoint of the diagram gets it) ✅
+
+- **Closing the card refits the diagram on a minimal map; no phantom 
+  selection bar** (Dec 11, `new-diagram-and-close-refit` Part A, built in 
+  its own worktree alongside Part B, the New diagram icon, under one 
+  authorization; `WaypointGraph.tsx`, `CognitiveToursApp.tsx`). Two 
+  things seen on Jon's minimal-map instance after `tour-icon`. **The 
+  refit:** a step onto a stop that was off screen or under the card pans 
+  the least distance to clear it (the Dec 9–10 rule), and nothing ever 
+  panned back, so after a few steps the diagram sat scrolled partly out 
+  of view with the card closed ("nothing refits when the card closes, so 
+  the step pans leave the diagram scrolled out of view"). Now 
+  `WaypointGraph` takes a `fitRequest: number` prop and the fit effect 
+  (the one keyed on `tourKey`, `currentMatchId` and `filterState`) has it 
+  among its dependencies, so each change runs the same fit as a tour 
+  selection: on a minimal map the whole diagram with the 8 % padding, 
+  elsewhere the tour's stops or the diagram. `closeDialog` in the app 
+  bumps it when `MINIMAL_MAP` is on, after the dialog state is cleared, 
+  so Escape, the × and a click on empty canvas all refit, animated 
+  400 ms. **With the setting off nothing changes:** the counter never 
+  moves, so a hand pan or zoom is never undone by a close, as it is never 
+  undone by a step. **The bar:** Prev, Next and Add to tour change the 
+  open waypoint without a click on the map, so React Flow never heard 
+  that the earlier one was deselected; it stayed in the graph's 
+  `multiSelected` set and, with the new one, made a batch of two, so the 
+  bottom-centre bar read "2 waypoints selected" after every step. The 
+  `prevSelectedRef` effect now drops the previous waypoint from 
+  `multiSelected` on every change of `selectedWaypointId`, not only when 
+  it becomes null (the Dec 9 close case). A ⌘/Ctrl-click and a 
+  shift-drag never change `selectedWaypointId`, so a real 
+  multi-selection is untouched and the bar still appears for it. 
+  **Unchanged:** data, API and schema, the least-pan step rule itself, 
+  the whole-tour fit's padding, the card, batch delete and its undo, the 
+  Tours menu, `TourBar.tsx`. Covered by `tests/tour-dialog.spec.ts` 
+  ("Prev, Next and Add to tour leave one waypoint selected: no selection 
+  bar; a ⌘-click still shows it"; the refit itself has no Playwright 
+  test, since the suite's single `.env.test` can't set `MINIMAL_MAP`; it 
+  was checked in a headless browser against a scratch copy with both 
+  settings on) ✅
+- **A New diagram icon in the stack** (Dec 11, 
+  `new-diagram-and-close-refit` Part B, built in its own worktree 
+  alongside Part A under one authorization; `WaypointGraph.tsx`, 
+  `CognitiveToursApp.tsx`). Until now the only way to make a diagram was 
+  a waypoint form's **Opens a diagram**, three clicks deep. Jon, Dec 11: 
+  "delegate both of these in parallel according to the pattern that 
+  we've been developing today." **The icon:** between New waypoint and 
+  Tours in the bottom-left stack, the same round white 26 px button, 
+  lucide `Boxes`, `data-testid="create-diagram"`, title and `aria-label` 
+  "New diagram". It opens a small popover anchored above it 
+  (`create-diagram-popover`, a `role="dialog"` labelled "New diagram"): a 
+  one-line **Name** box (`diagram-name`, focused), a **Type** select for 
+  the door (`diagram-door-type`, the waypoint types, default Feature) and 
+  **Create** (`diagram-create`). Enter or Create creates; Escape or a 
+  blank name cancels (capture phase, so it never leaves a tour); a click 
+  anywhere else closes it (capture-phase `pointerdown`, the Tours menu's 
+  pattern). **Why a dialog, not a menu:** the card's own Escape yields to 
+  any other `role="dialog"`, so the app needn't be told the popover is 
+  open the way `onTourMenuOpenChange` tells it about the Tours menu; one 
+  prop, `onCreateDiagram(name, type)`, is all the graph takes. **Create 
+  makes three things in order** (`createDiagramWithDoor` in the app, 
+  built from what exists): the diagram (`createDiagram`, 
+  `POST /api/diagrams`); a waypoint on the current diagram with that 
+  label and type, no description and `opensDiagramId` the new id, placed 
+  by the New waypoint rule (the last click, else the cursor, else 
+  mid-view, with make-room; `placementRef`), through `createWaypoint`, 
+  **which now resolves with the new id once the server has it** (null if 
+  it refused; the form still calls it without waiting); then it descends 
+  through the new door (`descendThrough`, read through a ref since the 
+  callback's closure predates the waypoint it just made), so the URL, the 
+  breadcrumb and the door selected on the way back are as for a 
+  double-click. If the diagram can't be created nothing else happens and 
+  the red banner says so; if the door can't be saved the diagram is 
+  deleted again (`DELETE /api/diagrams/<id>`) and the banner says so. The 
+  new door glows red on the parent until it has a description; the active 
+  tour ends on the descent, as on any diagram change. 
+  `createDiagramWithDoor` sits after `createWaypoint`, not right after 
+  `createDiagram` as drafted, because it lists `createWaypoint` among its 
+  dependencies and that is declared between the two. **An empty diagram 
+  shows its frame box:** until now a diagram with no waypoints of its own 
+  returned the plain "Nothing on this diagram yet" screen before the 
+  canvas mounted, so neither the frame box nor the stack existed there, 
+  and the new diagram would have landed with no box and no New waypoint 
+  icon. Now a diagram that has a frame (a door opens it) keeps the 
+  canvas: the frame alone at the origin (the one node, so the fit centres 
+  it), the hint as a `Panel` at the top centre, the breadcrumb 
+  `Map › <name>` and the stack ready; the root, and a child no door 
+  opens, still get the plain screen with Add first waypoint. **Shown on 
+  every site**; the form's Opens a diagram stays as the way to make an 
+  existing waypoint a door. Unchanged: data, API and schema, the Tours 
+  menu, the card, `?d=`, undo, make-room, the red halos, the markdown 
+  view. Covered by `tests/diagrams.spec.ts` (the icon between New 
+  waypoint and Tours at the stack's left edge; the popover's focus, 
+  default type and Create; Enter with a name and the Operation type puts 
+  the diagram and its door on the server, lands on the new diagram with 
+  `?d=`, both breadcrumb names, the frame box carrying name and type as 
+  the only node, the hint and the New waypoint icon, no card; Back lands 
+  on the root with the door selected and glowing; Escape, a blank name by 
+  Enter and by Create, and a canvas click cancel and make nothing; Escape 
+  during a tour closes the popover and keeps the tour) ✅
 
 ### What is NOT yet built
 - File content preview in detail panel
@@ -2251,7 +2352,7 @@ Full constitution: .specify/memory/constitution.md
 app/
   components/
     CognitiveToursApp.tsx — root state, all mutation handlers, Tour Controls panel
-    WaypointGraph.tsx  — React Flow canvas (the map), with the breadcrumb/tour-title row above it and the bottom-left stack (New waypoint, the Tours menu, React Flow's controls, Aa)
+    WaypointGraph.tsx  — React Flow canvas (the map), with the breadcrumb/tour-title row above it and the bottom-left stack (New waypoint, New diagram, the Tours menu, React Flow's controls, Aa)
     WaypointDetail.tsx — About this waypoint: the body of the waypoint dialog (a right panel until Dec 10), with Add to tour / Remove from tour under More
     WaypointDialog.tsx — the dialog over the map that hosts WaypointDetail or LinkDetail, with Stop N of M / Prev / Next for a tour stop, and Open <diagram> for a door (Dec 10)
     TourBar.tsx        — tour selector, New Tour, Filter, Edit tour, markdown/graph toggle, Export, tour editor (top bar)

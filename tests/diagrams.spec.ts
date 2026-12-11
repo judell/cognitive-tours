@@ -800,3 +800,123 @@ test('no Add to tour on the frame box; a waypoint of the diagram gets it', async
   await expect(dialog.getByTestId('dialog-stop-count')).toHaveText('Stop 2 of 2');
   await expect(node(page, secondLabel).getByTestId('stop-badge')).toHaveText('2');
 });
+
+// The New diagram icon (new-diagram-and-close-refit Part B, Dec 11): between
+// New waypoint and Tours in the bottom-left stack; its popover takes a name
+// and a type, and Create makes the diagram, a door to it of that type on the
+// diagram shown, and descends into the new, empty diagram, which shows its
+// frame box.
+test('the New diagram icon sits between New waypoint and Tours; Create makes the diagram and its door and lands on the empty diagram with the frame box; Back lands on the parent with the door selected', async ({ page, request }) => {
+  await page.goto('/');
+  await expect(page.locator('.react-flow').first()).toBeVisible();
+
+  // Between New waypoint and Tours, at the same left edge.
+  const icon = page.getByTestId('create-diagram');
+  await expect(icon).toHaveAttribute('title', 'New diagram');
+  const createBox = (await page.getByTestId('create-waypoint').boundingBox())!;
+  const iconBox = (await icon.boundingBox())!;
+  const toursBox = (await page.getByTestId('tour-menu').boundingBox())!;
+  expect(createBox.y + createBox.height).toBeLessThanOrEqual(iconBox.y);
+  expect(iconBox.y + iconBox.height).toBeLessThanOrEqual(toursBox.y);
+  expect(Math.abs(iconBox.x - createBox.x)).toBeLessThan(8);
+  expect(Math.abs(iconBox.x - toursBox.x)).toBeLessThan(8);
+
+  // The popover: the name box focused, the type defaulting to Feature, Create offered.
+  const name = `Frame precision ${rand()}`;
+  await icon.click();
+  const popover = page.getByTestId('create-diagram-popover');
+  await expect(popover).toBeVisible();
+  await expect(popover).toHaveRole('dialog');
+  const nameBox = popover.getByTestId('diagram-name');
+  await expect(nameBox).toBeFocused();
+  await expect(popover.getByTestId('diagram-door-type')).toHaveValue('Feature');
+  await expect(popover.getByTestId('diagram-create')).toBeVisible();
+  await nameBox.fill(name);
+  await popover.getByTestId('diagram-door-type').selectOption('Operation');
+  await nameBox.press('Enter');
+  await expect(popover).toHaveCount(0);
+
+  // The server has the diagram and, on the root, a door into it with the name as its label.
+  const ids = { diagram: '', door: '' };
+  await expect.poll(async () => {
+    const { diagrams, waypoints } = await data(request);
+    const d = diagrams.find(x => x.name === name);
+    const w = waypoints.find(x => x.label === name);
+    if (w && !made.waypoints.includes(w.id)) made.waypoints.push(w.id);
+    if (d && !made.diagrams.includes(d.id)) made.diagrams.push(d.id);
+    ids.diagram = d?.id ?? '';
+    ids.door = w?.id ?? '';
+    return !!d && w?.opensDiagramId === d.id && (w.diagramId ?? 'd-map') === 'd-map';
+  }).toBe(true);
+
+  // It lands on the new diagram: ?d= names it, the breadcrumb reads both names,
+  // the frame box is the door (name and type), the only node; the hint and the
+  // New waypoint icon are there; no card is open.
+  await expect.poll(() => diagramInUrl(page)).toBe(ids.diagram);
+  const breadcrumb = page.getByTestId('breadcrumb');
+  await expect(breadcrumb.getByTestId('breadcrumb-item')).toHaveText(['Map']);
+  await expect(breadcrumb.getByTestId('breadcrumb-current')).toHaveText(name);
+  const frame = page.getByTestId('frame-box');
+  await expect(frame).toBeVisible();
+  await expect(frame).toContainText(name);
+  await expect(frame).toContainText('Operation');
+  await expect(page.locator('.react-flow__node')).toHaveCount(1);
+  await expect(page.getByText('Nothing on this diagram yet.')).toBeVisible();
+  await expect(page.getByTestId('create-waypoint')).toBeVisible();
+  await expect(page.getByTestId('waypoint-dialog')).toHaveCount(0);
+
+  // Back goes up to the root with the new door selected, glowing red until it has a description.
+  await page.goBack();
+  await expect.poll(() => diagramInUrl(page)).toBeNull();
+  await expect(node(page, name)).toBeVisible();
+  await expect(page.locator('.react-flow__node.selected')).toContainText(name);
+  await expect(node(page, name).locator('[data-new]')).toHaveAttribute('data-new', 'true');
+  await expect(page.getByTestId('breadcrumb-current')).toHaveText('Map');
+  await expect(page.getByTestId('frame-box')).toHaveCount(0);
+});
+
+test('the New diagram popover: Escape, a blank name and a click away cancel and make nothing; Escape never ends a tour', async ({ page, request }) => {
+  await page.goto('/');
+  await expect(page.locator('.react-flow').first()).toBeVisible();
+  const icon = page.getByTestId('create-diagram');
+  const popover = page.getByTestId('create-diagram-popover');
+
+  // Escape.
+  await icon.click();
+  await expect(popover).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(popover).toHaveCount(0);
+
+  // A blank name, by Enter and by Create.
+  await icon.click();
+  await popover.getByTestId('diagram-name').press('Enter');
+  await expect(popover).toHaveCount(0);
+  await icon.click();
+  await popover.getByTestId('diagram-name').fill('   ');
+  await popover.getByTestId('diagram-create').click();
+  await expect(popover).toHaveCount(0);
+
+  // A click on the canvas.
+  await icon.click();
+  await expect(popover).toBeVisible();
+  const pane = (await page.locator('.react-flow__pane').boundingBox())!;
+  await page.mouse.click(pane.x + pane.width / 2, pane.y + 40);
+  await expect(popover).toHaveCount(0);
+
+  // During a tour, Escape closes the popover and the tour stays.
+  const select = page.getByLabel('Tour:');
+  const tourIds = await select.locator('option[value]:not([value=""]):not([disabled])').evaluateAll(els => els.map(e => (e as HTMLOptionElement).value));
+  expect(tourIds.length).toBeGreaterThan(0);
+  await select.selectOption(tourIds[0]);
+  await expect(select).toHaveValue(tourIds[0]);
+  await icon.click();
+  await expect(popover).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(popover).toHaveCount(0);
+  await expect(select).toHaveValue(tourIds[0]);
+
+  // Nothing blank was made (other suites make diagrams of their own meanwhile, so no count).
+  const { diagrams, waypoints } = await data(request);
+  expect(diagrams.filter(d => d.name.trim() === '')).toEqual([]);
+  expect(waypoints.filter(w => w.label.trim() === '')).toEqual([]);
+});
