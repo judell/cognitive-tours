@@ -1535,6 +1535,7 @@ export default function CognitiveToursApp() {
           clearErrorAfterDelay();
         }
       })();
+      return id;
     },
     [currentDiagramId, clearErrorAfterDelay, markStopsSeen],
   );
@@ -1615,6 +1616,19 @@ export default function CognitiveToursApp() {
     }
   }, []);
 
+  // New tour from the map's Tours menu (Dec 10, tour-icon): an empty tour of
+  // the diagram shown, selected at once, so its stops can be added from the
+  // card in the order they are clicked.
+  const createTourFromMenu = useCallback(
+    (name: string) => {
+      const id = createTour({ name, description: '', stops: [] });
+      selectTour(id);
+    },
+    [createTour, selectTour],
+  );
+  // While the Tours menu is open the card's Escape yields to it.
+  const [tourMenuOpen, setTourMenuOpen] = useState(false);
+
   // Ctrl/⌘-Z undoes the most recent delete, except while typing or with a
   // form, the tour editor, or a dialog (the waypoint dialog, the skills
   // panel, the Intro) open.
@@ -1682,6 +1696,47 @@ export default function CognitiveToursApp() {
       : null;
   // Stop 1 glows as the way in until a stop is opened in this visit to the tour (Dec 10).
   const highlightStartStop = !!activeTour && activeTourLength > 0 && !tourVisited;
+
+  // Stops are defined from the card (Dec 10, tour-icon): during a tour, a
+  // waypoint of this diagram that is not a stop offers Add to tour, a stop
+  // offers Remove from tour. Neither on the frame box (the parent's waypoint:
+  // the server would refuse the stop) or a link's card. The card renders only.
+  const tourMembership: 'add' | 'remove' | null =
+    activeTour &&
+    selectedWaypoint &&
+    !selectedEdge &&
+    selectedWaypoint.id !== frameWaypoint?.id &&
+    diagramOf(selectedWaypoint) === currentDiagramId
+      ? selectedStopIndex >= 0
+        ? 'remove'
+        : 'add'
+      : null;
+  // Appends the open waypoint as the last stop. A PUT replaces the whole
+  // stop list, so every other stop goes back with its narrative unchanged.
+  // The card then reads Stop N of M for it (it is the open stop), so the
+  // first stop's glow goes as if it had been clicked.
+  const addToTour = useCallback(() => {
+    if (!activeTour || !selectedWaypoint) return;
+    updateTour(activeTour.id, { stops: [...activeTour.stops, { waypointId: selectedWaypoint.id }] });
+    setActiveTourStepRaw(activeTour.stops.length);
+    setTourVisited(true);
+  }, [activeTour, selectedWaypoint, updateTour]);
+  // Drops the open stop; asks first only if it has a narrative. The tour
+  // stays active and the card stays open on the waypoint, now not a stop
+  // (as a single delete of the current stop just moves the tour on).
+  const [removeStopQuestion, setRemoveStopQuestion] = useState<(() => void) | null>(null);
+  const removeFromTour = useCallback(() => {
+    if (!activeTour || !selectedWaypoint) return;
+    const stop = activeTour.stops.find(s => s.waypointId === selectedWaypoint.id);
+    if (!stop) return;
+    const remove = () => {
+      updateTour(activeTour.id, { stops: activeTour.stops.filter(s => s.waypointId !== selectedWaypoint.id) });
+      setLastReadStopId(prev => (prev === selectedWaypoint.id ? null : prev));
+      setActiveTourStepRaw(prev => Math.max(0, Math.min(prev, activeTour.stops.length - 2)));
+    };
+    if (stop.narrative?.trim()) setRemoveStopQuestion(() => remove);
+    else remove();
+  }, [activeTour, selectedWaypoint, updateTour]);
 
   // Make-room and the zoom-to-new run on the diagram shown; what's new on
   // another diagram waits until that one is shown.
@@ -1970,6 +2025,12 @@ export default function CognitiveToursApp() {
               justCreatedIds={glowingCreated}
               focusRequest={focusRequestHere}
               coveredRef={cardRef}
+              tours={diagramTours}
+              activeTourId={activeTourId}
+              onSelectTour={id => guardPanelEdit(() => selectTour(id))}
+              onCreateTour={createTourFromMenu}
+              onDeleteTour={deleteTour}
+              onTourMenuOpenChange={setTourMenuOpen}
             />
           )}
           {/* Rename / Delete for the diagram shown, in the breadcrumb's nav (a portal).
@@ -1992,7 +2053,7 @@ export default function CognitiveToursApp() {
               ariaLabel={selectedEdge ? 'About this link' : undefined}
               stop={selectedEdge ? null : dialogStop}
               onClose={closeDialog}
-              escapeBlocked={form.open || tourEditorOpen || leaveAction !== null}
+              escapeBlocked={form.open || tourEditorOpen || leaveAction !== null || tourMenuOpen}
               cardRef={cardRef}
             >
               {selectedEdge ? (
@@ -2022,6 +2083,9 @@ export default function CognitiveToursApp() {
                   editGuardRef={panelEditRef}
                   onEdit={openEditForm}
                   onDelete={deleteWaypoint}
+                  tourMembership={tourMembership}
+                  onAddToTour={addToTour}
+                  onRemoveFromTour={removeFromTour}
                 />
               )}
             </WaypointDialog>
@@ -2069,6 +2133,28 @@ export default function CognitiveToursApp() {
                 className="px-4 py-1.5 text-sm bg-blue-600 text-white rounded hover:bg-blue-700"
               >
                 Save
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+      {removeStopQuestion && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/30">
+          <div role="alertdialog" aria-labelledby="remove-stop-question" data-testid="remove-stop-question" className="bg-white rounded-xl shadow-xl p-5 flex flex-col gap-4 max-w-sm">
+            <p id="remove-stop-question" className="text-sm text-gray-800">Remove this stop and its narrative?</p>
+            <div className="flex gap-2 justify-end">
+              <button
+                autoFocus
+                onClick={() => setRemoveStopQuestion(null)}
+                className="px-4 py-1.5 text-sm border rounded hover:bg-gray-50"
+              >
+                Keep
+              </button>
+              <button
+                onClick={() => { const go = removeStopQuestion; setRemoveStopQuestion(null); go(); }}
+                className="px-4 py-1.5 text-sm bg-red-600 text-white rounded hover:bg-red-700"
+              >
+                Remove
               </button>
             </div>
           </div>

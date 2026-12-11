@@ -620,6 +620,285 @@ test.describe('tour live indicators', () => {
   });
 });
 
+// The Tours menu (tour-icon, Dec 10): a Route icon under the New waypoint
+// icon in the bottom-left stack opens a menu of this diagram's tours (select
+// one, None, New tour with a name box, Delete tour while one is active), and
+// the card's More section defines a tour's stops with Add to tour / Remove
+// from tour. A second way to the same state as the header's selector, + New
+// Tour and Edit tour; the only way on a minimal map, where those are hidden.
+test.describe('the Tours menu', () => {
+  const rand = () => Math.random().toString(36).slice(2, 8);
+  const made: { waypoints: string[]; tours: string[] } = { waypoints: [], tours: [] };
+
+  test.afterEach(async ({ request }) => {
+    for (const id of made.tours.splice(0)) await request.delete(`/api/tours/${id}`);
+    for (const id of made.waypoints.splice(0)) await request.delete(`/api/waypoints/${id}`);
+  });
+
+  /** Waypoints in a column of their own, well below everything (tests run in parallel). */
+  async function addWaypoints(request: import('@playwright/test').APIRequestContext, labels: string[]) {
+    const { waypoints } = (await (await request.get('/api/data')).json()) as { waypoints: { position: { x: number; y: number } }[] };
+    const x = waypoints.length === 0 ? 100 : Math.min(...waypoints.map(w => w.position.x));
+    const y = waypoints.length === 0 ? 100 : Math.max(...waypoints.map(w => w.position.y)) + 1500;
+    const ids: string[] = [];
+    for (const [i, label] of labels.entries()) {
+      const id = `w-menu-${Date.now()}-${rand()}`;
+      const res = await request.post('/api/waypoints', {
+        data: { id, label, type: 'Feature', description: `About ${label}.`, position: { x: x + i * 260, y } },
+      });
+      expect(res.ok(), await res.text()).toBeTruthy();
+      made.waypoints.push(id);
+      ids.push(id);
+    }
+    return ids;
+  }
+
+  async function addTour(request: import('@playwright/test').APIRequestContext, stops: { waypointId: string; narrative?: string }[]) {
+    const id = `t-menu-${Date.now()}-${rand()}`;
+    const name = `Menu Tour ${id.slice(-6)}`;
+    const res = await request.post('/api/tours', { data: { id, name, description: '', stops } });
+    expect(res.ok(), await res.text()).toBeTruthy();
+    made.tours.push(id);
+    return { id, name };
+  }
+
+  const node = (page: import('@playwright/test').Page, label: string) => page.locator('.react-flow__node', { hasText: label }).first();
+
+  /** Bring a waypoint into view with the search box, then click it: its card opens. */
+  async function open(page: import('@playwright/test').Page, label: string) {
+    await page.getByPlaceholder('Search…').fill(label);
+    await expect(page.locator('[data-current-match="true"]')).toContainText(label);
+    await mapSettled(page);
+    await node(page, label).click();
+    const dialog = page.getByTestId('waypoint-dialog');
+    await expect(dialog.getByRole('heading', { name: label })).toBeVisible();
+    return dialog;
+  }
+
+  /** The card's More section, opened if it isn't (its state is remembered per browser). */
+  async function more(dialog: import('@playwright/test').Locator) {
+    const toggle = dialog.getByTestId('section-more');
+    if ((await toggle.getAttribute('aria-expanded')) !== 'true') await toggle.click();
+    await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+  }
+
+  test('the Tours icon sits under New waypoint; its menu lists this diagram\'s tours and selects one; Escape and a click away close it', async ({ page, request }) => {
+    const ids = await addWaypoints(request, [`Menu Stop A ${rand()}`, `Menu Stop B ${rand()}`]);
+    const tour = await addTour(request, [{ waypointId: ids[0] }, { waypointId: ids[1] }]);
+
+    await page.goto('/');
+    const icon = page.getByTestId('tour-menu');
+    await expect(icon).toHaveAttribute('title', 'Tours');
+    // Under New waypoint, above the Aa button, at the same left edge.
+    const createBox = (await page.getByTestId('create-waypoint').boundingBox())!;
+    const iconBox = (await icon.boundingBox())!;
+    const aaBox = (await page.getByTestId('link-label-size').boundingBox())!;
+    expect(createBox.y + createBox.height).toBeLessThanOrEqual(iconBox.y);
+    expect(iconBox.y + iconBox.height).toBeLessThanOrEqual(aaBox.y);
+    expect(Math.abs(iconBox.x - createBox.x)).toBeLessThan(8);
+    expect(Math.abs(iconBox.x - aaBox.x)).toBeLessThan(8);
+
+    // The menu lists the root's tours, alphabetically, after None; no Delete tour with none active.
+    await icon.click();
+    const menu = page.getByTestId('tour-menu-popover');
+    await expect(menu).toBeVisible();
+    await expect(menu).toHaveRole('menu');
+    const items = menu.getByTestId('tour-menu-item');
+    await expect(items.first()).toHaveText('None (show this diagram)');
+    await expect(items.first()).toHaveAttribute('aria-checked', 'true');
+    // The same tours as the header's selector, in the same order (the two read
+    // one state, so this holds whatever other suites make meanwhile); ours among them.
+    const listed = (await items.allTextContents()).slice(1);
+    const inSelector = await page.locator('#tour-select option[value]:not([value=""]):not([disabled])').allTextContents();
+    expect(listed).toEqual(inSelector);
+    expect(listed).toContain(tour.name);
+    await expect(menu.getByTestId('tour-menu-delete')).toHaveCount(0);
+    await expect(menu.getByTestId('tour-menu-new')).toBeVisible();
+
+    // Selecting one: the menu closes, the tour is on with no stop open and stop 1 glowing.
+    await menu.locator(`[data-tour-id="${tour.id}"]`).click();
+    await expect(menu).toHaveCount(0);
+    await expect(page.getByTestId('tour-header')).toContainText(tour.name);
+    await expect(page.getByTestId('waypoint-dialog')).toHaveCount(0);
+    await expect(page.locator('[data-start-stop="true"]')).toBeVisible();
+    await expect(page.getByLabel('Tour:')).toHaveValue(tour.id);
+
+    // The active one is checked; Delete tour is offered; Escape closes the menu and never the tour.
+    await icon.click();
+    await expect(menu.locator(`[data-tour-id="${tour.id}"]`)).toHaveAttribute('aria-checked', 'true');
+    await expect(items.first()).toHaveAttribute('aria-checked', 'false');
+    await expect(menu.getByTestId('tour-menu-delete')).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(menu).toHaveCount(0);
+    await expect(page.getByTestId('tour-header')).toContainText(tour.name);
+
+    // A click on the canvas closes it too.
+    await icon.click();
+    await expect(menu).toBeVisible();
+    const pane = (await page.locator('.react-flow__pane').boundingBox())!;
+    await page.mouse.click(pane.x + pane.width / 2, pane.y + 40);
+    await expect(menu).toHaveCount(0);
+    await expect(page.getByTestId('tour-header')).toContainText(tour.name);
+
+    // None ends the tour.
+    await icon.click();
+    await items.first().click();
+    await expect(menu).toHaveCount(0);
+    await expect(page.getByTestId('stop-badge')).toHaveCount(0);
+    await expect(page.getByLabel('Tour:')).toHaveValue('');
+  });
+
+  test('New tour with a name creates and selects an empty tour; Add to tour numbers stops in the clicked order; Remove from tour drops one', async ({ page, request }) => {
+    const suffix = rand();
+    const [idA, idB] = await addWaypoints(request, [`Menu First ${suffix}`, `Menu Second ${suffix}`]);
+    const labelA = `Menu First ${suffix}`;
+    const labelB = `Menu Second ${suffix}`;
+    const tourName = `Menu Made Tour ${suffix}`;
+
+    await page.goto('/');
+    const icon = page.getByTestId('tour-menu');
+    const menu = page.getByTestId('tour-menu-popover');
+    await icon.click();
+    await menu.getByTestId('tour-menu-new').click();
+    const nameBox = menu.getByTestId('tour-menu-name');
+    await expect(nameBox).toBeFocused();
+    // Escape in the name box cancels the name only; the menu stays.
+    await page.keyboard.press('Escape');
+    await expect(nameBox).toHaveCount(0);
+    await expect(menu).toBeVisible();
+    await expect(menu.getByTestId('tour-menu-new')).toBeVisible();
+    // A blank name cancels too.
+    await menu.getByTestId('tour-menu-new').click();
+    await page.keyboard.press('Enter');
+    await expect(menu.getByTestId('tour-menu-name')).toHaveCount(0);
+    await expect(menu).toBeVisible();
+
+    await menu.getByTestId('tour-menu-new').click();
+    await menu.getByTestId('tour-menu-name').fill(tourName);
+    await page.keyboard.press('Enter');
+    await expect(menu).toHaveCount(0);
+    await expect(page.getByTestId('tour-header')).toContainText(tourName);
+    await expect(page.getByTestId('stop-badge')).toHaveCount(0);
+    let tourId = '';
+    await expect.poll(async () => {
+      const { tours } = (await (await request.get('/api/data')).json()) as { tours: { id: string; name: string; diagramId?: string; stops: unknown[] }[] };
+      const t = tours.find(x => x.name === tourName);
+      if (t) {
+        tourId = t.id;
+        made.tours.push(t.id);
+      }
+      return t && { diagram: t.diagramId ?? 'd-map', stops: t.stops.length };
+    }).toEqual({ diagram: 'd-map', stops: 0 });
+    await expect(page.getByLabel('Tour:')).toHaveValue(tourId);
+
+    // Add B first, then A: stops in the order clicked.
+    let dialog = await open(page, labelB);
+    await more(dialog);
+    await expect(dialog.getByTestId('remove-from-tour')).toHaveCount(0);
+    await dialog.getByTestId('add-to-tour').click();
+    await expect(dialog.getByTestId('dialog-stop-count')).toHaveText('Stop 1 of 1');
+    await expect(dialog.getByTestId('add-to-tour')).toHaveCount(0);
+    await expect(dialog.getByTestId('remove-from-tour')).toBeVisible();
+    await expect(node(page, labelB).getByTestId('stop-badge')).toHaveText('1');
+    await expect(page.locator('[data-start-stop]')).toHaveCount(0);
+
+    dialog = await open(page, labelA);
+    await more(dialog);
+    await dialog.getByTestId('add-to-tour').click();
+    await expect(dialog.getByTestId('dialog-stop-count')).toHaveText('Stop 2 of 2');
+    await expect(node(page, labelA).getByTestId('stop-badge')).toHaveText('2');
+    await expect(node(page, labelB).getByTestId('stop-badge')).toHaveText('1');
+    await expect(dialog.getByTestId('dialog-prev')).toHaveAttribute('title', labelB);
+    await expect.poll(async () => {
+      const { tours } = (await (await request.get('/api/data')).json()) as { tours: { id: string; stops: { waypointId: string }[] }[] };
+      return tours.find(t => t.id === tourId)?.stops.map(s => s.waypointId);
+    }).toEqual([idB, idA]);
+
+    // Remove B (no narrative, so no question): the tour stays, A is stop 1,
+    // the card stays open on B, now not a stop, with Add to tour back.
+    await dialog.getByTestId('dialog-prev').click();
+    await expect(dialog.getByTestId('dialog-stop-count')).toHaveText('Stop 1 of 2');
+    await expect(dialog.getByRole('heading', { name: labelB })).toBeVisible();
+    await more(dialog);
+    await dialog.getByTestId('remove-from-tour').click();
+    await expect(page.getByRole('alertdialog')).toHaveCount(0);
+    await expect(dialog.getByRole('heading', { name: labelB })).toBeVisible();
+    await expect(dialog.getByTestId('dialog-stop-count')).toHaveCount(0);
+    await expect(dialog.getByTestId('add-to-tour')).toBeVisible();
+    await expect(node(page, labelA).getByTestId('stop-badge')).toHaveText('1');
+    await expect(node(page, labelB).getByTestId('stop-badge')).toHaveCount(0);
+    await expect(page.getByTestId('tour-header')).toContainText(tourName);
+    await expect.poll(async () => {
+      const { tours } = (await (await request.get('/api/data')).json()) as { tours: { id: string; stops: { waypointId: string }[] }[] };
+      return tours.find(t => t.id === tourId)?.stops.map(s => s.waypointId);
+    }).toEqual([idA]);
+  });
+
+  test('Remove from tour asks when the stop has a narrative; Delete tour asks first, Keep tour keeps it, Delete deletes it', async ({ page, request }) => {
+    const suffix = rand();
+    const ids = await addWaypoints(request, [`Menu Told A ${suffix}`, `Menu Told B ${suffix}`]);
+    const tour = await addTour(request, [
+      { waypointId: ids[0], narrative: 'First words' },
+      { waypointId: ids[1], narrative: 'Second words' },
+    ]);
+
+    await page.goto('/');
+    const icon = page.getByTestId('tour-menu');
+    const menu = page.getByTestId('tour-menu-popover');
+    await icon.click();
+    await menu.locator(`[data-tour-id="${tour.id}"]`).click();
+    await expect(page.getByTestId('tour-header')).toContainText(tour.name);
+
+    // A narrated stop: Remove asks; Keep keeps it; Remove removes it.
+    const dialog = await open(page, `Menu Told A ${suffix}`);
+    await expect(dialog.getByTestId('dialog-stop-count')).toHaveText('Stop 1 of 2');
+    const toggle = dialog.getByTestId('section-more');
+    if ((await toggle.getAttribute('aria-expanded')) !== 'true') await toggle.click();
+    await dialog.getByTestId('remove-from-tour').click();
+    const removeQuestion = page.getByTestId('remove-stop-question');
+    await expect(removeQuestion).toHaveText(/Remove this stop and its narrative\?/);
+    await removeQuestion.getByRole('button', { name: 'Keep' }).click();
+    await expect(removeQuestion).toHaveCount(0);
+    await expect(dialog.getByTestId('dialog-stop-count')).toHaveText('Stop 1 of 2');
+    await dialog.getByTestId('remove-from-tour').click();
+    await removeQuestion.getByRole('button', { name: 'Remove' }).click();
+    await expect(removeQuestion).toHaveCount(0);
+    await expect(dialog.getByTestId('dialog-stop-count')).toHaveCount(0);
+    await expect(page.getByTestId('stop-badge')).toHaveCount(1);
+    await expect.poll(async () => {
+      const { tours } = (await (await request.get('/api/data')).json()) as { tours: { id: string; stops: { waypointId: string; narrative?: string }[] }[] };
+      return tours.find(t => t.id === tour.id)?.stops;
+    }).toEqual([{ waypointId: ids[1], narrative: 'Second words' }]);
+
+    // Delete tour: the editor's question, Keep tour first.
+    await icon.click();
+    await menu.getByTestId('tour-menu-delete').click();
+    await expect(menu).toHaveCount(0);
+    const question = page.getByTestId('tour-delete-question');
+    await expect(question).toHaveRole('alertdialog');
+    await expect(question).toContainText(`Delete the tour “${tour.name}” and its 1 stop narrative? This can't be undone.`);
+    await question.getByRole('button', { name: 'Keep tour' }).click();
+    await expect(question).toHaveCount(0);
+    await expect(page.getByTestId('tour-header')).toContainText(tour.name);
+    let { tours } = (await (await request.get('/api/data')).json()) as { tours: { id: string }[] };
+    expect(tours.some(t => t.id === tour.id)).toBe(true);
+
+    await icon.click();
+    await menu.getByTestId('tour-menu-delete').click();
+    await question.getByRole('button', { name: 'Delete', exact: true }).click();
+    await expect(question).toHaveCount(0);
+    await expect(page.getByTestId('stop-badge')).toHaveCount(0);
+    await expect(page.getByLabel('Tour:')).toHaveValue('');
+    await expect.poll(async () => {
+      ({ tours } = (await (await request.get('/api/data')).json()) as { tours: { id: string }[] });
+      return tours.some(t => t.id === tour.id);
+    }).toBe(false);
+    await icon.click();
+    await expect(menu.locator(`[data-tour-id="${tour.id}"]`)).toHaveCount(0);
+    await expect(menu.getByTestId('tour-menu-delete')).toHaveCount(0);
+  });
+});
+
 test.describe('project name', () => {
   test('no notice and a black header when the site settings are unset', async ({ page }) => {
     await page.goto('/');

@@ -23,8 +23,8 @@ import {
   type NodeTypes,
   type NodeProps,
 } from '@xyflow/react';
-import { Eye, SquarePlus } from 'lucide-react';
-import type { Waypoint, WaypointEdge, FilterState, EdgeMarker, HandleId } from '@/app/lib/types';
+import { Check, Eye, Route, SquareDashed } from 'lucide-react';
+import type { Waypoint, WaypointEdge, FilterState, EdgeMarker, HandleId, Tour } from '@/app/lib/types';
 import { HANDLE_IDS } from '@/app/lib/types';
 import { WAYPOINT_COLORS } from '@/app/lib/waypoint-colors';
 import { WaypointTypeIcon } from '@/app/lib/waypoint-icons';
@@ -437,6 +437,21 @@ interface WaypointGraphProps {
    * renders it): a stop under it counts as off screen for the step rule.
    */
   coveredRef?: React.RefObject<HTMLElement | null>;
+  /**
+   * The Tours menu under the New waypoint icon (Dec 10, tour-icon): the
+   * diagram shown's tours, to select one or none, make an empty one, or
+   * delete the active one. The handlers are the app's own (selectTour,
+   * createTour, deleteTour), so the menu is a second way to the same state
+   * as the header's selector, + New Tour and Edit tour, and the only way on
+   * a minimal map, where those are not rendered.
+   */
+  tours?: Tour[];
+  activeTourId?: string | null;
+  onSelectTour?: (id: string | null) => void;
+  onCreateTour?: (name: string) => void;
+  onDeleteTour?: (id: string) => void;
+  /** Told when the menu opens or closes, so the card's Escape yields to it. */
+  onTourMenuOpenChange?: (open: boolean) => void;
 }
 
 // Roughly a waypoint node's size on screen at zoom 1 (nodes are max-w-[180px]),
@@ -446,6 +461,13 @@ const NEW_NODE_HEIGHT = 60;
 const NEW_NODE_MARGIN = 16;
 
 const NO_EXTERNALS: { waypoint: Waypoint; diagramName: string }[] = [];
+const NO_TOURS: Tour[] = [];
+
+// The round white buttons above the bottom-left stack (New waypoint, Tours).
+const STACK_BUTTON_CLASS =
+  'flex items-center justify-center w-[26px] h-[26px] p-1 rounded-full bg-[#fefefe] hover:bg-[#f4f4f4] text-gray-800 shadow-[0_0_2px_1px_rgba(0,0,0,0.08)]';
+// A row of the Tours menu.
+const MENU_ITEM_CLASS = 'flex items-center gap-1.5 w-full text-left px-2 py-1.5 rounded hover:bg-gray-100 min-w-0';
 
 function Graph({
   waypoints,
@@ -486,6 +508,12 @@ function Graph({
   justCreatedIds,
   focusRequest,
   coveredRef,
+  tours = NO_TOURS,
+  activeTourId = null,
+  onSelectTour,
+  onCreateTour,
+  onDeleteTour,
+  onTourMenuOpenChange,
 }: WaypointGraphProps) {
   // Several waypoints at once: Shift+drag a box, or ⌘/Ctrl-click to add one
   // (React Flow's defaults). The panel's single selection is always part of
@@ -1283,6 +1311,71 @@ function Graph({
   useEffect(() => () => {
     if (clickTimerRef.current) clearTimeout(clickTimerRef.current);
   }, []);
+  // The Tours menu (Dec 10, tour-icon), above the Route button in the
+  // bottom-left stack: the diagram's tours to select (the active one
+  // checked), None, New tour (a name box in the menu; Enter or Create makes
+  // an empty tour of this diagram and selects it) and, during a tour, Delete
+  // tour (asks first, in the editor's words). Listed alphabetically, as the
+  // header's selector lists them.
+  const [tourMenuOpen, setTourMenuOpen] = useState(false);
+  const [namingTour, setNamingTour] = useState(false);
+  const [newTourName, setNewTourName] = useState('');
+  const [confirmingTourDelete, setConfirmingTourDelete] = useState(false);
+  const tourMenuRef = useRef<HTMLDivElement>(null);
+  const sortedTours = useMemo(() => [...tours].sort((a, b) => a.name.localeCompare(b.name)), [tours]);
+  const activeTour = tours.find(t => t.id === activeTourId) ?? null;
+  const closeTourMenu = useCallback(() => {
+    setTourMenuOpen(false);
+    setNamingTour(false);
+    setNewTourName('');
+  }, []);
+  const cancelNaming = useCallback(() => {
+    setNamingTour(false);
+    setNewTourName('');
+  }, []);
+  // Enter or Create: a blank name cancels the name box, as Escape does.
+  const submitNewTour = useCallback(() => {
+    const name = newTourName.trim();
+    if (!name) {
+      cancelNaming();
+      return;
+    }
+    onCreateTour?.(name);
+    closeTourMenu();
+  }, [newTourName, onCreateTour, cancelNaming, closeTourMenu]);
+  // The app blocks the card's Escape while the menu is open (else one Escape
+  // would close both). Reset on unmount: the graph remounts per diagram.
+  useEffect(() => {
+    onTourMenuOpenChange?.(tourMenuOpen);
+    return () => onTourMenuOpenChange?.(false);
+  }, [tourMenuOpen, onTourMenuOpenChange]);
+  // A click anywhere else closes the menu: capture-phase pointerdown, the
+  // filter panel's pattern, since React Flow stops mousedown bubbling from
+  // the canvas.
+  useEffect(() => {
+    if (!tourMenuOpen) return;
+    const handler = (e: PointerEvent) => {
+      if (tourMenuRef.current && !tourMenuRef.current.contains(e.target as globalThis.Node)) closeTourMenu();
+    };
+    document.addEventListener('pointerdown', handler, true);
+    return () => document.removeEventListener('pointerdown', handler, true);
+  }, [tourMenuOpen, closeTourMenu]);
+  // Escape (capture phase, so it never reaches anything that could leave a
+  // tour): with the question open it keeps the tour; with the name box open
+  // it cancels the name; else it closes the menu.
+  useEffect(() => {
+    if (!tourMenuOpen && !confirmingTourDelete) return;
+    const handler = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      e.stopPropagation();
+      if (confirmingTourDelete) setConfirmingTourDelete(false);
+      else if (namingTour) cancelNaming();
+      else closeTourMenu();
+    };
+    window.addEventListener('keydown', handler, true);
+    return () => window.removeEventListener('keydown', handler, true);
+  }, [tourMenuOpen, namingTour, confirmingTourDelete, cancelNaming, closeTourMenu]);
+
   // A stub's card (Dec 10): the external waypoint's label and diagram, with
   // Go; nothing editable. Keyed by the waypoint's id; cleared by a click on
   // the canvas, Escape or its ×.
@@ -1555,16 +1648,138 @@ function Graph({
               a create waypoint feature accessed from a new icon above the stack";
               there it is the only way to add). */}
           <Panel position="bottom-left" className="flex flex-col items-start gap-2">
+            {/* An empty box about to be filled (Dec 10, tour-icon; SquarePlus
+                until then: "new waypoint needs a different icon than + which is
+                taken by zoom in"). */}
             <button
               type="button"
               onClick={onAddWaypointClick}
               data-testid="create-waypoint"
               aria-label="New waypoint"
               title="New waypoint"
-              className="flex items-center justify-center w-[26px] h-[26px] p-1 rounded-full bg-[#fefefe] hover:bg-[#f4f4f4] text-gray-800 shadow-[0_0_2px_1px_rgba(0,0,0,0.08)]"
+              className={STACK_BUTTON_CLASS}
             >
-              <SquarePlus size={18} aria-hidden="true" />
+              <SquareDashed size={18} aria-hidden="true" />
             </button>
+            {/* The Tours menu (Dec 10, tour-icon), anchored above its button. */}
+            <div ref={tourMenuRef} className="relative">
+              {tourMenuOpen && (
+                <div
+                  role="menu"
+                  aria-label="Tours"
+                  data-testid="tour-menu-popover"
+                  className="absolute bottom-full left-0 mb-2 w-64 rounded-lg bg-white border border-gray-300 shadow-lg p-1.5 text-sm flex flex-col gap-0.5"
+                >
+                  {sortedTours.length === 0 ? (
+                    <p className="px-2 py-1.5 text-gray-500">No tours on this diagram yet</p>
+                  ) : (
+                    <>
+                      <button
+                        type="button"
+                        role="menuitemradio"
+                        aria-checked={!activeTourId}
+                        data-testid="tour-menu-item"
+                        data-tour-id=""
+                        onClick={() => {
+                          onSelectTour?.(null);
+                          closeTourMenu();
+                        }}
+                        className={`${MENU_ITEM_CLASS} text-gray-600`}
+                      >
+                        <span className="w-4 shrink-0">{!activeTourId && <Check size={14} aria-hidden="true" />}</span>
+                        <span className="truncate">None (show this diagram)</span>
+                      </button>
+                      {sortedTours.map(t => (
+                        <button
+                          key={t.id}
+                          type="button"
+                          role="menuitemradio"
+                          aria-checked={t.id === activeTourId}
+                          data-testid="tour-menu-item"
+                          data-tour-id={t.id}
+                          title={t.name}
+                          onClick={() => {
+                            onSelectTour?.(t.id);
+                            closeTourMenu();
+                          }}
+                          className={`${MENU_ITEM_CLASS} ${t.id === activeTourId ? 'font-medium text-gray-900' : 'text-gray-800'}`}
+                        >
+                          <span className="w-4 shrink-0">{t.id === activeTourId && <Check size={14} aria-hidden="true" />}</span>
+                          <span className="truncate">{t.name}</span>
+                        </button>
+                      ))}
+                    </>
+                  )}
+                  <div className="border-t border-gray-200 my-1" />
+                  {namingTour ? (
+                    <div className="flex items-center gap-1.5 px-1 py-0.5">
+                      <input
+                        type="text"
+                        data-testid="tour-menu-name"
+                        aria-label="New tour name"
+                        placeholder="Tour name"
+                        autoFocus
+                        value={newTourName}
+                        onChange={e => setNewTourName(e.target.value)}
+                        onKeyDown={e => {
+                          if (e.key === 'Enter') {
+                            e.preventDefault();
+                            submitNewTour();
+                          }
+                        }}
+                        className="flex-1 min-w-0 border border-blue-300 rounded px-2 py-1 text-sm focus:outline-none focus:ring-2 focus:ring-blue-400"
+                      />
+                      <button
+                        type="button"
+                        data-testid="tour-menu-create"
+                        onClick={submitNewTour}
+                        className="shrink-0 px-2.5 py-1 text-sm font-medium text-white bg-blue-600 rounded hover:bg-blue-700"
+                      >
+                        Create
+                      </button>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      data-testid="tour-menu-new"
+                      onClick={() => setNamingTour(true)}
+                      className={`${MENU_ITEM_CLASS} text-blue-700`}
+                    >
+                      <span className="w-4 shrink-0" />
+                      <span>New tour</span>
+                    </button>
+                  )}
+                  {activeTour && (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      data-testid="tour-menu-delete"
+                      onClick={() => {
+                        closeTourMenu();
+                        setConfirmingTourDelete(true);
+                      }}
+                      className={`${MENU_ITEM_CLASS} text-red-600 hover:bg-red-50`}
+                    >
+                      <span className="w-4 shrink-0" />
+                      <span>Delete tour</span>
+                    </button>
+                  )}
+                </div>
+              )}
+              <button
+                type="button"
+                onClick={() => (tourMenuOpen ? closeTourMenu() : setTourMenuOpen(true))}
+                data-testid="tour-menu"
+                aria-label="Tours"
+                title="Tours"
+                aria-haspopup="menu"
+                aria-expanded={tourMenuOpen}
+                className={STACK_BUTTON_CLASS}
+              >
+                <Route size={18} aria-hidden="true" />
+              </button>
+            </div>
             <Controls position="bottom-left" className="!static !m-0">
               {/* Link size: labels 10 → 13 → 16 px and round again, lines and
                   symbols with them, remembered per browser. */}
@@ -1695,6 +1910,43 @@ function Graph({
               </button>
             </div>
           )}
+          {/* Delete tour from the Tours menu (Dec 10, tour-icon): the editor's
+              question, word for word; Keep tour is the safe default. */}
+          {confirmingTourDelete && activeTour && (() => {
+            const narratives = activeTour.stops.filter(s => s.narrative?.trim()).length;
+            return (
+              <div className="absolute inset-0 z-20 flex items-center justify-center bg-black/20">
+                <div
+                  role="alertdialog"
+                  aria-labelledby="tour-delete-question"
+                  data-testid="tour-delete-question"
+                  className="bg-white rounded-xl shadow-xl p-5 flex flex-col gap-4 max-w-sm"
+                >
+                  <p id="tour-delete-question" className="text-sm text-gray-800">
+                    {`Delete the tour “${activeTour.name}”${narratives > 0 ? ` and its ${narratives} stop narrative${narratives === 1 ? '' : 's'}` : ''}? This can't be undone.`}
+                  </p>
+                  <div className="flex gap-2 justify-end">
+                    <button
+                      autoFocus
+                      onClick={() => setConfirmingTourDelete(false)}
+                      className="px-4 py-1.5 text-sm border rounded hover:bg-gray-50"
+                    >
+                      Keep tour
+                    </button>
+                    <button
+                      onClick={() => {
+                        setConfirmingTourDelete(false);
+                        onDeleteTour?.(activeTour.id);
+                      }}
+                      className="px-4 py-1.5 text-sm bg-red-600 text-white rounded hover:bg-red-700"
+                    >
+                      Delete
+                    </button>
+                  </div>
+                </div>
+              </div>
+            );
+          })()}
           {confirmingDelete && batchIds.length >= 2 && (() => {
             const n = batchIds.length;
             const idSet = new Set(batchIds);

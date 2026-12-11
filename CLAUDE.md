@@ -1502,6 +1502,100 @@ create yourself repair your own cognitive debt. AI is a scaffold, not a substitu
   the clicked stop is still React Flow's selected node; not touched 
   here. ✅
 
+- **A Tours menu on the map, and a tour's stops defined from the card** 
+  (Dec 10, `tour-icon`; `WaypointGraph.tsx`, `CognitiveToursApp.tsx`, 
+  `WaypointDetail.tsx`). On a minimal map (`NEXT_PUBLIC_MINIMAL_MAP=true`) 
+  the header is the title alone, so the **Tour:** selector, **+ New Tour** 
+  and **Edit tour** are not rendered, and with them the editor popup 
+  `TourBar.tsx` owns: a diagram showed the one tour the launch picked, 
+  and nothing on the page could make a tour, add a stop or switch tours. 
+  Jon, Dec 10, after the card feedback: "I just don't know now how we 
+  define a tour." The New waypoint icon above the bottom-left stack 
+  (`030871c`) is the pattern: one small control on the map for a thing 
+  the minimal map hid; the Dec 9 draft `tour-as-canvas` (never built; 
+  "blank slate it so that I can define a tour through what we have 
+  here") had put **Add as stop** and **Remove from tour** on the waypoint 
+  panel, and the card is now where the panel was. **The Tours icon:** 
+  under New waypoint in the stack, the same round white 26 px button, 
+  lucide `Route`, `data-testid="tour-menu"`, title and `aria-label` 
+  "Tours". It opens a small white menu anchored above it 
+  (`tour-menu-popover`, `role="menu"`): the current diagram's tours 
+  (`diagramTours`, alphabetical as the selector lists them), each a 
+  `role="menuitemradio"` row (`tour-menu-item`, with `data-tour-id`) 
+  that selects it exactly as the selector does (`selectTour`: the 
+  whole-tour fit, no stop open, stop 1 glowing), the active one with a 
+  check; **None (show this diagram)** ends the tour; with no tours on 
+  the diagram the list is the line "No tours on this diagram yet". 
+  **New tour** (`tour-menu-new`) reveals a one-line name box in the menu 
+  (`tour-menu-name`, focused); Enter, or **Create** (`tour-menu-create`), 
+  creates a tour of the current diagram with that name and no stops 
+  (`createTour` with `description ''`, `stops []`; it now returns the 
+  new id, so `createTourFromMenu` can `selectTour` it at once) and 
+  closes the menu; Escape or a blank name cancels the box and the menu 
+  stays. No `window.prompt`. **Delete tour** (`tour-menu-delete`, red, 
+  only while a tour is active) asks first in the Dec 7 wording ("Delete 
+  the tour "X" and its N stop narratives? This can't be undone.", Keep 
+  tour / Delete; `tour-delete-question`, an alertdialog over the map 
+  like the batch delete's; the string is repeated in the graph, since 
+  `TourBar.tsx` is untouched), then `deleteTour`, which already ends the 
+  tour. Escape closes the menu (capture phase, so it never reaches 
+  anything that could leave a tour; with the name box open the first 
+  Escape cancels the name and the next closes the menu; with the 
+  question open it keeps the tour); a click anywhere else closes it 
+  (capture-phase `pointerdown`, the filter panel's pattern, since React 
+  Flow stops `mousedown` bubbling from the canvas). The graph takes 
+  `tours`, `activeTourId`, `onSelectTour` (through `guardPanelEdit`, as 
+  the selector), `onCreateTour(name)` and `onDeleteTour`, the app's 
+  existing handlers, plus `onTourMenuOpenChange`: the card's own 
+  capture-phase Escape yields only to dialogs, alertdialogs and text 
+  boxes, so the app adds "the Tours menu is open" to its `escapeBlocked`, 
+  or one Escape would close the card and the menu together. **Stops are 
+  defined from the card** (`WaypointDetail.tsx`, under **More**, before 
+  Edit and Delete): while a tour is active, a waypoint of this diagram 
+  that is not a stop shows **Add to tour** (`add-to-tour`), which appends 
+  it as the last stop (`updateTour` with every other stop and its 
+  narrative resent unchanged, since a tour PUT replaces the whole stop 
+  list) and the card's header turns into **Stop N of M** with Prev and 
+  Next (the stop is the open one, so stop 1's glow goes as if it had 
+  been clicked); a stop shows **Remove from tour** (`remove-from-tour`), 
+  which drops it, asking first only if it has a narrative ("Remove this 
+  stop and its narrative?", Keep / Remove; `remove-stop-question`); the 
+  tour stays active, as after a single delete of the current stop, and 
+  the card stays open on the waypoint, now not a stop, with Add to tour 
+  back (the smallest reading of "the tour moves on": the waypoint is 
+  still there to read or re-add). A new tour's stops are in the order 
+  you click them. Neither button appears with no tour active, on a 
+  link's card, or on the frame box (the parent's waypoint: the server 
+  would refuse the stop, 400); the app computes `tourMembership: 'add' 
+  | 'remove' | null` and passes it with the two handlers, and 
+  `WaypointDetail` renders only. **The New waypoint icon is lucide 
+  `SquareDashed`**, an empty box about to be filled, in place of 
+  `SquarePlus`, a plus in a box directly above React Flow's zoom-in plus 
+  (Jon, Dec 10: "new waypoint needs a different icon than + which is 
+  taken by zoom in"); testid, title and behaviour unchanged. **Shown on 
+  every site**, like the New waypoint icon: with the setting off the 
+  header's selector, + New Tour and Edit tour keep working as before, 
+  and the menu and the two card buttons are a second way to the same 
+  state. Seen on the way, and left as is: the whole-tour fit is keyed on 
+  the stop list, so on a site without `MINIMAL_MAP` each Add to tour 
+  refits the camera to the tour's stops (on a minimal map the whole 
+  diagram is fitted, so nothing moves). **Unchanged:** `TourBar.tsx` and 
+  its editor popup (name, description, author, narratives and reordering 
+  stay there, to be woven into the minimal map in later rounds), data, 
+  API and schema, the markdown view, undo, the link panel, the red 
+  halos. Covered by `tests/basic.spec.ts` ("the Tours menu": the icon 
+  under New waypoint at the stack's left edge; the menu lists the same 
+  tours as the selector and selects one; the check, Escape and the 
+  canvas click close it without ending the tour; None ends it; New tour 
+  with a name creates and selects an empty tour of the root, Escape and 
+  a blank name cancel the box; Add to tour on two waypoints gives Stop 1 
+  of 1 then Stop 2 of 2 in the clicked order with numbered badges; 
+  Remove from tour drops one without a question, and asks for a narrated 
+  stop; Delete tour asks and deletes) and `tests/diagrams.spec.ts` (the 
+  menu lists only the current diagram's tours, as the selector does, and 
+  selecting one stays on the child; no Add to tour on the frame box, 
+  while a waypoint of the diagram gets it) ✅
+
 ### What is NOT yet built
 - File content preview in detail panel
 - AI-guided waypoint creation
@@ -2157,8 +2251,8 @@ Full constitution: .specify/memory/constitution.md
 app/
   components/
     CognitiveToursApp.tsx — root state, all mutation handlers, Tour Controls panel
-    WaypointGraph.tsx  — React Flow canvas (the map), with the breadcrumb/tour-title row above it
-    WaypointDetail.tsx — About this waypoint: the body of the waypoint dialog (a right panel until Dec 10)
+    WaypointGraph.tsx  — React Flow canvas (the map), with the breadcrumb/tour-title row above it and the bottom-left stack (New waypoint, the Tours menu, React Flow's controls, Aa)
+    WaypointDetail.tsx — About this waypoint: the body of the waypoint dialog (a right panel until Dec 10), with Add to tour / Remove from tour under More
     WaypointDialog.tsx — the dialog over the map that hosts WaypointDetail or LinkDetail, with Stop N of M / Prev / Next for a tour stop, and Open <diagram> for a door (Dec 10)
     TourBar.tsx        — tour selector, New Tour, Filter, Edit tour, markdown/graph toggle, Export, tour editor (top bar)
     TourMarkdownView.tsx — read-focused markdown rendering of a tour

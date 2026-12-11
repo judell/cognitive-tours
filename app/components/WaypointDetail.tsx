@@ -27,6 +27,15 @@ interface WaypointDetailProps {
    * before leaving it (Next, another waypoint, Exit tour).
    */
   editGuardRef?: React.MutableRefObject<PanelEditGuard | null>;
+  /**
+   * Stops are defined from the card (Dec 10, tour-icon): during a tour,
+   * 'add' offers Add to tour (the waypoint is on this diagram and not a
+   * stop), 'remove' offers Remove from tour (it is a stop); null shows
+   * neither (no tour, the frame box). The app computes it; the card renders.
+   */
+  tourMembership?: 'add' | 'remove' | null;
+  onAddToTour?: () => void;
+  onRemoveFromTour?: () => void;
 }
 
 /** An in-place edit in the dialog: whether it has unsaved text, and how to save it. */
@@ -142,6 +151,9 @@ export default function WaypointDetail({
   onSaveField,
   onDescriptionFocus,
   editGuardRef,
+  tourMembership = null,
+  onAddToTour,
+  onRemoveFromTour,
 }: WaypointDetailProps) {
   const [copied, setCopied] = useState(false);
   // Editing description or notes in place (the component is remounted per
@@ -559,6 +571,26 @@ export default function WaypointDetail({
                 </div>
               )}
             </div>
+          )}
+          {/* Add to tour / Remove from tour (Dec 10, tour-icon), before Edit
+              and Delete; only during a tour, for a waypoint of this diagram. */}
+          {tourMembership === 'add' && onAddToTour && (
+            <button
+              onClick={onAddToTour}
+              data-testid="add-to-tour"
+              className="w-full px-3 py-1.5 text-sm border border-amber-400 bg-amber-50 text-amber-900 rounded-lg hover:bg-amber-100"
+            >
+              Add to tour
+            </button>
+          )}
+          {tourMembership === 'remove' && onRemoveFromTour && (
+            <button
+              onClick={onRemoveFromTour}
+              data-testid="remove-from-tour"
+              className="w-full px-3 py-1.5 text-sm border border-amber-400 text-amber-900 rounded-lg hover:bg-amber-50"
+            >
+              Remove from tour
+            </button>
           )}
           <div className="flex gap-2">
             <button
