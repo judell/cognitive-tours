@@ -1416,6 +1416,8 @@ create yourself repair your own cognitive debt. AI is a scaffold, not a substitu
   Export full map; a drag on the frame makes no PUT and moves nothing; 
   the stub's card; double-click on the frame goes up; double-click on 
   the stub lands on the root with the waypoint selected) ✅ 
+  (Dec 11: stubs replaced by chips; see "Links that leave a diagram are 
+  chips".) 
   **Second round, from feedback on the applied item** (Dec 10, three 
   screenshots; Jon: "make product a different color from feature. get 
   rid of orange/white arrows. make waypoint title editable. get rid of 
@@ -1777,6 +1779,146 @@ create yourself repair your own cognitive debt. AI is a scaffold, not a substitu
   `tests/tour-overview.spec.ts` and `tests/tour-dialog.spec.ts` (no 
   guide) ✅
 
+- **A Diagrams menu in the stack** (Dec 11, `diagrams-menu` Part A; 
+  `WaypointGraph.tsx`, `CognitiveToursApp.tsx`, `app/lib/project.ts`). 
+  Nothing on the page listed a site's diagrams; the breadcrumb shows only 
+  the path you came down. The New diagram icon's slot now holds a 
+  **Diagrams** menu, built like the Tours menu: the same lucide `Boxes` 
+  button (`diagram-menu-icon`, title and `aria-label` "Diagrams") opens 
+  a `role="menu"` above it (`diagrams-menu-popover`) listing every 
+  diagram as a tree, the root first, each child indented one step under 
+  the diagram holding the first door that opens it (the `diagramPathTo` 
+  rule; `diagramTree` in `project.ts`), alphabetical within a level; a 
+  diagram no door opens, or one caught in a cycle, sits at the top level 
+  under the root. Rows are `menuitemradio`s (`diagrams-menu-item`, 
+  `data-diagram-id`, `data-depth`), the diagram shown checked. A click 
+  goes there as a breadcrumb link does (`navigateTo`: `?d=` pushed, the 
+  fit, an active tour ends); a click on the current one just closes the 
+  menu. Below a line, **New diagram** (`diagrams-menu-new`) reveals the 
+  old popover's name box, door type and Create in the menu, same testids 
+  and behaviour; Escape or a blank name cancels the box and the menu 
+  stays. Escape closes the menu (capture phase, never leaves a tour; the 
+  first Escape cancels an open name box); a click elsewhere closes it. 
+  The app counts the menu as open in the card's `escapeBlocked` 
+  (`onDiagramMenuOpenChange`, the twin of `onTourMenuOpenChange`), so one 
+  Escape doesn't close the card too. Rename and delete stay in the 
+  breadcrumb. Every site; no data, API or schema change. Covered by 
+  `tests/diagrams.spec.ts` (the icon between New waypoint and Tours; the 
+  tree with a grandchild under its child, the check, travel by a row; 
+  Escape and click-away during a tour; the New diagram tests now open 
+  through the menu) ✅
+
+- **A Group type, and "Door type"** (Dec 11, `diagrams-menu`; 
+  `app/lib/types.ts`, `waypoint-colors.ts`, `waypoint-icons.tsx`, 
+  `TourBar.tsx`, `WaypointGraph.tsx`). Jon, making a diagram called 
+  "Models and their uses" from the menu: "it needs a type and I don't 
+  know what the type would be"; Model was offered and turned down ("a 
+  container for two other types primarily, and may contain others"). 
+  **Group** is a door whose only job is to open a diagram of related 
+  waypoints of any types: slate (`bg-slate-200 border-slate-500 
+  text-slate-900`), lucide `Boxes` like the Diagrams menu, last in 
+  `WAYPOINT_TYPES`, in the **Other** filter preset. Structural, not a 
+  new idea in the ontology (see the ontology section). The menu's and 
+  Make a diagram's **Type** field now reads **Door type** (default 
+  Feature, unchanged). No schema change; the plugin skills don't know 
+  Group yet ✅
+
+- **Make a diagram from a selection (Dec 11, `diagrams-menu` Part B)** 
+  (`WaypointGraph.tsx`, `CognitiveToursApp.tsx`). With two or more 
+  waypoints selected, the selection bar reads "N waypoints selected", 
+  **Make a diagram** (`selection-make-diagram`), Delete, Clear. Make a 
+  diagram opens a popover above the bar (`make-diagram-popover`, a 
+  `role="dialog"` labelled "Make a diagram"): **Name** 
+  (`make-diagram-name`, focused), the door's **Type** 
+  (`make-diagram-type`, default Feature) and **Create** 
+  (`make-diagram-create`). Enter or Create makes it; Escape (capture 
+  phase, keeps the selection and any tour), a blank name or a click 
+  away cancels. `makeDiagramFromSelection` in the app first refuses if 
+  a selected waypoint is a stop of a tour on this diagram ("<label> is 
+  stop N of “<tour>”. Remove it from the tour first.", in the red 
+  banner; nothing changes). Otherwise, in order: the diagram; a door to 
+  it on the diagram shown, at the centre of the selection's bounding 
+  box (from the graph, using measured node sizes); each selected 
+  waypoint moved into the child (`PUT` with `diagramId`, positions 
+  unchanged, so their layout is kept); then the descent through the 
+  door, with nothing open. The waypoints leave the parent in local 
+  state as the door arrives, so the door's make-room never pushes them. 
+  Links are untouched: one between two moved waypoints is drawn in the 
+  child; one to a waypoint left behind is a stub on each side (Dec 11: 
+  stubs replaced by chips; see "Links that leave a diagram are chips"). If the 
+  door can't be saved the diagram is deleted again; if a move fails the 
+  moved ones stay and the banner names the rest. Not undoable. Every 
+  site; no schema or API change. Covered by `tests/diagrams.spec.ts` ✅
+
+- **Links that leave a diagram are chips, not stubs** (Dec 11, 
+  `diagrams-menu`; `WaypointGraph.tsx`, `CognitiveToursApp.tsx`). Jon, 
+  on an 11-box diagram with 8 cross links drawn as stubs: "These cross 
+  diagram jump points are illegible" (faint dimmed labels overlapping, 
+  every line crossing the diagram to a row of stubs at the bottom). Now 
+  **no line and no node** stands for a link with one end on another 
+  diagram: the stub nodes, their edges, the stub card and every 
+  `isStubId` guard are gone. Instead each waypoint with such links 
+  carries one small **chip per other diagram** on its bottom edge 
+  (right-aligned, overlapping the border; white, slate border): 
+  "↗ <diagram> · N", N its links to that diagram (`external-chip`, 
+  `data-diagram-id`, title "Links to <diagram>"; a `nodrag nopan` 
+  button, so a click neither drags, selects nor opens the card). A click 
+  opens its list (`external-chip-list`, a `role="dialog"` labelled 
+  "Links to <diagram>", portalled to the body and placed under the 
+  chip, so it reads at any zoom): one row per link (`external-link-row`), 
+  "→ <label> → <other>" when this waypoint is the source, "← <label> ← 
+  <other>" when it is the target (two lines since later the same day, 
+  below; no label part if empty; the other 
+  label cut at 60 characters, full in its title), each with **Go** 
+  (`external-go`), which travels as the stub's Go did (`travelTo`: its 
+  diagram, `?d=` pushed, it selected, no card). One list at a time; a 
+  second click on its chip, a click elsewhere (capture-phase 
+  `pointerdown`), any pan or zoom, or Escape (capture phase, 
+  `stopImmediatePropagation`, so it never reaches the card or leaves a 
+  tour; the card's Escape also yields to a `role="dialog"`) closes it. 
+  The app builds `externalLinks` (per waypoint here, grouped by the 
+  other diagram) instead of `externals`. **Unchanged:** the door 
+  exception (a link from a door here to a waypoint inside the diagram 
+  it opens is the child's own, drawn there to the frame box: no chip), 
+  the frame box (no chips), filtered-out waypoints (no chips), links 
+  within a diagram, data, API and schema. Every site, a minimal map 
+  included. Covered by `tests/diagrams.spec.ts` (the frame-box test and 
+  Make a diagram now assert the chip's diagram and count on the inside 
+  waypoint at both ends, no `external-stub` and no line, the list's row 
+  in each direction, Escape, and Go landing with the waypoint selected) ✅ 
+  **Arriving where a link leads** (Dec 11, same item; Jon, after 
+  following Go: "the destinations don't look anything like what the 
+  source links describe"). **The rows** read as two lines instead of 
+  arrows ("← label ← box" read badly): "to <other>" when this waypoint 
+  is the source, "from <other>" when it is the target ("to"/"from" in 
+  slate, the label in dark grey, cut at 60 characters, full in its 
+  title), then the link's label in small slate type (no second line 
+  when the label is empty); Go stays at the right. **The arrival:** Go 
+  passes the link it followed and the diagram it leaves 
+  (`onTravelTo(otherId, { edgeId, fromDiagramId })`); the app keeps 
+  `arrival` (`{ waypointId, edgeId, fromDiagramId }`, set by 
+  `travelTo` through `goToDiagram`'s `arrival` option, cleared by any 
+  other diagram change, Back and Forward included) and passes it to the 
+  graph while that diagram is shown. There the arrived waypoint glows 
+  for about 4 s with the start stop's breathing amber 
+  (`ct-start-pulse`, stilled under `prefers-reduced-motion`; 
+  `data-arrived="true"`), then shows the ordinary selected ring. **The 
+  link at the other end:** once the fit has settled (about 650 ms, 
+  retried briefly until the chip exists), the arrived waypoint's chip 
+  for the diagram left opens its list on its own, through the same 
+  placement as a click, with the followed row marked 
+  (`data-followed="true"`, a light amber fill and ring), so the link 
+  you followed is visible from this end too. Once per arrival; it 
+  closes the usual ways; if that chip isn't there (filtered out), 
+  nothing opens. **Where the list goes:** below its chip when it fits, 
+  else above it if there is more room there, always inside the window, 
+  scrolling inside when even the larger side is too short. Covered by 
+  `tests/diagrams.spec.ts` (the new row wording both ways; after Go the 
+  waypoint has `data-arrived`, the list for the diagram left is open on 
+  its own with exactly one followed row naming the waypoint left, and 
+  Escape closes it) ✅
+
+
 ### What is NOT yet built
 - File content preview in detail panel
 - AI-guided waypoint creation
@@ -2100,6 +2242,11 @@ Margaret-Anne's intended ontology — not fully implemented yet:
   describe it as *In:*, *Out:*, *Run by:*
 - **Model** (Dec 9) — a trained model an Operation uses, a downloaded 
   artifact rather than code (name, size, where it lives)
+- **Group** (Dec 11) — a set of waypoints of any types gathered on one 
+  diagram; a door whose only job is to open it, its description saying what 
+  the set has in common (first use: "Models and their uses", the Models and 
+  the Operations that use them). Slate, lucide `Boxes`; in the **Other** 
+  filter preset, since it can hold either layer
 - **Todo** — work to be done (not yet implemented as a type)
 
 **Intended edge semantics but not enforced:**
@@ -2107,6 +2254,7 @@ Margaret-Anne's intended ontology — not fully implemented yet:
 - Product → offers → Feature
 - User Need → supported by → Feature
 - Feature → contains → Feature
+- Group → contains → anything
 - Feature → implemented by → Code Component
 - Code Component → decomposes into → Code Component
 - ADR → leads to → Code Component
@@ -2432,7 +2580,7 @@ Full constitution: .specify/memory/constitution.md
 app/
   components/
     CognitiveToursApp.tsx — root state, all mutation handlers, Tour Controls panel
-    WaypointGraph.tsx  — React Flow canvas (the map), with the breadcrumb/tour-title row above it and the bottom-left stack (New waypoint, New diagram, the Tours menu, React Flow's controls, Aa)
+    WaypointGraph.tsx  — React Flow canvas (the map), with the breadcrumb/tour-title row above it and the bottom-left stack (New waypoint, the Diagrams menu, the Tours menu, React Flow's controls, Aa)
     WaypointDetail.tsx — About this waypoint: the body of the waypoint dialog (a right panel until Dec 10), with Add to tour / Remove from tour under More
     WaypointDialog.tsx — the dialog over the map that hosts WaypointDetail or LinkDetail, with Stop N of M / Prev / Next for a tour stop, and Open <diagram> for a door (Dec 10)
     TourBar.tsx        — tour selector, New Tour, Filter, Edit tour, markdown/graph toggle, Export, tour editor (top bar)

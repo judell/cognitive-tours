@@ -18,4 +18,7 @@ export const WAYPOINT_COLORS: Record<WaypointType, string> = {
   'AI Instruction':  'bg-orange-100 border-orange-300 text-orange-900',
   'Open Question':   'bg-gray-100 border-gray-300 text-gray-900',
   'Deprecated':      'bg-black border-gray-700 text-white',
+  // Group (Dec 11): neutral slate, a shade darker than Open Question's grey,
+  // so a set doesn't compete with the coloured types it holds.
+  'Group':           'bg-slate-200 border-slate-500 text-slate-900',
 };

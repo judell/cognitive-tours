@@ -12,7 +12,10 @@ export type WaypointType =
   | 'Risk'
   | 'AI Instruction'
   | 'Open Question'
-  | 'Deprecated';
+  | 'Deprecated'
+  // A set of waypoints of any types gathered on one diagram (Dec 11): a door
+  // whose only job is to open it. Group → contains → anything.
+  | 'Group';
 
 export const WAYPOINT_TYPES: WaypointType[] = [
   'Goal',
@@ -28,6 +31,7 @@ export const WAYPOINT_TYPES: WaypointType[] = [
   'AI Instruction',
   'Open Question',
   'Deprecated',
+  'Group',
 ];
 
 export type FilterState = Record<WaypointType, boolean>;

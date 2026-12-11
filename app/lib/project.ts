@@ -129,3 +129,58 @@ export function diagramPathTo(
   }
   return path;
 }
+
+/**
+ * Every diagram of the site as a tree, flattened in reading order for the
+ * Diagrams menu (Dec 11, diagrams-menu Part A): the root first (depth 0),
+ * then each diagram under its parent, one step of depth per level,
+ * alphabetical within a level. A diagram's parent is the diagram holding the
+ * first door that opens it, the rule diagramPathTo uses. A diagram no door
+ * opens, one whose door sits on a diagram that doesn't exist, and every
+ * diagram caught in a cycle sits at the top level, under the root.
+ */
+export function diagramTree<D extends { id: string; name: string }>(
+  diagrams: readonly D[],
+  waypoints: readonly { diagramId: string; opensDiagramId?: string | null }[],
+): { diagram: D; depth: number }[] {
+  const ids = new Set(diagrams.map(d => d.id));
+  const parent = new Map<string, string | null>();
+  for (const d of diagrams) {
+    if (d.id === ROOT_DIAGRAM_ID) {
+      parent.set(d.id, null);
+      continue;
+    }
+    const door = waypoints.find(w => w.opensDiagramId === d.id);
+    const p = door && door.diagramId !== d.id && ids.has(door.diagramId) ? door.diagramId : ROOT_DIAGRAM_ID;
+    parent.set(d.id, p);
+  }
+  // Break cycles: every diagram on one goes to the top level.
+  for (const d of diagrams) {
+    const chain: string[] = [];
+    let cur: string | null | undefined = d.id;
+    while (cur && cur !== ROOT_DIAGRAM_ID && !chain.includes(cur)) {
+      chain.push(cur);
+      cur = parent.get(cur);
+    }
+    if (cur && cur !== ROOT_DIAGRAM_ID) {
+      for (const id of chain.slice(chain.indexOf(cur))) parent.set(id, ROOT_DIAGRAM_ID);
+    }
+  }
+  const children = new Map<string | null, D[]>();
+  for (const d of diagrams) {
+    // With no root diagram in the list, its children are the top level.
+    const p = parent.get(d.id) ?? null;
+    const key = p && ids.has(p) ? p : null;
+    children.set(key, [...(children.get(key) ?? []), d]);
+  }
+  const out: { diagram: D; depth: number }[] = [];
+  const walk = (key: string | null, depth: number) => {
+    const kids = [...(children.get(key) ?? [])].sort((a, b) => a.name.localeCompare(b.name));
+    for (const d of kids) {
+      out.push({ diagram: d, depth });
+      walk(d.id, depth + 1);
+    }
+  };
+  walk(null, 0);
+  return out;
+}
