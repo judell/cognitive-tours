@@ -1,5 +1,5 @@
 import type { PrismaClient } from '@/app/generated/prisma/client';
-import type { Diagram, Tour, Waypoint, WaypointEdge } from '@/app/lib/types';
+import type { Appearance, Diagram, Tour, Waypoint, WaypointEdge } from '@/app/lib/types';
 import { MAP_DIAGRAM_ID } from '@/app/lib/types';
 import demoCanonical from '@/backups/demo-canonical.json';
 import demoFlask from '@/backups/demo-flask.json';
@@ -21,6 +21,7 @@ export interface SiteData {
   waypoints: Waypoint[];
   edges: WaypointEdge[];
   tours: Tour[];
+  appearances?: Appearance[]; // copies before Dec 11 have none
 }
 
 const SOURCES: Record<string, SiteData> = {
@@ -57,6 +58,7 @@ export function diagramsOf(data: { diagrams?: Diagram[] }): Diagram[] {
 /** Replace the whole map with `data`, in one transaction (all or nothing). */
 export async function applyReset(prisma: PrismaClient, data: SiteData): Promise<void> {
   await prisma.$transaction([
+    prisma.appearance.deleteMany(),
     prisma.tourWaypoint.deleteMany(),
     prisma.tour.deleteMany(),
     prisma.edge.deleteMany(),
@@ -78,6 +80,9 @@ export async function applyReset(prisma: PrismaClient, data: SiteData): Promise<
         diagramId: w.diagramId ?? MAP_DIAGRAM_ID,
         opensDiagramId: w.opensDiagramId ?? null,
       })),
+    }),
+    prisma.appearance.createMany({
+      data: (data.appearances ?? []).map(a => ({ waypointId: a.waypointId, diagramId: a.diagramId, posX: a.position.x, posY: a.position.y })),
     }),
     prisma.edge.createMany({
       data: data.edges.map(e => ({ id: e.id, source: e.source, target: e.target, label: e.label ?? null })),

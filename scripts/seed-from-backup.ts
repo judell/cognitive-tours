@@ -1,7 +1,8 @@
 /**
  * Refresh local dev.db from a production backup JSON (the shape returned by
- * GET /api/data: { diagrams, waypoints, edges, tours }; backups before Dec 10
- * have no diagrams, and everything in them lands on the one diagram, d-map).
+ * GET /api/data: { diagrams, waypoints, appearances, edges, tours }; backups
+ * before Dec 10 have no diagrams, and everything in them lands on the one
+ * diagram, d-map; backups before Dec 11 have no appearances).
  *
  * Usage:
  *   npx tsx scripts/seed-from-backup.ts <path-to-backup.json>
@@ -15,7 +16,7 @@ import { PrismaClient } from '../app/generated/prisma/client';
 import { PrismaBetterSqlite3 } from '@prisma/adapter-better-sqlite3';
 import * as path from 'path';
 import * as fs from 'fs';
-import type { Diagram, Waypoint, WaypointEdge, Tour } from '../app/lib/types';
+import type { Appearance, Diagram, Waypoint, WaypointEdge, Tour } from '../app/lib/types';
 import { MAP_DIAGRAM_ID } from '../app/lib/types';
 
 const PROJECT_ROOT = path.resolve(__dirname, '..');
@@ -24,6 +25,7 @@ const DEV_DB_PATH = path.resolve(PROJECT_ROOT, 'prisma/dev.db');
 interface Backup {
   diagrams?: Diagram[];
   waypoints: Waypoint[];
+  appearances?: Appearance[];
   edges: WaypointEdge[];
   tours: Tour[];
 }
@@ -83,9 +85,10 @@ async function main() {
   await prisma.tourWaypoint.deleteMany();
   await prisma.tour.deleteMany();
   await prisma.edge.deleteMany();
+  await prisma.appearance.deleteMany();
   await prisma.waypoint.deleteMany();
   await prisma.diagram.deleteMany();
-  console.log('✓ Cleared existing diagrams, waypoints, edges, and tours');
+  console.log('✓ Cleared existing diagrams, waypoints, appearances, edges, and tours');
 
   // Diagrams first: d-map "Map" is always among them, so waypoints and tours
   // without a diagramId (every backup before Dec 10) have somewhere to be.
@@ -108,6 +111,12 @@ async function main() {
       diagramId: w.diagramId ?? MAP_DIAGRAM_ID,
       opensDiagramId: w.opensDiagramId ?? null,
     })),
+  });
+
+  // Appearances after their waypoints (backups before Dec 11 have none).
+  const appearances = backup.appearances ?? [];
+  await prisma.appearance.createMany({
+    data: appearances.map(a => ({ waypointId: a.waypointId, diagramId: a.diagramId, posX: a.position.x, posY: a.position.y })),
   });
 
   await prisma.edge.createMany({
@@ -141,7 +150,7 @@ async function main() {
     });
   }
 
-  console.log(`Imported ${diagrams.length} diagrams, ${backup.waypoints.length} waypoints, ${backup.edges.length} edges, ${backup.tours.length} tours`);
+  console.log(`Imported ${diagrams.length} diagrams, ${backup.waypoints.length} waypoints, ${appearances.length} appearances, ${backup.edges.length} edges, ${backup.tours.length} tours`);
   await prisma.$disconnect();
 }
 

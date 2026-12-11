@@ -36,6 +36,19 @@ interface WaypointDetailProps {
   tourMembership?: 'add' | 'remove' | null;
   onAddToTour?: () => void;
   onRemoveFromTour?: () => void;
+  /**
+   * A waypoint on several diagrams (Dec 11, waypoint-on-several-diagrams):
+   * the other diagrams it is on, home first (the Also on row; hidden when
+   * empty), and going to one with it selected.
+   */
+  alsoOn?: { id: string; name: string }[];
+  onGoToDiagram?: (diagramId: string) => void;
+  /** Show on another diagram…: the diagrams it is not on (hidden when empty). */
+  showOnCandidates?: { id: string; name: string }[];
+  onShowOn?: (diagramId: string) => void;
+  /** It only appears on the diagram shown: Delete becomes Remove from this diagram. */
+  appearsHere?: boolean;
+  onRemoveAppearance?: (id: string) => void;
 }
 
 /** An in-place edit in the dialog: whether it has unsaved text, and how to save it. */
@@ -154,8 +167,16 @@ export default function WaypointDetail({
   tourMembership = null,
   onAddToTour,
   onRemoveFromTour,
+  alsoOn = [],
+  onGoToDiagram,
+  showOnCandidates = [],
+  onShowOn,
+  appearsHere = false,
+  onRemoveAppearance,
 }: WaypointDetailProps) {
   const [copied, setCopied] = useState(false);
+  // Show on another diagram…'s inline list of choices.
+  const [showOnOpen, setShowOnOpen] = useState(false);
   // Editing description or notes in place (the component is remounted per
   // waypoint, so this never carries over to another one).
   const [editing, setEditing] = useState<EditableField | null>(null);
@@ -314,6 +335,40 @@ export default function WaypointDetail({
             Remove from tour
           </button>
         )}
+        {/* Show on another diagram… (Dec 11): the same waypoint, placed on a
+            diagram it is not on yet; the diagram shown stays. */}
+        {onShowOn && showOnCandidates.length > 0 && (
+          <>
+            <button
+              onClick={() => setShowOnOpen(o => !o)}
+              aria-expanded={showOnOpen}
+              data-testid="show-on-diagram"
+              className="w-full px-3 py-1.5 text-sm border border-gray-300 rounded-lg hover:bg-gray-50"
+            >
+              Show on another diagram…
+            </button>
+            {showOnOpen && (
+              <ul data-testid="show-on-diagram-list" aria-label="Show on" className="flex flex-col gap-1 rounded-lg border border-gray-200 p-1">
+                {showOnCandidates.map(d => (
+                  <li key={d.id}>
+                    <button
+                      data-testid="show-on-diagram-option"
+                      data-diagram-id={d.id}
+                      onClick={() => {
+                        setShowOnOpen(false);
+                        onShowOn(d.id);
+                      }}
+                      className="w-full text-left px-2 py-1 text-sm rounded hover:bg-gray-100 truncate"
+                      title={`Show on ${d.name}`}
+                    >
+                      {d.name}
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </>
+        )}
         <div className="flex gap-2">
           <button
             onClick={() => onEdit(waypoint)}
@@ -321,12 +376,23 @@ export default function WaypointDetail({
           >
             Edit
           </button>
-          <button
-            onClick={() => onDelete(waypoint.id)}
-            className="flex-1 px-3 py-1.5 text-sm border border-red-200 text-red-600 rounded-lg hover:bg-red-50"
-          >
-            Delete
-          </button>
+          {appearsHere && onRemoveAppearance ? (
+            // It lives on another diagram: this drops it from this one only.
+            <button
+              onClick={() => onRemoveAppearance(waypoint.id)}
+              data-testid="remove-appearance"
+              className="flex-1 px-3 py-1.5 text-sm border border-red-200 text-red-600 rounded-lg hover:bg-red-50"
+            >
+              Remove from this diagram
+            </button>
+          ) : (
+            <button
+              onClick={() => onDelete(waypoint.id)}
+              className="flex-1 px-3 py-1.5 text-sm border border-red-200 text-red-600 rounded-lg hover:bg-red-50"
+            >
+              Delete
+            </button>
+          )}
         </div>
     </>
   );
@@ -395,6 +461,27 @@ export default function WaypointDetail({
           >
             {waypoint.label}
           </h2>
+        )}
+        {/* Also on (Dec 11): the other diagrams this same waypoint is on, home
+            first; each goes there with it selected. */}
+        {alsoOn.length > 0 && (
+          <div data-testid="also-on" className="flex flex-wrap items-baseline gap-x-1.5 gap-y-0.5 text-sm text-gray-500">
+            <span>Also on</span>
+            {alsoOn.map((d, i) => (
+              <span key={d.id} className="inline-flex items-baseline">
+                <button
+                  data-testid="also-on-item"
+                  data-diagram-id={d.id}
+                  title={`Go to ${d.name}`}
+                  onClick={() => onGoToDiagram?.(d.id)}
+                  className="text-blue-600 hover:underline"
+                >
+                  {d.name}
+                </button>
+                {i < alsoOn.length - 1 && <span aria-hidden>,</span>}
+              </span>
+            ))}
+          </div>
         )}
         {/* The tour author's words for this stop, in the narrative's amber (the
             test id is the docent bar's, kept since Sep). First, before the

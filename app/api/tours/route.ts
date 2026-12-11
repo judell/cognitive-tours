@@ -16,9 +16,13 @@ export async function POST(request: Request) {
       return Response.json({ error: `Unknown diagram ${diagramId}` }, { status: 400 });
     }
     const stops = body.stops ?? [];
+    const stopIds = stops.map(s => s.waypointId);
     const offDiagram = stopOffDiagram(stops, diagramId, await prisma.waypoint.findMany({
-      where: { id: { in: stops.map(s => s.waypointId) } },
+      where: { id: { in: stopIds } },
       select: { id: true, label: true, diagramId: true, opensDiagramId: true },
+    }), await prisma.appearance.findMany({
+      where: { waypointId: { in: stopIds }, diagramId },
+      select: { waypointId: true, diagramId: true },
     }));
     if (offDiagram) return Response.json({ error: offDiagram }, { status: 400 });
     const row = await prisma.tour.create({

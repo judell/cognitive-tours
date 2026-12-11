@@ -1,5 +1,5 @@
 import { prisma } from '@/app/lib/db';
-import { toDiagram, toWaypoint, toEdge, toTour } from '@/app/lib/db-mappers';
+import { toAppearance, toDiagram, toWaypoint, toEdge, toTour } from '@/app/lib/db-mappers';
 import { INITIAL_DIAGRAMS, INITIAL_WAYPOINTS, INITIAL_EDGES, INITIAL_TOURS } from '@/app/lib/mock-data';
 import { MAP_DIAGRAM_ID } from '@/app/lib/types';
 
@@ -57,9 +57,10 @@ export async function GET() {
       await prisma.diagram.create({ data: { id: MAP_DIAGRAM_ID, name: 'Map' } });
     }
 
-    const [diagramRows, waypointRows, edgeRows, tourRows] = await Promise.all([
+    const [diagramRows, waypointRows, appearanceRows, edgeRows, tourRows] = await Promise.all([
       prisma.diagram.findMany({ orderBy: { createdAt: 'asc' } }),
       prisma.waypoint.findMany(),
+      prisma.appearance.findMany(),
       prisma.edge.findMany(),
       prisma.tour.findMany({ include: { waypoints: true } }),
     ]);
@@ -67,6 +68,7 @@ export async function GET() {
     return Response.json({
       diagrams: diagramRows.map(toDiagram),
       waypoints: waypointRows.map(toWaypoint),
+      appearances: appearanceRows.map(toAppearance),
       edges: edgeRows.map(toEdge),
       tours: tourRows.map(toTour),
     });

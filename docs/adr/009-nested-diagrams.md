@@ -76,9 +76,18 @@ rules, each from the art above:
    child is fitted on entry.** Fill-the-canvas was chosen over SHriMP's
    fisheye: context comes from the breadcrumb, the frame box and the stubs
    rather than from keeping the parent in view.
+6. **A waypoint may appear on several diagrams** (Dec 11): one waypoint, one
+   home diagram, and any number of *appearances*, each on another diagram at
+   that diagram's own position. It draws there as if it lived there, and an
+   edit anywhere is an edit everywhere. Rule 3's stub (since Dec 11 a chip)
+   kept the link but lost the context: "clever but context-lossy" (Jon,
+   on a Models diagram whose operations lived elsewhere). A box that belongs
+   in two pictures is now in both, and only links to what is in neither
+   cross the boundary.
 
 Storage: a `Diagram` table; `diagramId` on `Waypoint` and `Tour`;
-`opensDiagramId` on `Waypoint`; links carry no diagram. Positions are per
+`opensDiagramId` on `Waypoint`; an `Appearance` table (waypoint, diagram,
+position) since Dec 11; links carry no diagram. Positions are per
 waypoint and stay as placed on each diagram (layout adjustment, not
 auto-layout, as before).
 
@@ -91,7 +100,9 @@ auto-layout, as before).
   (Dec 11): the door is drawn in the diagram as its frame box, so it counts
   as one of the diagram's waypoints, and nothing else from outside does.
 - A link may join a diagram's waypoint to that door; any other link across
-  diagrams is drawn to a stub (rule 3).
+  diagrams is drawn to a stub (rule 3). Since Dec 11 (rule 6) a waypoint is
+  *on* a diagram when it lives there, appears there or opens it; links,
+  tour stops and drawing all use that one definition.
 - A door stop's "Continue in", which carried a story down a level, was
   removed on Dec 10; a story that crosses levels is not yet one tour.
 - Every site needs the migration on its Turso database before the next

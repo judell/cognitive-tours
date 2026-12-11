@@ -1,8 +1,10 @@
 /**
  * Turn a site backup (the shape GET /api/data returns: { diagrams, waypoints,
- * edges, tours }; backups before Dec 10 have no diagrams and land on the one
- * diagram, d-map) into one SQL file that puts that site back exactly as the backup
- * had it.
+ * appearances, edges, tours }; backups before Dec 10 have no diagrams and land
+ * on the one diagram, d-map; backups before Dec 11 have no appearances) into
+ * one SQL file that puts that site back exactly as the backup had it. The
+ * SQL writes the Appearance table, so the site's database needs the Dec 11
+ * migration first.
  *
  * Usage:
  *   npx tsx scripts/restore-production-from-backup.ts <backup.json> <site>
@@ -26,7 +28,7 @@ import 'dotenv/config'; // SITE_NAMES (see app/lib/sites.ts)
 import * as path from 'path';
 import * as fs from 'fs';
 import { getSites } from '../app/lib/sites';
-import type { Diagram, Waypoint, WaypointEdge, Tour } from '../app/lib/types';
+import type { Appearance, Diagram, Waypoint, WaypointEdge, Tour } from '../app/lib/types';
 import { MAP_DIAGRAM_ID } from '../app/lib/types';
 
 const PROJECT_ROOT = path.resolve(__dirname, '..');
@@ -35,6 +37,7 @@ const RESTORE_DIR = path.resolve(PROJECT_ROOT, 'backups/restore');
 interface Backup {
   diagrams?: Diagram[];
   waypoints: Waypoint[];
+  appearances?: Appearance[];
   edges: WaypointEdge[];
   tours: Tour[];
 }
@@ -107,6 +110,16 @@ function problemsIn(backup: Backup): string[] {
       problems.push(`waypoint ${w.id ?? '(no id)'} is missing its id, label, type or position`);
     }
   }
+  const appearanceKeys: string[] = [];
+  for (const a of backup.appearances ?? []) {
+    appearanceKeys.push(`${a.waypointId} on ${a.diagramId}`);
+    const w = backup.waypoints.find(x => x.id === a.waypointId);
+    if (!w) problems.push(`appearance of missing waypoint ${a.waypointId} on ${a.diagramId}`);
+    if (!diagramIds.has(a.diagramId)) problems.push(`appearance of ${a.waypointId} is on missing diagram ${a.diagramId}`);
+    if (w && (w.diagramId ?? MAP_DIAGRAM_ID) === a.diagramId) problems.push(`waypoint ${a.waypointId} appears on its own home diagram`);
+    if (typeof a.position?.x !== 'number' || typeof a.position?.y !== 'number') problems.push(`appearance of ${a.waypointId} on ${a.diagramId} has no position`);
+  }
+  duplicates('appearance', appearanceKeys);
   for (const e of backup.edges) {
     for (const end of [e.source, e.target]) {
       if (!waypointIds.has(end)) problems.push(`edge ${e.id} points at missing waypoint ${end}`);
@@ -147,6 +160,7 @@ function restoreSql(backup: Backup, source: string, site: string): string {
     'DELETE FROM "TourWaypoint";',
     'DELETE FROM "Tour";',
     'DELETE FROM "Edge";',
+    'DELETE FROM "Appearance";',
     'DELETE FROM "Waypoint";',
     'DELETE FROM "Diagram";',
   ];
@@ -160,6 +174,12 @@ function restoreSql(backup: Backup, source: string, site: string): string {
       `INSERT INTO "Waypoint" ("id", "label", "type", "description", "notes", "filePath", "posX", "posY", "diagramId", "opensDiagramId") VALUES (` +
         `${text(w.id)}, ${text(w.label)}, ${text(w.type)}, ${text(w.description)}, ${text(w.notes)}, ` +
         `${text(w.filePath)}, ${w.position.x}, ${w.position.y}, ${text(w.diagramId ?? MAP_DIAGRAM_ID)}, ${text(w.opensDiagramId)});`
+    );
+  }
+  for (const a of backup.appearances ?? []) {
+    lines.push(
+      `INSERT INTO "Appearance" ("waypointId", "diagramId", "posX", "posY") VALUES (` +
+        `${text(a.waypointId)}, ${text(a.diagramId)}, ${a.position.x}, ${a.position.y});`
     );
   }
   for (const e of backup.edges) {
@@ -206,7 +226,7 @@ function main() {
   const stops = backup.tours.reduce((n, t) => n + (t.stops?.length ?? 0), 0);
 
   console.log(`Wrote ${rel}`);
-  console.log(`It puts back ${diagramsOf(backup).length} diagrams, ${backup.waypoints.length} waypoints, ${backup.edges.length} edges and ${backup.tours.length} tours (${stops} stops):`);
+  console.log(`It puts back ${diagramsOf(backup).length} diagrams, ${backup.waypoints.length} waypoints, ${(backup.appearances ?? []).length} appearances, ${backup.edges.length} edges and ${backup.tours.length} tours (${stops} stops):`);
   for (const t of backup.tours) console.log(`  - ${t.name}`);
   console.log(`\nNothing has changed yet. To restore the "${site}" site (database ${database}):`);
   console.log('  1. npx tsx scripts/backup-all-sites.ts      (a fresh backup first)');

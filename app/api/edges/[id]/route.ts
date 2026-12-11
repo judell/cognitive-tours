@@ -26,8 +26,8 @@ export async function PUT(
     }
     const style = edgeStyleData(body);
     if ('error' in style) return Response.json({ error: style.error }, { status: 400 });
-    // Moving an end (reconnect, Reverse): both ends must stay on one diagram,
-    // or one end be the door that opens the other's diagram (linkAcrossDiagrams).
+    // Moving an end (reconnect, Reverse): both ends must stay on one common
+    // diagram, by home, appearance or as its door (linkAcrossDiagrams).
     if (body.source !== undefined || body.target !== undefined) {
       const current = await prisma.edge.findUnique({ where: { id } });
       if (!current) return Response.json({ error: 'Edge not found' }, { status: 404 });
@@ -37,7 +37,11 @@ export async function PUT(
         where: { id: { in: [source, target] } },
         select: { id: true, diagramId: true, opensDiagramId: true },
       });
-      const across = linkAcrossDiagrams(ends);
+      const appearances = await prisma.appearance.findMany({
+        where: { waypointId: { in: [source, target] } },
+        select: { waypointId: true, diagramId: true },
+      });
+      const across = linkAcrossDiagrams(ends, appearances);
       if (across) return Response.json({ error: across }, { status: 400 });
     }
     const row = await prisma.edge.update({

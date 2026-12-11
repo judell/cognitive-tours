@@ -59,6 +59,8 @@ type WaypointNodeData = {
   openExternalDiagramId?: string | null;
   /** Just arrived at by Go in a chip's list (Dec 11): a breathing glow for about 4 s. */
   isArrived?: boolean;
+  /** Lives on another diagram and appears on this one (Dec 11); drawn the same. */
+  appearsHere?: boolean;
 };
 
 /** A link from a waypoint here to one on another diagram (Dec 11, diagrams-menu). */
@@ -172,6 +174,7 @@ function WaypointNode({ data, selected }: NodeProps & { data: WaypointNodeData }
       data-last-read={data.isLastRead ? 'true' : undefined}
       data-start-stop={data.isStartStop ? 'true' : undefined}
       data-arrived={data.isArrived ? 'true' : undefined}
+      data-appears-here={data.appearsHere ? 'true' : undefined}
       data-testid={data.isFrame ? 'frame-box' : undefined}
       data-frame-box={data.isFrame ? 'true' : undefined}
       // The Intro's "Step through a tour" step rings this stop.
@@ -503,6 +506,15 @@ interface WaypointGraphProps {
   diagramTree?: { id: string; name: string; depth: number }[];
   /** Told when the menu opens or closes, so the card's Escape yields to it. */
   onDiagramMenuOpenChange?: (open: boolean) => void;
+  /**
+   * Waypoints in `waypoints` that live on another diagram and appear on this
+   * one (Dec 11, waypoint-on-several-diagrams), at their appearance's
+   * position. Drawn like any waypoint; a batch delete removes them from this
+   * diagram instead of deleting them.
+   */
+  appearingIds?: Set<string>;
+  /** The selection bar's Show on…: show these waypoints on that diagram too. */
+  onShowOn?: (ids: string[], diagramId: string) => void;
 }
 
 // Roughly a waypoint node's size on screen at zoom 1 (nodes are max-w-[180px]),
@@ -514,6 +526,7 @@ const NEW_NODE_MARGIN = 16;
 const NO_DIAGRAM_TREE: { id: string; name: string; depth: number }[] = [];
 const NO_EXTERNALS = new Map<string, ExternalLinkGroup[]>();
 const NO_TOURS: Tour[] = [];
+const NO_IDS = new Set<string>();
 
 // The round white buttons above the bottom-left stack (New waypoint, Tours).
 const STACK_BUTTON_CLASS =
@@ -572,6 +585,8 @@ function Graph({
   onMakeDiagram,
   diagramTree = NO_DIAGRAM_TREE,
   onDiagramMenuOpenChange,
+  appearingIds = NO_IDS,
+  onShowOn,
 }: WaypointGraphProps) {
   // Several waypoints at once: Shift+drag a box, or ⌘/Ctrl-click to add one
   // (React Flow's defaults). The panel's single selection is always part of
@@ -842,6 +857,7 @@ function Graph({
               onToggleExternal,
               openExternalDiagramId: openExternal?.waypointId === w.id ? openExternal.diagramId : null,
               isArrived: w.id === arrivedId,
+              appearsHere: appearingIds.has(w.id),
             } satisfies WaypointNodeData,
             selected: multiSelected.has(w.id) || w.id === selectedWaypointId,
             measured: measured.get(w.id),
@@ -907,7 +923,7 @@ function Graph({
       }
     }
     return result;
-  }, [waypoints, frameWaypoint, externalLinks, onToggleExternal, openExternal, arrivedId, selectedWaypointId, multiSelected, measured, activeTourWaypointIds, currentStopId, lastReadStopId, highlightStartStop, hiddenNodeIds, searching, currentMatchId, matchIds, isNewWaypoint, justCreatedIds]);
+  }, [waypoints, appearingIds, frameWaypoint, externalLinks, onToggleExternal, openExternal, arrivedId, selectedWaypointId, multiSelected, measured, activeTourWaypointIds, currentStopId, lastReadStopId, highlightStartStop, hiddenNodeIds, searching, currentMatchId, matchIds, isNewWaypoint, justCreatedIds]);
 
   // Closing the dialog clears the app's selection without a click on the
   // canvas, so React Flow never hears that the node was deselected; drop it
@@ -950,14 +966,29 @@ function Graph({
     setMakeDiagramName('');
     setMakeDiagramType('Feature');
   }, []);
+  // Show on… (Dec 11, waypoint-on-several-diagrams): a popover above the
+  // selection bar listing the other diagrams; picking one shows the selected
+  // waypoints there too (the app skips any already on it).
+  const [showOnOpen, setShowOnOpen] = useState(false);
+  const showOnRef = useRef<HTMLSpanElement>(null);
+  const closeShowOn = useCallback(() => setShowOnOpen(false), []);
   const clearBatch = useCallback(() => {
     setMultiSelected(new Set());
     setConfirmingDelete(false);
     closeMakeDiagram();
+    setShowOnOpen(false);
   }, [closeMakeDiagram]);
   useEffect(() => {
     if (batchIds.length < 2) closeMakeDiagram();
   }, [batchIds.length, closeMakeDiagram]);
+  useEffect(() => {
+    if (!showOnOpen) return;
+    const handler = (e: PointerEvent) => {
+      if (showOnRef.current && !showOnRef.current.contains(e.target as globalThis.Node)) closeShowOn();
+    };
+    document.addEventListener('pointerdown', handler, true);
+    return () => document.removeEventListener('pointerdown', handler, true);
+  }, [showOnOpen, closeShowOn]);
   // A click anywhere outside the popover (and its button) cancels it:
   // capture-phase pointerdown, the Tours menu's pattern.
   useEffect(() => {
@@ -978,11 +1009,12 @@ function Graph({
       if (e.key !== 'Escape') return;
       e.stopPropagation();
       if (makeDiagramOpen) closeMakeDiagram();
+      else if (showOnOpen) closeShowOn();
       else clearBatch();
     };
     window.addEventListener('keydown', handler, true);
     return () => window.removeEventListener('keydown', handler, true);
-  }, [batchIds.length, clearBatch, makeDiagramOpen, closeMakeDiagram]);
+  }, [batchIds.length, clearBatch, makeDiagramOpen, closeMakeDiagram, showOnOpen, closeShowOn]);
 
   // Create (or Enter): the door goes at the centre of the selection's
   // bounding box (measured sizes where React Flow has them, else a nominal
@@ -2289,6 +2321,49 @@ function Graph({
                   Make a diagram
                 </button>
               </span>
+              {onShowOn && diagramTree.some(d => d.id !== currentDiagramId) && (
+                <span ref={showOnRef} className="relative">
+                  {showOnOpen && batchIds.length >= 2 && (
+                    <div
+                      role="dialog"
+                      aria-label="Show on"
+                      data-testid="show-on-popover"
+                      className="absolute bottom-full left-1/2 -translate-x-1/2 mb-3 w-56 max-h-72 overflow-y-auto rounded-lg bg-white border border-gray-300 shadow-lg p-1.5 text-sm flex flex-col"
+                    >
+                      <span className="px-2 py-1 text-xs font-medium text-gray-600">Show on</span>
+                      {diagramTree
+                        .filter(d => d.id !== currentDiagramId)
+                        .map(d => (
+                          <button
+                            key={d.id}
+                            type="button"
+                            data-testid="show-on-option"
+                            data-diagram-id={d.id}
+                            title={`Show the selected waypoints on ${d.name}`}
+                            onClick={() => {
+                              const ids = batchIds;
+                              closeShowOn();
+                              onShowOn(ids, d.id);
+                            }}
+                            className="text-left px-2 py-1 rounded hover:bg-gray-100 truncate"
+                          >
+                            {d.name}
+                          </button>
+                        ))}
+                    </div>
+                  )}
+                  <button
+                    type="button"
+                    data-testid="selection-show-on"
+                    aria-haspopup="dialog"
+                    aria-expanded={showOnOpen}
+                    onClick={() => setShowOnOpen(o => !o)}
+                    className="px-3 py-1 border border-blue-300 text-blue-700 rounded hover:bg-blue-50"
+                  >
+                    Show on…
+                  </button>
+                </span>
+              )}
               <button
                 onClick={() => setConfirmingDelete(true)}
                 className="px-3 py-1 border border-red-300 text-red-600 rounded hover:bg-red-50"
@@ -2338,15 +2413,26 @@ function Graph({
             );
           })()}
           {confirmingDelete && batchIds.length >= 2 && (() => {
-            const n = batchIds.length;
-            const idSet = new Set(batchIds);
+            // Waypoints that only appear here are removed from this diagram,
+            // not deleted (Dec 11); the question counts both.
+            const homeIds = batchIds.filter(id => !appearingIds.has(id));
+            const k = batchIds.length - homeIds.length;
+            const n = homeIds.length;
+            const idSet = new Set(homeIds);
             const links = edges.filter(e => idSet.has(e.source) || idSet.has(e.target)).length;
-            const { stops, tours } = countTourStops(batchIds);
-            const parts = [`${n} waypoints`];
+            const { stops, tours } = n > 0 ? countTourStops(homeIds) : { stops: 0, tours: 0 };
+            const parts = [`${n} waypoint${n === 1 ? '' : 's'}`];
             if (links > 0) parts.push(`their ${links} link${links === 1 ? '' : 's'}`);
             if (stops > 0) parts.push(`their ${stops} stop${stops === 1 ? '' : 's'} in ${tours} tour${tours === 1 ? '' : 's'}`);
+            const deleteQuestion =
+              parts.length === 1 ? `Delete ${parts[0]}` : `Delete ${parts.slice(0, -1).join(', ')} and ${parts.at(-1)}`;
+            const removePart = `remove ${k} that live${k === 1 ? 's' : ''} on other diagrams from this one`;
             const question =
-              parts.length === 1 ? `Delete ${parts[0]}?` : `Delete ${parts.slice(0, -1).join(', ')} and ${parts.at(-1)}?`;
+              n === 0
+                ? `Remove ${k} waypoint${k === 1 ? '' : 's'} from this diagram? ${k === 1 ? 'It lives' : 'They live'} on other diagrams and stay there.`
+                : k > 0
+                  ? `${deleteQuestion}, and ${removePart}?`
+                  : `${deleteQuestion}?`;
             return (
               <div className="absolute inset-0 z-20 flex items-center justify-center bg-black/20">
                 <div

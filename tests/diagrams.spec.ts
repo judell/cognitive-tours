@@ -1219,7 +1219,7 @@ test('Make a diagram: three selected waypoints become a child behind a door at t
   await boxSelect(page, [labels.A, labels.B, labels.C]);
   const bar = page.getByTestId('selection-bar');
   await expect(bar).toContainText('3 waypoints selected');
-  await expect(bar.getByRole('button')).toHaveText(['Make a diagram', 'Delete', 'Clear']);
+  await expect(bar.getByRole('button')).toHaveText(['Make a diagram', 'Show on…', 'Delete', 'Clear']);
 
   await bar.getByTestId('selection-make-diagram').click();
   const popover = page.getByTestId('make-diagram-popover');
@@ -1338,4 +1338,171 @@ test('Make a diagram is refused while a selected waypoint is a tour stop here; E
   const pane = (await page.locator('.react-flow__pane').boundingBox())!;
   await page.mouse.click(pane.x + pane.width / 2, pane.y + 40);
   await expect(popover).toHaveCount(0);
+});
+
+// A waypoint on several diagrams (Dec 11, waypoint-on-several-diagrams): an
+// appearance places the same waypoint on another diagram at that diagram's
+// own position. It draws there like a waypoint that lives there; its links to
+// waypoints there are lines, not chips; a drag there saves the appearance,
+// never the home position; the card lists the other diagrams (Also on), adds
+// it elsewhere (Show on another diagram…) and, on an appearance, Remove from
+// this diagram replaces Delete. Deleting it at home removes its appearances;
+// undo brings them back.
+
+type AppearanceData = PositionedData & {
+  appearances?: { waypointId: string; diagramId: string; position: { x: number; y: number } }[];
+  edges: { id: string; source: string; target: string }[];
+};
+const appearanceData = async (request: APIRequestContext) =>
+  (await (await request.get('/api/data')).json()) as AppearanceData;
+
+/**
+ * Two child diagrams (doors on the root): Home holds Visitor, Away holds
+ * Local; Visitor appears on Away, linked to Local there.
+ */
+async function makeAppearance(request: APIRequestContext) {
+  const home = await makeChild(request, { empty: true });
+  const away = await makeChild(request, { empty: true });
+  const suffix = `${Date.now()}-${rand()}`;
+  const visitorId = `w-app-visitor-${suffix}`;
+  const visitorLabel = `Visitor ${suffix.slice(-6)}`;
+  const localId = `w-app-local-${suffix}`;
+  const localLabel = `Local ${suffix.slice(-6)}`;
+  for (const [id, label, diagramId] of [
+    [visitorId, visitorLabel, home.diagramId],
+    [localId, localLabel, away.diagramId],
+  ]) {
+    const res = await request.post('/api/waypoints', {
+      data: { id, label, type: 'Operation', description: `About ${label}.`, diagramId, position: { x: 100, y: 100 } },
+    });
+    expect(res.ok(), await res.text()).toBeTruthy();
+    made.waypoints.push(id);
+  }
+  const appeared = await request.post('/api/appearances', {
+    data: { waypointId: visitorId, diagramId: away.diagramId, position: { x: 400, y: 100 } },
+  });
+  expect(appeared.ok(), await appeared.text()).toBeTruthy();
+  const edgeId = `e-app-${suffix}`;
+  const linked = await request.post('/api/edges', { data: { id: edgeId, source: visitorId, target: localId, label: 'uses' } });
+  expect(linked.ok(), await linked.text()).toBeTruthy();
+  made.edges.push(edgeId);
+  return { home, away, visitorId, visitorLabel, localId, localLabel, edgeId };
+}
+
+/** Open the card's More section unless it is open already (its state is remembered). */
+async function openMore(dialog: import('@playwright/test').Locator) {
+  const more = dialog.getByTestId('section-more');
+  if ((await more.getAttribute('aria-expanded')) !== 'true') await more.click();
+}
+
+test('a waypoint shown on a second diagram draws there with its link as a line, no chip; a drag there saves the appearance, not home; a title edit shows at home; Also on goes home with it selected', async ({ page, request }) => {
+  const { home, away, visitorId, visitorLabel, localLabel, edgeId } = await makeAppearance(request);
+
+  await page.goto(`/?d=${away.diagramId}`);
+  const visitor = node(page, visitorLabel);
+  await expect(visitor).toBeVisible();
+  await expect(visitor.locator('[data-appears-here="true"]')).toHaveCount(1);
+  await expect(node(page, localLabel)).toBeVisible();
+  const line = page.getByTestId(`rf__edge-${edgeId}`);
+  await expect(line).toBeVisible();
+  await expect(line).toContainText('uses');
+  await expect(page.getByTestId('external-chip')).toHaveCount(0);
+
+  // A drag moves the appearance; the home position stays.
+  await mapSettled(page);
+  const from = await centreOf(visitor);
+  await drag(page, from, { x: from.x + 120, y: from.y + 90 });
+  await expect
+    .poll(async () => (await appearanceData(request)).appearances?.find(a => a.waypointId === visitorId && a.diagramId === away.diagramId)?.position)
+    .not.toEqual({ x: 400, y: 100 });
+  const after = await appearanceData(request);
+  expect(after.waypoints.find(w => w.id === visitorId)!.position).toEqual({ x: 100, y: 100 });
+
+  // A title edit here is the waypoint's own: it shows at home too.
+  const dialog = await open(page, visitorLabel);
+  const renamed = `${visitorLabel} renamed`;
+  await dialog.getByTestId('waypoint-label').click();
+  await dialog.getByTestId('label-input').fill(renamed);
+  await page.keyboard.press('Enter');
+  await expect(dialog.getByRole('heading', { name: renamed })).toBeVisible();
+
+  // Also on names its home; a click goes there with it selected, no card.
+  const alsoOn = dialog.getByTestId('also-on');
+  await expect(alsoOn.getByTestId('also-on-item')).toHaveText([home.diagramName]);
+  await expect(alsoOn.getByTestId('also-on-item')).toHaveAttribute('data-diagram-id', home.diagramId);
+  await expect(alsoOn.getByTestId('also-on-item')).toHaveAttribute('title', `Go to ${home.diagramName}`);
+  await alsoOn.getByTestId('also-on-item').click();
+  await expect.poll(() => diagramInUrl(page)).toBe(home.diagramId);
+  await expect(page.locator('.react-flow__node.selected')).toContainText(renamed);
+  await expect(page.locator('[data-appears-here="true"]')).toHaveCount(0);
+  await expect(page.getByTestId('waypoint-dialog')).toHaveCount(0);
+});
+
+test('Remove from this diagram keeps the waypoint at home; Show on another diagram from the card puts it back', async ({ page, request }) => {
+  const { home, away, visitorId, visitorLabel } = await makeAppearance(request);
+
+  await page.goto(`/?d=${away.diagramId}`);
+  let dialog = await open(page, visitorLabel);
+  await openMore(dialog);
+  // On an appearance, Delete is Remove from this diagram.
+  await expect(dialog.getByRole('button', { name: 'Delete', exact: true })).toHaveCount(0);
+  await dialog.getByTestId('remove-appearance').click();
+  await expect(page.getByTestId('waypoint-dialog')).toHaveCount(0);
+  await expect(page.locator('.react-flow__node', { hasText: visitorLabel })).toHaveCount(0);
+  await expect
+    .poll(async () => (await appearanceData(request)).appearances?.some(a => a.waypointId === visitorId) ?? false)
+    .toBe(false);
+  const still = (await appearanceData(request)).waypoints.find(w => w.id === visitorId);
+  expect(still?.diagramId).toBe(home.diagramId);
+
+  // At home: Show on another diagram… lists Away (not Home), and picking it
+  // adds the appearance and stays put.
+  await page.goto(`/?d=${home.diagramId}`);
+  dialog = await open(page, visitorLabel);
+  await openMore(dialog);
+  await expect(dialog.getByTestId('remove-appearance')).toHaveCount(0);
+  await dialog.getByTestId('show-on-diagram').click();
+  const list = dialog.getByTestId('show-on-diagram-list');
+  await expect(list).toBeVisible();
+  await expect(list.locator(`[data-diagram-id="${home.diagramId}"]`)).toHaveCount(0);
+  await list.locator(`[data-testid="show-on-diagram-option"][data-diagram-id="${away.diagramId}"]`).click();
+  await expect(list).toHaveCount(0);
+  await expect
+    .poll(async () => (await appearanceData(request)).appearances?.some(a => a.waypointId === visitorId && a.diagramId === away.diagramId) ?? false)
+    .toBe(true);
+  expect(diagramInUrl(page)).toBe(home.diagramId);
+  await expect(dialog.getByTestId('also-on').getByTestId('also-on-item')).toHaveText([away.diagramName]);
+});
+
+test('deleting a waypoint at home removes its appearance; undo puts back the waypoint, the appearance and its link there', async ({ page, request }) => {
+  const { home, away, visitorId, visitorLabel, edgeId } = await makeAppearance(request);
+
+  await page.goto(`/?d=${home.diagramId}`);
+  const dialog = await open(page, visitorLabel);
+  await openMore(dialog);
+  await dialog.getByRole('button', { name: 'Delete', exact: true }).click();
+  await expect(page.locator('.react-flow__node', { hasText: visitorLabel })).toHaveCount(0);
+  await expect
+    .poll(async () => {
+      const d = await appearanceData(request);
+      return d.waypoints.some(w => w.id === visitorId) || (d.appearances ?? []).some(a => a.waypointId === visitorId);
+    })
+    .toBe(false);
+
+  await page.keyboard.press('ControlOrMeta+z');
+  await expect(node(page, visitorLabel)).toBeVisible();
+  await expect
+    .poll(async () => {
+      const d = await appearanceData(request);
+      return (
+        d.waypoints.some(w => w.id === visitorId) &&
+        (d.appearances ?? []).some(a => a.waypointId === visitorId && a.diagramId === away.diagramId) &&
+        d.edges.some(e => e.id === edgeId)
+      );
+    })
+    .toBe(true);
+
+  await page.goto(`/?d=${away.diagramId}`);
+  await expect(node(page, visitorLabel)).toBeVisible();
+  await expect(page.getByTestId(`rf__edge-${edgeId}`)).toBeVisible();
 });

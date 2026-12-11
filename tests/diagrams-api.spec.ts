@@ -10,6 +10,7 @@ const rand = () => Math.random().toString(36).slice(2, 8);
 type Data = {
   diagrams: { id: string; name: string; createdAt: string }[];
   waypoints: { id: string; label: string; diagramId: string; opensDiagramId: string | null }[];
+  appearances: { waypointId: string; diagramId: string; position: { x: number; y: number } }[];
   edges: { id: string; source: string; target: string }[];
   tours: { id: string; diagramId: string; stops: { waypointId: string }[] }[];
 };
@@ -30,9 +31,14 @@ async function makeWaypoint(request: APIRequestContext, label: string, extra: Re
 
 // Everything a test makes, removed afterwards (diagrams last: a diagram can't
 // go while it still holds a waypoint or tour).
-const made = { diagrams: [] as string[], waypoints: [] as string[], edges: [] as string[], tours: [] as string[] };
+const made = {
+  diagrams: [] as string[], waypoints: [] as string[], edges: [] as string[], tours: [] as string[],
+  appearances: [] as { waypointId: string; diagramId: string }[],
+};
 
 test.afterEach(async ({ request }) => {
+  // Most go with their waypoint or diagram; a 404 here is fine.
+  for (const a of made.appearances.splice(0)) await request.delete(`/api/appearances/${a.waypointId}/${a.diagramId}`);
   for (const id of made.tours.splice(0)) await request.delete(`/api/tours/${id}`);
   for (const id of made.edges.splice(0)) await request.delete(`/api/edges/${id}`);
   for (const id of made.waypoints.splice(0)) await request.delete(`/api/waypoints/${id}`);
@@ -294,5 +300,157 @@ test.describe('diagrams API', () => {
     expect(data.edges.find(e => e.id === edgeId)).toBeTruthy();
     // ...and the link is whole again once the other end follows.
     expect((await request.put(`/api/waypoints/${b.id}`, { data: { diagramId: other.id } })).status()).toBe(200);
+  });
+
+  // A waypoint may appear on several diagrams (Dec 11,
+  // waypoint-on-several-diagrams): one home, and appearances elsewhere, each
+  // at that diagram's own position. It counts as on each of them.
+  async function makeAppearance(request: APIRequestContext, waypointId: string, diagramId: string, position = { x: 100, y: 200 }) {
+    const res = await request.post('/api/appearances', { data: { waypointId, diagramId, position } });
+    if (res.status() === 201) made.appearances.push({ waypointId, diagramId });
+    return res;
+  }
+
+  test('an appearance is created, listed, moved and removed; the waypoint stays at home', async ({ request }) => {
+    const other = await makeDiagram(request);
+    const w = await makeWaypoint(request, 'Appears');
+    made.waypoints.push(w.id);
+
+    const created = await makeAppearance(request, w.id, other.id, { x: 10, y: 20 });
+    expect(created.status(), await created.text()).toBe(201);
+    expect(await created.json()).toEqual({ waypointId: w.id, diagramId: other.id, position: { x: 10, y: 20 } });
+    let data = await getData(request);
+    expect(data.appearances).toContainEqual({ waypointId: w.id, diagramId: other.id, position: { x: 10, y: 20 } });
+
+    const moved = await request.put(`/api/appearances/${w.id}/${other.id}`, { data: { position: { x: 30, y: 40 } } });
+    expect(moved.status()).toBe(200);
+    expect((await moved.json()).position).toEqual({ x: 30, y: 40 });
+    data = await getData(request);
+    expect(data.appearances.find(a => a.waypointId === w.id)?.position).toEqual({ x: 30, y: 40 });
+    // The home position is untouched.
+    const home = (data.waypoints as unknown as { id: string; position: { x: number; y: number } }[]).find(x => x.id === w.id);
+    expect(home?.position).toEqual({ x: 20000, y: -20000 });
+    expect((await request.put(`/api/appearances/${w.id}/${other.id}`, { data: { position: { x: 'a' } } })).status()).toBe(400);
+
+    const removed = await request.delete(`/api/appearances/${w.id}/${other.id}`);
+    expect(removed.status()).toBe(200);
+    data = await getData(request);
+    expect(data.appearances.some(a => a.waypointId === w.id)).toBe(false);
+    expect(data.waypoints.find(x => x.id === w.id)?.diagramId).toBe('d-map');
+  });
+
+  test('an appearance is refused for an unknown waypoint or diagram, at home, where it is the door, twice, or without a position', async ({ request }) => {
+    const other = await makeDiagram(request);
+    const below = await makeDiagram(request);
+    const w = await makeWaypoint(request, 'Refused appearances', { opensDiagramId: below.id });
+    made.waypoints.push(w.id);
+
+    expect((await makeAppearance(request, `w-nope-${rand()}`, other.id)).status()).toBe(400);
+    expect((await makeAppearance(request, w.id, `d-nope-${rand()}`)).status()).toBe(400);
+    const atHome = await makeAppearance(request, w.id, 'd-map');
+    expect(atHome.status()).toBe(400);
+    expect((await atHome.json()).error).toBeTruthy();
+    expect((await makeAppearance(request, w.id, below.id)).status()).toBe(400);
+    expect((await request.post('/api/appearances', { data: { waypointId: w.id, diagramId: other.id } })).status()).toBe(400);
+    expect((await makeAppearance(request, w.id, other.id)).status()).toBe(201);
+    const twice = await makeAppearance(request, w.id, other.id);
+    expect(twice.status()).toBe(400);
+    expect((await twice.json()).error).toMatch(/already appears/);
+  });
+
+  test('PUT and DELETE of an appearance that does not exist are 404', async ({ request }) => {
+    const other = await makeDiagram(request);
+    const w = await makeWaypoint(request, 'Never appears');
+    made.waypoints.push(w.id);
+    expect((await request.put(`/api/appearances/${w.id}/${other.id}`, { data: { position: { x: 1, y: 2 } } })).status()).toBe(404);
+    expect((await request.delete(`/api/appearances/${w.id}/${other.id}`)).status()).toBe(404);
+  });
+
+  test('a link to a waypoint appearing on the diagram is accepted, and refused without the appearance', async ({ request }) => {
+    const other = await makeDiagram(request);
+    const local = await makeWaypoint(request, 'Local', { diagramId: other.id });
+    const visitor = await makeWaypoint(request, 'Visitor');
+    const third = await makeWaypoint(request, 'Third', { diagramId: other.id });
+    made.waypoints.push(local.id, visitor.id, third.id);
+
+    const before = await request.post('/api/edges', { data: { id: `e-test-${rand()}`, source: visitor.id, target: local.id } });
+    expect(before.status()).toBe(400);
+
+    expect((await makeAppearance(request, visitor.id, other.id)).status()).toBe(201);
+    const edgeId = `e-test-${rand()}`;
+    const ok = await request.post('/api/edges', { data: { id: edgeId, source: visitor.id, target: local.id, label: 'uses' } });
+    expect(ok.status(), await ok.text()).toBe(200);
+    made.edges.push(edgeId);
+    // Reconnect onto another waypoint of that diagram, and Reverse: accepted.
+    expect((await request.put(`/api/edges/${edgeId}`, { data: { target: third.id } })).status()).toBe(200);
+    expect((await request.put(`/api/edges/${edgeId}`, { data: { source: third.id, target: visitor.id } })).status()).toBe(200);
+  });
+
+  test('a tour stop may be a waypoint appearing on the tour\'s diagram', async ({ request }) => {
+    const other = await makeDiagram(request);
+    const local = await makeWaypoint(request, 'Local stop', { diagramId: other.id });
+    const visitor = await makeWaypoint(request, 'Visiting stop');
+    made.waypoints.push(local.id, visitor.id);
+
+    const stops = [{ waypointId: local.id }, { waypointId: visitor.id }];
+    const refused = await request.post('/api/tours', { data: { id: `t-test-${rand()}`, name: 'Visit', description: '', diagramId: other.id, stops } });
+    expect(refused.status()).toBe(400);
+    expect((await refused.json()).error).toMatch(/Stop 2 \(Visiting stop\)/);
+
+    expect((await makeAppearance(request, visitor.id, other.id)).status()).toBe(201);
+    const tourId = `t-test-${rand()}`;
+    const created = await request.post('/api/tours', { data: { id: tourId, name: 'Visit', description: '', diagramId: other.id, stops } });
+    expect(created.status(), await created.text()).toBe(200);
+    made.tours.push(tourId);
+    const put = await request.put(`/api/tours/${tourId}`, { data: { stops: [...stops].reverse() } });
+    expect(put.status(), await put.text()).toBe(200);
+  });
+
+  test('deleting a waypoint deletes its appearances', async ({ request }) => {
+    const one = await makeDiagram(request);
+    const two = await makeDiagram(request);
+    const w = await makeWaypoint(request, 'Deleted with appearances');
+    expect((await makeAppearance(request, w.id, one.id)).status()).toBe(201);
+    expect((await makeAppearance(request, w.id, two.id)).status()).toBe(201);
+    expect((await getData(request)).appearances.filter(a => a.waypointId === w.id)).toHaveLength(2);
+
+    expect((await request.delete(`/api/waypoints/${w.id}`)).status()).toBe(200);
+    expect((await getData(request)).appearances.some(a => a.waypointId === w.id)).toBe(false);
+  });
+
+  test('a waypoint moved home to, or made the door of, a diagram it appears on loses that appearance', async ({ request }) => {
+    const one = await makeDiagram(request);
+    const two = await makeDiagram(request);
+    const w = await makeWaypoint(request, 'Moves onto its appearance');
+    made.waypoints.push(w.id);
+    expect((await makeAppearance(request, w.id, one.id)).status()).toBe(201);
+    expect((await makeAppearance(request, w.id, two.id)).status()).toBe(201);
+
+    expect((await request.put(`/api/waypoints/${w.id}`, { data: { diagramId: one.id } })).status()).toBe(200);
+    let mine = (await getData(request)).appearances.filter(a => a.waypointId === w.id).map(a => a.diagramId);
+    expect(mine).toEqual([two.id]);
+
+    expect((await request.put(`/api/waypoints/${w.id}`, { data: { opensDiagramId: two.id } })).status()).toBe(200);
+    mine = (await getData(request)).appearances.filter(a => a.waypointId === w.id).map(a => a.diagramId);
+    expect(mine).toEqual([]);
+  });
+
+  test('deleting a diagram deletes the appearances on it; its home waypoints still block the delete', async ({ request }) => {
+    const other = await makeDiagram(request);
+    const visitor = await makeWaypoint(request, 'Visits a diagram that goes');
+    made.waypoints.push(visitor.id);
+    expect((await makeAppearance(request, visitor.id, other.id)).status()).toBe(201);
+
+    // An appearance alone doesn't hold the diagram.
+    expect((await request.delete(`/api/diagrams/${other.id}`)).status()).toBe(200);
+    made.diagrams.splice(made.diagrams.indexOf(other.id), 1);
+    const data = await getData(request);
+    expect(data.appearances.some(a => a.diagramId === other.id)).toBe(false);
+    expect(data.waypoints.find(w => w.id === visitor.id)?.diagramId).toBe('d-map');
+
+    const held = await makeDiagram(request);
+    const resident = await makeWaypoint(request, 'Lives there', { diagramId: held.id });
+    made.waypoints.push(resident.id);
+    expect((await request.delete(`/api/diagrams/${held.id}`)).status()).toBe(400);
   });
 });

@@ -2,7 +2,7 @@
 
 import { useState, useCallback, useEffect, useMemo, useRef } from 'react';
 import { createPortal } from 'react-dom';
-import type { Waypoint, WaypointEdge, Tour, TourStop, FilterState, Diagram, WaypointType } from '@/app/lib/types';
+import type { Appearance, Waypoint, WaypointEdge, Tour, TourStop, FilterState, Diagram, WaypointType } from '@/app/lib/types';
 import { WAYPOINT_TYPES } from '@/app/lib/types';
 import WaypointGraph, { type Arrival, type ExternalLinkGroup, type ExternalVia, type LinkEnds, type LinkEndsChange } from './WaypointGraph';
 import WaypointDetail, { type PanelEditGuard } from './WaypointDetail';
@@ -51,6 +51,8 @@ type UndoEntry =
       edges: WaypointEdge[];
       // The stop's old position in each tour it was in, with its narrative.
       stops: { tourId: string; tourName: string; index: number; stop: TourStop }[];
+      // Its appearances on other diagrams (Dec 11), deleted with it on the server.
+      appearances: Appearance[];
       saved: Promise<boolean>;
     }
   // A batch delete (the selection bar): one entry, undone as one.
@@ -60,6 +62,10 @@ type UndoEntry =
       waypoints: Waypoint[];
       edges: WaypointEdge[];
       stops: { tourId: string; tourName: string; index: number; stop: TourStop }[];
+      // The deleted waypoints' appearances, and the appearances on the diagram
+      // shown that the batch removed (waypoints appearing there, not deleted).
+      appearances: Appearance[];
+      removedAppearances: Appearance[];
       saved: Promise<boolean>;
     }
   | { kind: 'edge'; key: number; edge: WaypointEdge; from: string; to: string; saved: Promise<boolean> };
@@ -68,7 +74,13 @@ const UNDO_LIMIT = 20;
 const UNDO_TOAST_MS = 10_000;
 
 function undoMessage(entry: UndoEntry): string {
-  if (entry.kind === 'waypoints') return `Deleted ${entry.waypoints.length} waypoints.`;
+  if (entry.kind === 'waypoints') {
+    const n = entry.waypoints.length;
+    const k = entry.removedAppearances.length;
+    if (n === 0) return `Removed ${k} waypoint${k === 1 ? '' : 's'} from this diagram.`;
+    const deleted = `Deleted ${n} waypoint${n === 1 ? '' : 's'}`;
+    return k > 0 ? `${deleted}, removed ${k} from this diagram.` : `${deleted}.`;
+  }
   return entry.kind === 'waypoint'
     ? `Deleted ${entry.waypoint.label}.`
     : `Deleted link ${entry.from} → ${entry.to}.`;
@@ -98,6 +110,24 @@ interface BulkDataResponse {
   tours: Tour[];
   // Since Dec 10 (diagrams-schema-and-api); a server on the old code sends none.
   diagrams?: Diagram[];
+  // Since Dec 11 (waypoint-on-several-diagrams); likewise.
+  appearances?: Appearance[];
+}
+
+const appearancePath = (a: { waypointId: string; diagramId: string }) =>
+  `/api/appearances/${encodeURIComponent(a.waypointId)}/${encodeURIComponent(a.diagramId)}`;
+const sameAppearance = (a: Appearance, b: { waypointId: string; diagramId: string }) =>
+  a.waypointId === b.waypointId && a.diagramId === b.diagramId;
+// Nominal node size for a diagram not shown (no measurements there).
+const NOMINAL_WIDTH = 180;
+// Where waypoints shown on another diagram go: right of its content, at the
+// content's top; the origin on an empty diagram.
+function spotRightOf(positions: { x: number; y: number }[]): { x: number; y: number } {
+  if (positions.length === 0) return { x: 0, y: 0 };
+  return {
+    x: Math.max(...positions.map(p => p.x + NOMINAL_WIDTH)) + 80,
+    y: Math.min(...positions.map(p => p.y)),
+  };
 }
 
 /** The one diagram every site has, when the server sends none. */
@@ -397,6 +427,9 @@ export default function CognitiveToursApp() {
   const [waypoints, setWaypoints] = useState<Waypoint[]>([]);
   const [edges, setEdges] = useState<WaypointEdge[]>([]);
   const [tours, setTours] = useState<Tour[]>([]);
+  // A waypoint shown on diagrams besides its home (Dec 11,
+  // waypoint-on-several-diagrams), each at that diagram's own position.
+  const [appearances, setAppearances] = useState<Appearance[]>([]);
   // Diagrams (Dec 10, diagram-navigation): the site is a tree of diagrams and
   // the app shows one at a time, `currentDiagramId`. `diagramPathIds` is the
   // breadcrumb, root first: the path descended, or on a reload or deep link
@@ -511,10 +544,31 @@ export default function CognitiveToursApp() {
   // it (a link carries no diagram; one whose ends are on different diagrams
   // is kept in the data and drawn nowhere), and since doors-and-tours-per-
   // diagram its tours: the selector lists only these, and counts the rest.
-  const diagramWaypoints = useMemo(
+  // Since Dec 11 (waypoint-on-several-diagrams) a diagram also draws the
+  // waypoints that appear on it, at their appearance's position: the same
+  // waypoint (same node id), so editing it here edits it everywhere.
+  // `homeWaypoints` are the ones that live here (Export full map, the
+  // tour editor's lists); `appearingIds` the ones that only appear here.
+  const homeWaypoints = useMemo(
     () => waypoints.filter(w => diagramOf(w) === currentDiagramId),
     [waypoints, currentDiagramId],
   );
+  const { diagramWaypoints, appearingIds } = useMemo(() => {
+    const here = new Map<string, { x: number; y: number }>();
+    for (const a of appearances) if (a.diagramId === currentDiagramId) here.set(a.waypointId, a.position);
+    if (here.size === 0) return { diagramWaypoints: homeWaypoints, appearingIds: new Set<string>() };
+    const appearing = waypoints.flatMap(w => {
+      const position = here.get(w.id);
+      // Never at home, nor where it is the frame box (the server refuses both).
+      if (!position || diagramOf(w) === currentDiagramId || w.opensDiagramId === currentDiagramId) return [];
+      return [{ ...w, position }];
+    });
+    return { diagramWaypoints: [...homeWaypoints, ...appearing], appearingIds: new Set(appearing.map(w => w.id)) };
+  }, [waypoints, appearances, homeWaypoints, currentDiagramId]);
+  const appearingIdsRef = useRef(appearingIds);
+  useEffect(() => {
+    appearingIdsRef.current = appearingIds;
+  }, [appearingIds]);
   const diagramTours = useMemo(() => tours.filter(t => diagramOf(t) === currentDiagramId), [tours, currentDiagramId]);
   const otherTourCount = tours.length - diagramTours.length;
   const diagramNameOf = useCallback(
@@ -533,8 +587,8 @@ export default function CognitiveToursApp() {
     const parentId = diagramPathIds[diagramPathIds.length - 2];
     return doors.find(d => diagramOf(d) === parentId) ?? doors[0];
   }, [waypoints, currentDiagramId, diagramPathIds]);
-  // The links drawn: both ends here, or one end here and the other the frame
-  // box. A link with one end here and the other on another diagram is not
+  // The links drawn: both ends here (home or appearing), or one end here and
+  // the other the frame box. A link with one end here and the other on another diagram is not
   // drawn (ADR 009 rule 3, "balance across the boundary", is kept by a chip
   // instead): `externalLinks` groups those, per waypoint here, by the other
   // diagram, and the graph puts one chip per group on the waypoint's bottom
@@ -639,6 +693,7 @@ export default function CognitiveToursApp() {
         setWaypoints(data.waypoints);
         setEdges(data.edges);
         setTours(data.tours);
+        setAppearances(data.appearances ?? []);
         const loadedDiagrams = diagramsOf(data);
         setDiagrams(loadedDiagrams);
         // The diagram in the URL (?d=<id>), if it exists; else the root, and
@@ -697,6 +752,7 @@ export default function CognitiveToursApp() {
         setWaypoints(data.waypoints);
         setEdges(data.edges);
         setTours(data.tours);
+        setAppearances(data.appearances ?? []);
         const freshDiagrams = diagramsOf(data);
         setDiagrams(freshDiagrams);
         // The diagram shown stays; one deleted elsewhere falls back to the root.
@@ -719,7 +775,7 @@ export default function CognitiveToursApp() {
           e.kind === 'waypoint'
             ? !waypointIds.has(e.waypoint.id)
             : e.kind === 'waypoints'
-              ? !e.waypoints.some(w => waypointIds.has(w.id))
+              ? e.waypoints.length === 0 || !e.waypoints.some(w => waypointIds.has(w.id))
               : !edgeIds.has(e.edge.id),
         );
       } catch {
@@ -1077,6 +1133,16 @@ export default function CognitiveToursApp() {
   const makeDiagramFromSelection = useCallback(
     async (ids: string[], name: string, type: WaypointType, at: { x: number; y: number }) => {
       const idSet = new Set(ids);
+      // A waypoint that only appears here lives elsewhere: moving it would
+      // take it from its home (Dec 11, waypoint-on-several-diagrams).
+      const visitor = ids.find(id => appearingIds.has(id));
+      if (visitor) {
+        const w = waypoints.find(x => x.id === visitor);
+        const home = w ? diagramNameOf(diagramOf(w)) ?? diagramOf(w) : '';
+        setErrorMessage(`${w?.label ?? visitor} lives on ${home}. Remove it from this diagram first.`);
+        clearErrorAfterDelay();
+        return;
+      }
       for (const t of tours.filter(t => diagramOf(t) === currentDiagramId)) {
         const i = t.stops.findIndex(s => idSet.has(s.waypointId));
         if (i >= 0) {
@@ -1130,7 +1196,7 @@ export default function CognitiveToursApp() {
       }
       descendThroughRef.current(doorId);
     },
-    [tours, currentDiagramId, waypoints, createDiagram, createWaypoint, clearErrorAfterDelay],
+    [tours, currentDiagramId, waypoints, appearingIds, diagramNameOf, createDiagram, createWaypoint, clearErrorAfterDelay],
   );
 
   // T019
@@ -1167,9 +1233,13 @@ export default function CognitiveToursApp() {
         .filter(t => t.stops.some(s => s.waypointId === id))
         .map(t => ({ ...t, stops: t.stops.filter(s => s.waypointId !== id) }));
       const deleted = waypoints.find(w => w.id === id);
+      // The server deletes its appearances with it; so does the client.
+      const appearanceSnapshot = appearances;
+      const removedAppearances = appearances.filter(a => a.waypointId === id);
       const undoKey = ++undoKeyRef.current;
 
       setWaypoints(prev => prev.filter(w => w.id !== id));
+      if (removedAppearances.length > 0) setAppearances(prev => prev.filter(a => a.waypointId !== id));
       setEdges(prev => prev.filter(e => e.source !== id && e.target !== id));
       setTours(prev =>
         prev.map(t =>
@@ -1201,6 +1271,7 @@ export default function CognitiveToursApp() {
           setWaypoints(waypointSnapshot);
           setEdges(edgeSnapshot);
           setTours(tourSnapshot);
+          setAppearances(appearanceSnapshot);
           dropUndo(undoKey);
           setErrorMessage('Failed to delete waypoint.');
           clearErrorAfterDelay();
@@ -1215,11 +1286,12 @@ export default function CognitiveToursApp() {
           waypoint: deleted,
           edges: removedEdges,
           stops: stopsOf(tours, new Set([id])),
+          appearances: removedAppearances,
           saved,
         });
       }
     },
-    [waypoints, edges, tours, selectedWaypointId, clearErrorAfterDelay, pushUndo, dropUndo],
+    [waypoints, edges, tours, appearances, selectedWaypointId, clearErrorAfterDelay, pushUndo, dropUndo],
   );
 
   // Batch delete (the selection bar): the selected waypoints, every link
@@ -1228,10 +1300,17 @@ export default function CognitiveToursApp() {
   // tour is on (the one last opened) is among them, the tour ends.
   const stepStopWaypointId = activeTour?.stops[activeTourStep]?.waypointId ?? null;
   const deleteWaypoints = useCallback(
-    (ids: string[]) => {
-      const idSet = new Set(ids);
+    (allIds: string[]) => {
+      // Waypoints that only appear on the diagram shown leave it (their
+      // appearance is removed); the rest are deleted (Dec 11).
+      const diagramId = currentDiagramId;
+      const leaving = allIds.filter(id => appearingIds.has(id));
+      const removedAppearances = appearances.filter(a => a.diagramId === diagramId && leaving.includes(a.waypointId));
+      const idSet = new Set(allIds.filter(id => !appearingIds.has(id)));
       const deleted = waypoints.filter(w => idSet.has(w.id));
-      if (deleted.length === 0) return;
+      if (deleted.length === 0 && removedAppearances.length === 0) return;
+      const appearanceSnapshot = appearances;
+      const deletedAppearances = appearances.filter(a => idSet.has(a.waypointId));
       const waypointSnapshot = waypoints;
       const edgeSnapshot = edges;
       const tourSnapshot = tours;
@@ -1243,6 +1322,9 @@ export default function CognitiveToursApp() {
       const undoKey = ++undoKeyRef.current;
 
       setWaypoints(prev => prev.filter(w => !idSet.has(w.id)));
+      setAppearances(prev =>
+        prev.filter(a => !idSet.has(a.waypointId) && !removedAppearances.some(r => sameAppearance(r, a))),
+      );
       setEdges(prev => prev.filter(e => !idSet.has(e.source) && !idSet.has(e.target)));
       setTours(prev =>
         prev.map(t =>
@@ -1251,14 +1333,16 @@ export default function CognitiveToursApp() {
             : t,
         ),
       );
-      setSelectedWaypointId(prev => (prev && idSet.has(prev) ? null : prev));
-      if (selectedWaypointId && idSet.has(selectedWaypointId)) setDialogOpen(false);
+      const gone = (id: string) => idSet.has(id) || leaving.includes(id);
+      setSelectedWaypointId(prev => (prev && gone(prev) ? null : prev));
+      if (selectedWaypointId && gone(selectedWaypointId)) setDialogOpen(false);
       setLastReadStopId(prev => (prev && idSet.has(prev) ? null : prev));
       if (stepStopWaypointId && idSet.has(stepStopWaypointId)) setActiveTourId(null);
 
       const saved = (async () => {
         try {
           await Promise.all(deleted.map(w => apiFetch(`/api/waypoints/${w.id}`, { method: 'DELETE' })));
+          await Promise.all(removedAppearances.map(a => apiFetch(appearancePath(a), { method: 'DELETE' })));
           await Promise.all(removedEdges.map(e => apiFetch(`/api/edges/${e.id}`, { method: 'DELETE' })));
           await Promise.all(
             modifiedTours.map(t =>
@@ -1274,6 +1358,7 @@ export default function CognitiveToursApp() {
           setWaypoints(waypointSnapshot);
           setEdges(edgeSnapshot);
           setTours(tourSnapshot);
+          setAppearances(appearanceSnapshot);
           dropUndo(undoKey);
           setErrorMessage('Failed to delete waypoints.');
           clearErrorAfterDelay();
@@ -1281,9 +1366,18 @@ export default function CognitiveToursApp() {
         }
       })();
 
-      pushUndo({ kind: 'waypoints', key: undoKey, waypoints: deleted, edges: removedEdges, stops, saved });
+      pushUndo({
+        kind: 'waypoints',
+        key: undoKey,
+        waypoints: deleted,
+        edges: removedEdges,
+        stops,
+        appearances: deletedAppearances,
+        removedAppearances,
+        saved,
+      });
     },
-    [waypoints, edges, tours, stepStopWaypointId, selectedWaypointId, clearErrorAfterDelay, pushUndo, dropUndo],
+    [waypoints, edges, tours, appearances, appearingIds, currentDiagramId, stepStopWaypointId, selectedWaypointId, clearErrorAfterDelay, pushUndo, dropUndo],
   );
 
   // Why a link can't have these ends: a self-loop, or a second link between
@@ -1465,9 +1559,14 @@ export default function CognitiveToursApp() {
           ),
         );
 
+      // Its appearances, on diagrams that still exist.
+      const appearancesBack = entry.appearances.filter(a => diagrams.some(d => d.id === a.diagramId));
+      if (appearancesBack.length < entry.appearances.length) problems.push('its place on a diagram that is gone');
+
       markWaypointsSeen([waypoint.id]); // not new to you: you made it, or saw it before
       markStopsSeen(tourStops.map(ts => stopKey(ts.tourId, waypoint.id)));
       setWaypoints(prev => [...prev, waypoint]);
+      setAppearances(prev => [...prev.filter(a => !appearancesBack.some(b => sameAppearance(a, b))), ...appearancesBack]);
       setEdges(prev => [...prev, ...linksBack]);
       setTours(prev =>
         prev.map(t => {
@@ -1487,11 +1586,22 @@ export default function CognitiveToursApp() {
           });
         } catch {
           setWaypoints(prev => prev.filter(w => w.id !== waypoint.id));
+          setAppearances(prev => prev.filter(a => a.waypointId !== waypoint.id));
           setEdges(prev => prev.filter(e => !linksBack.some(l => l.id === e.id)));
           removeStopFrom(tourStops.map(ts => ts.tourId));
           setErrorMessage(`Couldn't undo: ${waypoint.label} wasn't restored.`);
           clearErrorAfterDelay();
           return;
+        }
+
+        // Appearances before links: a link may need its end on the diagram.
+        const appearanceResults = await Promise.allSettled(
+          appearancesBack.map(a => apiFetch('/api/appearances', { method: 'POST', headers: JSON_HEADERS, body: JSON.stringify(a) })),
+        );
+        const appearancesFailed = appearancesBack.filter((_, i) => appearanceResults[i].status === 'rejected');
+        if (appearancesFailed.length > 0) {
+          setAppearances(prev => prev.filter(a => !appearancesFailed.some(f => sameAppearance(a, f))));
+          problems.push(`${appearancesFailed.length} of its places on other diagrams`);
         }
 
         const linkResults = await Promise.allSettled(
@@ -1526,7 +1636,7 @@ export default function CognitiveToursApp() {
         }
       })();
     },
-    [waypoints, tours, markWaypointsSeen, markStopsSeen, clearErrorAfterDelay],
+    [waypoints, tours, diagrams, markWaypointsSeen, markStopsSeen, clearErrorAfterDelay],
   );
 
   const restoreEdge = useCallback(
@@ -1560,7 +1670,13 @@ export default function CognitiveToursApp() {
   const restoreWaypoints = useCallback(
     (entry: Extract<UndoEntry, { kind: 'waypoints' }>) => {
       const back = entry.waypoints.filter(w => !waypoints.some(x => x.id === w.id));
-      if (back.length === 0) return;
+      // Appearances: those the batch removed from the diagram (their waypoint
+      // still exists), and those of the deleted waypoints; diagrams still there.
+      const appearancesBack = [
+        ...entry.removedAppearances.filter(a => waypoints.some(w => w.id === a.waypointId)),
+        ...entry.appearances.filter(a => back.some(w => w.id === a.waypointId)),
+      ].filter(a => diagrams.some(d => d.id === a.diagramId) && !appearances.some(x => sameAppearance(x, a)));
+      if (back.length === 0 && appearancesBack.length === 0) return;
       const backIds = new Set(back.map(w => w.id));
       const present = new Set([...waypoints.map(w => w.id), ...backIds]);
       const problems: string[] = [];
@@ -1603,6 +1719,7 @@ export default function CognitiveToursApp() {
       markWaypointsSeen([...backIds]);
       markStopsSeen(tourStops.flatMap(ts => ts.stops.filter(s => backIds.has(s.waypointId)).map(s => stopKey(ts.tourId, s.waypointId))));
       setWaypoints(prev => [...prev, ...back]);
+      setAppearances(prev => [...prev, ...appearancesBack]);
       setEdges(prev => [...prev, ...linksBack]);
       setTours(prev =>
         prev.map(t => {
@@ -1623,6 +1740,20 @@ export default function CognitiveToursApp() {
         }
         const linksOk = linksBack.filter(e => !failed.has(e.source) && !failed.has(e.target));
         setEdges(prev => prev.filter(e => !linksBack.includes(e) || linksOk.includes(e)));
+
+        // Appearances before links: a link may need its end on the diagram.
+        const appearancesOk = appearancesBack.filter(a => !failed.has(a.waypointId));
+        const appearanceResults = await Promise.allSettled(
+          appearancesOk.map(a => apiFetch('/api/appearances', { method: 'POST', headers: JSON_HEADERS, body: JSON.stringify(a) })),
+        );
+        const appearancesFailed = appearancesOk.filter((_, i) => appearanceResults[i].status === 'rejected');
+        const appearancesDropped = appearancesBack.filter(a => !appearancesOk.includes(a) || appearancesFailed.includes(a));
+        if (appearancesDropped.length > 0) {
+          setAppearances(prev => prev.filter(a => !appearancesDropped.some(d => sameAppearance(a, d))));
+        }
+        if (appearancesFailed.length > 0) {
+          problems.push(`${appearancesFailed.length} place${appearancesFailed.length === 1 ? '' : 's'} on other diagrams`);
+        }
 
         const linkResults = await Promise.allSettled(
           linksOk.map(e => apiFetch('/api/edges', { method: 'POST', headers: JSON_HEADERS, body: JSON.stringify(e) })),
@@ -1646,12 +1777,16 @@ export default function CognitiveToursApp() {
         }
 
         if (problems.length > 0) {
-          setErrorMessage(`Restored ${back.length - failed.size} of ${back.length} waypoints, but not ${problems.join(', ')}.`);
+          setErrorMessage(
+            back.length > 0
+              ? `Restored ${back.length - failed.size} of ${back.length} waypoints, but not ${problems.join(', ')}.`
+              : `Couldn't put back ${problems.join(', ')}.`,
+          );
           clearErrorAfterDelay();
         }
       })();
     },
-    [waypoints, edges, tours, markWaypointsSeen, markStopsSeen, clearErrorAfterDelay],
+    [waypoints, edges, tours, appearances, diagrams, markWaypointsSeen, markStopsSeen, clearErrorAfterDelay],
   );
 
   // Undo the most recent delete still on the stack (toast button or Ctrl/⌘-Z).
@@ -1860,7 +1995,7 @@ export default function CognitiveToursApp() {
     activeTour &&
     selectedWaypoint &&
     !selectedEdge &&
-    (isFrameSelected || diagramOf(selectedWaypoint) === currentDiagramId)
+    (isFrameSelected || diagramOf(selectedWaypoint) === currentDiagramId || appearingIds.has(selectedWaypoint.id))
       ? selectedStopIndex >= 0
         ? 'remove'
         : 'add'
@@ -1911,16 +2046,25 @@ export default function CognitiveToursApp() {
   }, [focusRequest, hereIds]);
 
   // T020 — debounced per node ID: onNodesChange fires on every drag frame.
+  // A waypoint that only appears on the diagram shown (Dec 11) saves its
+  // appearance's position there; its home position is never touched.
   const onNodePositionChange = useCallback(
     (id: string, position: { x: number; y: number }) => {
-      setWaypoints(prev => prev.map(w => (w.id === id ? { ...w, position } : w)));
-      const existing = positionDebounceMap.current.get(id);
+      const diagramId = currentDiagramIdRef.current;
+      const appearing = appearingIdsRef.current.has(id);
+      if (appearing) {
+        setAppearances(prev => prev.map(a => (a.waypointId === id && a.diagramId === diagramId ? { ...a, position } : a)));
+      } else {
+        setWaypoints(prev => prev.map(w => (w.id === id ? { ...w, position } : w)));
+      }
+      const key = appearing ? `${id}@${diagramId}` : id;
+      const existing = positionDebounceMap.current.get(key);
       if (existing) clearTimeout(existing);
       positionDebounceMap.current.set(
-        id,
+        key,
         setTimeout(() => {
-          positionDebounceMap.current.delete(id);
-          apiFetch(`/api/waypoints/${id}`, {
+          positionDebounceMap.current.delete(key);
+          apiFetch(appearing ? appearancePath({ waypointId: id, diagramId }) : `/api/waypoints/${id}`, {
             method: 'PUT',
             headers: JSON_HEADERS,
             body: JSON.stringify({ position }),
@@ -1933,6 +2077,95 @@ export default function CognitiveToursApp() {
     },
     [clearErrorAfterDelay],
   );
+
+  // Showing waypoints on another diagram (Dec 11, waypoint-on-several-
+  // diagrams): the card's Show on another diagram… and the selection bar's
+  // Show on…. Each waypoint not already on the target (home, an appearance
+  // there, or the door that opens it) gets an appearance; together they keep
+  // their layout here, moved so the group's top-left sits right of the
+  // target's content. The diagram shown stays. Optimistic, rolled back per
+  // waypoint on failure.
+  const onDiagram = useCallback(
+    (w: Waypoint, diagramId: string) =>
+      diagramOf(w) === diagramId ||
+      w.opensDiagramId === diagramId ||
+      appearances.some(a => a.waypointId === w.id && a.diagramId === diagramId),
+    [appearances],
+  );
+  const showOnDiagram = useCallback(
+    (ids: string[], diagramId: string) => {
+      if (!diagrams.some(d => d.id === diagramId)) return;
+      const chosen = ids
+        .map(id => diagramWaypoints.find(w => w.id === id) ?? waypoints.find(w => w.id === id))
+        .filter((w): w is Waypoint => !!w && !onDiagram(w, diagramId));
+      if (chosen.length === 0) return;
+      const content = [
+        ...waypoints.filter(w => diagramOf(w) === diagramId).map(w => w.position),
+        ...appearances.filter(a => a.diagramId === diagramId).map(a => a.position),
+      ];
+      const spot = spotRightOf(content);
+      const minX = Math.min(...chosen.map(w => w.position.x));
+      const minY = Math.min(...chosen.map(w => w.position.y));
+      const added: Appearance[] = chosen.map(w => ({
+        waypointId: w.id,
+        diagramId,
+        position: { x: Math.round(spot.x + w.position.x - minX), y: Math.round(spot.y + w.position.y - minY) },
+      }));
+      setAppearances(prev => [...prev, ...added]);
+      void (async () => {
+        const results = await Promise.allSettled(
+          added.map(a => apiFetch('/api/appearances', { method: 'POST', headers: JSON_HEADERS, body: JSON.stringify(a) })),
+        );
+        const failed = added.filter((_, i) => results[i].status === 'rejected');
+        if (failed.length > 0) {
+          setAppearances(prev => prev.filter(a => !failed.some(f => sameAppearance(a, f))));
+          const name = diagramNameOf(diagramId) ?? diagramId;
+          const labels = failed.map(f => waypoints.find(w => w.id === f.waypointId)?.label ?? f.waypointId);
+          setErrorMessage(`Couldn't show ${labels.join(', ')} on ${name}.`);
+          clearErrorAfterDelay();
+        }
+      })();
+    },
+    [diagrams, diagramWaypoints, waypoints, appearances, onDiagram, diagramNameOf, clearErrorAfterDelay],
+  );
+  // Remove from this diagram (the card, on a waypoint that only appears
+  // here): drops the appearance, never the waypoint, and closes the card.
+  const removeAppearance = useCallback(
+    (waypointId: string) => {
+      const diagramId = currentDiagramId;
+      const original = appearances.find(a => a.waypointId === waypointId && a.diagramId === diagramId);
+      if (!original) return;
+      setAppearances(prev => prev.filter(a => !sameAppearance(a, original)));
+      setDialogOpen(false);
+      setSelectedWaypointId(prev => (prev === waypointId ? null : prev));
+      setLastReadStopId(prev => (prev === waypointId ? null : prev));
+      void (async () => {
+        try {
+          await apiFetch(appearancePath(original), { method: 'DELETE' });
+        } catch {
+          setAppearances(prev => (prev.some(a => sameAppearance(a, original)) ? prev : [...prev, original]));
+          setErrorMessage('Failed to remove it from this diagram.');
+          clearErrorAfterDelay();
+        }
+      })();
+    },
+    [currentDiagramId, appearances, clearErrorAfterDelay],
+  );
+  // The card's Also on row: the other diagrams the open waypoint is on, home
+  // first, then its appearances (never the one shown, nor the one it opens);
+  // and Show on another diagram…'s choices: the diagrams it is not on, in
+  // the Diagrams menu's order.
+  const { alsoOn, showOnCandidates } = useMemo(() => {
+    if (!selectedWaypoint) return { alsoOn: [], showOnCandidates: [] };
+    const w = selectedWaypoint;
+    const named = (id: string) => ({ id, name: diagramNameOf(id) ?? id });
+    const others = [
+      diagramOf(w),
+      ...appearances.filter(a => a.waypointId === w.id).map(a => a.diagramId),
+    ].filter((id, i, all) => id !== currentDiagramId && id !== w.opensDiagramId && all.indexOf(id) === i);
+    const candidates = diagramMenuTree.filter(d => !onDiagram(w, d.id) && d.id !== currentDiagramId);
+    return { alsoOn: others.map(named), showOnCandidates: candidates.map(d => named(d.id)) };
+  }, [selectedWaypoint, appearances, currentDiagramId, diagramMenuTree, diagramNameOf, onDiagram]);
 
   // The position is taken when the form opens, so moving the mouse while
   // filling it in doesn't change where the waypoint lands.
@@ -2086,7 +2319,8 @@ export default function CognitiveToursApp() {
           onCreateTour={createTour}
           onUpdateTour={updateTour}
           onDeleteTour={deleteTour}
-          waypoints={diagramWaypoints}
+          // Home waypoints only: Export full map lists what lives here.
+          waypoints={homeWaypoints}
           frameWaypoint={frameWaypoint}
           diagramName={exportDiagramName}
           isNewStop={isNewStop}
@@ -2198,6 +2432,8 @@ export default function CognitiveToursApp() {
               onTourMenuOpenChange={setTourMenuOpen}
               onCreateDiagram={createDiagramWithDoor}
               onMakeDiagram={makeDiagramFromSelection}
+              appearingIds={appearingIds}
+              onShowOn={showOnDiagram}
               diagramTree={diagramMenuTree}
               onDiagramMenuOpenChange={setDiagramMenuOpen}
             />
@@ -2255,6 +2491,12 @@ export default function CognitiveToursApp() {
                   tourMembership={tourMembership}
                   onAddToTour={addToTour}
                   onRemoveFromTour={removeFromTour}
+                  alsoOn={alsoOn}
+                  onGoToDiagram={diagramId => navigateTo(diagramId, { selectId: selectedWaypoint!.id })}
+                  showOnCandidates={isFrameSelected ? [] : showOnCandidates}
+                  onShowOn={diagramId => showOnDiagram([selectedWaypoint!.id], diagramId)}
+                  appearsHere={!isFrameSelected && appearingIds.has(selectedWaypoint!.id)}
+                  onRemoveAppearance={removeAppearance}
                 />
               )}
             </WaypointDialog>

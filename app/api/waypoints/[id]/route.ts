@@ -18,7 +18,9 @@ export async function PUT(
     // diagrams must exist and a door never opens its own diagram. A move is
     // allowed even if the waypoint has links; a link whose ends are then on
     // different diagrams stays in the data but is drawn on no diagram until
-    // its other end follows.
+    // its other end follows. An appearance on the diagram it moves home to, or
+    // on the diagram it now opens (it is the frame box there), goes (Dec 11):
+    // a waypoint never appears where it already is.
     const diagramData: { diagramId?: string; opensDiagramId?: string | null } = {};
     if (body.diagramId !== undefined || body.opensDiagramId !== undefined) {
       const current = await prisma.waypoint.findUnique({ where: { id } });
@@ -44,7 +46,9 @@ export async function PUT(
       }
     }
 
-    const row = await prisma.waypoint.update({
+    const supersededOn = [diagramData.diagramId, diagramData.opensDiagramId]
+      .filter((d): d is string => typeof d === 'string' && d !== '');
+    const update = prisma.waypoint.update({
       where: { id },
       data: {
         ...(body.label !== undefined && { label: body.label }),
@@ -56,6 +60,12 @@ export async function PUT(
         ...diagramData,
       },
     });
+    const row = supersededOn.length === 0
+      ? await update
+      : (await prisma.$transaction([
+          update,
+          prisma.appearance.deleteMany({ where: { waypointId: id, diagramId: { in: supersededOn } } }),
+        ]))[0];
     return Response.json(toWaypoint(row));
   } catch (err) {
     if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2025') {
@@ -73,7 +83,12 @@ export async function DELETE(
   if (denied) return denied;
   const { id } = await params;
   try {
-    await prisma.waypoint.delete({ where: { id } });
+    // Its appearances go with it (Dec 11); its links and tour stops stay in
+    // the data, as before (undo restores the waypoint with the same id).
+    await prisma.$transaction([
+      prisma.waypoint.delete({ where: { id } }),
+      prisma.appearance.deleteMany({ where: { waypointId: id } }),
+    ]);
     return Response.json({ id });
   } catch (err) {
     if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2025') {

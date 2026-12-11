@@ -13,15 +13,19 @@ export async function POST(request: Request) {
     }
     const style = edgeStyleData(body);
     if ('error' in style) return Response.json({ error: style.error }, { status: 400 });
-    // A link belongs where its ends are: both on one diagram, or one end the
-    // door that opens the other's diagram (linkAcrossDiagrams). An end that
+    // A link belongs where its ends are: both on one diagram, by home,
+    // appearance or as its door (linkAcrossDiagrams). An end that
     // doesn't exist yet is let through, as before; undo restores waypoints
     // first and the map never shows a link without both ends.
     const ends = await prisma.waypoint.findMany({
       where: { id: { in: [body.source, body.target] } },
       select: { id: true, diagramId: true, opensDiagramId: true },
     });
-    const across = linkAcrossDiagrams(ends);
+    const appearances = await prisma.appearance.findMany({
+      where: { waypointId: { in: [body.source, body.target] } },
+      select: { waypointId: true, diagramId: true },
+    });
+    const across = linkAcrossDiagrams(ends, appearances);
     if (across) return Response.json({ error: across }, { status: 400 });
     const row = await prisma.edge.create({
       data: {

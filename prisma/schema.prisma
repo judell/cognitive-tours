@@ -30,6 +30,20 @@ model Waypoint {
   opensDiagramId String?
 }
 
+// The same waypoint placed on another diagram (Dec 11): a waypoint has one
+// home (Waypoint.diagramId, posX/posY) and any number of appearances, each on
+// another diagram at that diagram's own position. Never on its home diagram,
+// nor on the diagram it opens (it is the frame box there). Deleted with its
+// waypoint, and with its diagram.
+model Appearance {
+  waypointId String
+  diagramId  String
+  posX       Float
+  posY       Float
+
+  @@id([waypointId, diagramId])
+}
+
 model Edge {
   id           String  @id
   source       String

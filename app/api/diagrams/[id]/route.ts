@@ -28,9 +28,10 @@ export async function PUT(
 }
 
 /**
- * Deletes an empty diagram. d-map, and a diagram that still holds waypoints
- * or tours, are refused (400): move or delete what is on it first. Every door
- * that opened the deleted diagram stops being a door.
+ * Deletes an empty diagram. d-map, and a diagram that is still home to
+ * waypoints or holds tours, are refused (400): move or delete what is on it
+ * first. Every door that opened the deleted diagram stops being a door, and
+ * every appearance on it goes (Dec 11): those waypoints stay at home.
  */
 export async function DELETE(
   request: Request,
@@ -57,6 +58,7 @@ export async function DELETE(
     }
     await prisma.$transaction([
       prisma.waypoint.updateMany({ where: { opensDiagramId: id }, data: { opensDiagramId: null } }),
+      prisma.appearance.deleteMany({ where: { diagramId: id } }),
       prisma.diagram.delete({ where: { id } }),
     ]);
     return Response.json({ id });

@@ -1919,6 +1919,86 @@ create yourself repair your own cognitive debt. AI is a scaffold, not a substitu
   Escape closes it) ✅
 
 
+- **The card's buttons are top-level on a minimal map** (Dec 11, 
+  `card-buttons-top-level`, `05db4ca`; `WaypointDetail.tsx`). Jon, on the 
+  card's opened More (Linked artifact, Copy path, the two "Set your…" 
+  prompts): "get rid of this and keep the buttons top-level". Under 
+  `MINIMAL_MAP` the card has no **More** expander and no Linked artifact 
+  block; **Add to tour** / **Remove from tour** (during a tour), then 
+  **Edit** and **Delete**, sit directly under the Description 
+  (`actionButtons`). The file path is still in the data and editable in 
+  the Edit form. With the setting off the card is unchanged, so the suite, 
+  which reaches Edit, Delete and the file links through More, is too. No 
+  test of the on-state (the suite's `.env.test` can't set it) ✅
+
+- **A waypoint can appear on several diagrams** (Dec 11, 
+  `waypoint-on-several-diagrams`; ADR 009 rule 6; `prisma/schema.prisma`, 
+  migration `20261211120000_add_appearances`, `app/lib/types.ts`, 
+  `db-mappers.ts`, `app/api/appearances/` new, the data, edges, tours, 
+  waypoints and diagrams routes, the nightly reset, the seed and restore 
+  scripts, `CognitiveToursApp.tsx`, `WaypointGraph.tsx`, 
+  `WaypointDetail.tsx`). Jon, on an 11-box "Models and their uses" whose 
+  operations' other links were chips: "the cross-diagram links are clever 
+  but context-lossy, we need to be able to have the same waypoint seem to 
+  exist natively in several diagrams if needed." **Data:** a new 
+  `Appearance` table (`waypointId`, `diagramId`, `posX`, `posY`, key the 
+  pair; no foreign keys, like the rest of the schema). A waypoint keeps its 
+  home (`diagramId`, position); an appearance puts the *same* waypoint on 
+  another diagram at that diagram's own position. Never on its home, nor 
+  on the diagram it opens (it is the frame box there). **API:** 
+  `/api/data` adds `appearances: [{waypointId, diagramId, position}]`; 
+  `POST /api/appearances {waypointId, diagramId, position}` → 201 (400 for 
+  an unknown waypoint or diagram, the home, the diagram it opens, one 
+  already there, or a bad position); `PUT` and `DELETE 
+  /api/appearances/<waypointId>/<diagramId>` (404 if none); all 
+  passcode-checked. Deleting a waypoint deletes its appearances; moving it 
+  home to, or making it the door of, a diagram it appears on drops that 
+  appearance; deleting a diagram (still refused while home waypoints or 
+  tours remain) drops the appearances on it. **One definition of "on a 
+  diagram"**: it lives there, appears there, or opens it 
+  (`diagramsOn` in `db-mappers.ts`). Links may join two waypoints that 
+  share a diagram (`linkAcrossDiagrams`), a stop may be any waypoint on the 
+  tour's diagram (`stopOffDiagram`), and a diagram draws every link with 
+  both ends on it; chips remain only for links whose other end is on 
+  neither side (named after its home diagram; the door exception 
+  unchanged). **On the map** an appearing waypoint draws exactly like one 
+  that lives there (`data-appears-here="true"`, no visual mark); filters, 
+  search, batch selection, make-room and tours include it; a drag saves 
+  the appearance's position (`PUT /api/appearances/…`), never the home 
+  one. **The card:** an **Also on** row under the title (`also-on`, 
+  `also-on-item` buttons) lists its other diagrams, home first, each going 
+  there with it selected; **Show on another diagram…** (`show-on-diagram`, 
+  with the other action buttons: top-level on a minimal map, under More 
+  otherwise) lists the diagrams it is not on and adds it to one, placed 
+  right of that diagram's content; on an appearance **Delete** becomes 
+  **Remove from this diagram** (`remove-appearance`), which drops the 
+  appearance only (not undoable). **The selection bar** gets **Show on…** 
+  (`selection-show-on`, a `show-on-popover` of the other diagrams) for 
+  every selected waypoint not already there, keeping their relative 
+  layout. **Make a diagram** refuses a selection holding an appearance 
+  ("<label> lives on <home>. Remove it from this diagram first."); 
+  **batch delete** deletes the home waypoints and removes the appearing 
+  ones from this diagram, and says so; deleting at home and undo 
+  (single or batch) put back the waypoint, then its appearances, then its 
+  links and stops. Backups, `seed-from-backup.ts`, the restore script and 
+  the demo's hourly reset carry `appearances ?? []`, so older backups load 
+  unchanged (a site must have the migration before it can be restored from 
+  the new SQL). **Owner's step before the next release to `stable`:** run 
+  the new migration on every Turso database per "Applying a schema 
+  migration to production"; it only adds a table, so `stable` sites on the 
+  old code keep working meanwhile. Locally it was applied to dev.db with 
+  `prisma migrate deploy`. **Known limits:** Edit tour (TourBar, sites 
+  with the header) is given only the diagram's home waypoints, so its stop 
+  picker doesn't offer appearing ones and an appearing stop shows by its 
+  id there and in Export tour (TourBar needs a separate list of possible 
+  stops); removing an appearance leaves its links and stops alone. Export 
+  full map lists home waypoints only. Covered by 
+  `tests/diagrams-api.spec.ts` (the routes and their refusals, links and 
+  stops through an appearance, the cascades) and `tests/diagrams.spec.ts` 
+  (drawn with a real line and no chip, a drag leaves home alone, a title 
+  edit shows at home, Also on travels, Remove from this diagram, Show on 
+  from the card, delete and undo) ✅
+
 ### What is NOT yet built
 - File content preview in detail panel
 - AI-guided waypoint creation
@@ -2581,7 +2661,7 @@ app/
   components/
     CognitiveToursApp.tsx — root state, all mutation handlers, Tour Controls panel
     WaypointGraph.tsx  — React Flow canvas (the map), with the breadcrumb/tour-title row above it and the bottom-left stack (New waypoint, the Diagrams menu, the Tours menu, React Flow's controls, Aa)
-    WaypointDetail.tsx — About this waypoint: the body of the waypoint dialog (a right panel until Dec 10), with Add to tour / Remove from tour under More
+    WaypointDetail.tsx — About this waypoint: the body of the waypoint dialog (a right panel until Dec 10), with Also on, and Add to tour / Remove from tour, Show on another diagram, Edit and Delete (under More, or top-level on a minimal map)
     WaypointDialog.tsx — the dialog over the map that hosts WaypointDetail or LinkDetail, with Stop N of M / Prev / Next for a tour stop, and Open <diagram> for a door (Dec 10)
     TourBar.tsx        — tour selector, New Tour, Filter, Edit tour, markdown/graph toggle, Export, tour editor (top bar)
     TourMarkdownView.tsx — read-focused markdown rendering of a tour
@@ -2598,8 +2678,9 @@ app/
     edges/             — POST create, DELETE by id
     tours/             — POST create, PUT/DELETE by id
     diagrams/          — POST create, PUT rename / DELETE by id (Dec 10; d-map can't be deleted)
+    appearances/       — POST, PUT/DELETE by waypoint and diagram (Dec 11: a waypoint on another diagram)
 prisma/
-  schema.prisma        — DB schema (Diagram, Waypoint, Edge, Tour, TourWaypoint)
+  schema.prisma        — DB schema (Diagram, Waypoint, Appearance, Edge, Tour, TourWaypoint)
   dev.db               — SQLite database (gitignored)
 tests/                 — Playwright tests (isolated prisma/test.db)
 scripts/

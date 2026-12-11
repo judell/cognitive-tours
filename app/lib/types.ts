@@ -65,6 +65,20 @@ export interface Waypoint {
   opensDiagramId?: string | null;
 }
 
+/**
+ * The same waypoint placed on another diagram (Dec 11,
+ * waypoint-on-several-diagrams): a waypoint has one home (diagramId,
+ * position) and any number of appearances, each on another diagram at that
+ * diagram's own position. It draws there exactly as at home; editing it
+ * anywhere edits it everywhere. Never on its home diagram, nor on the diagram
+ * it opens (it is already the frame box there).
+ */
+export interface Appearance {
+  waypointId: string;
+  diagramId: string;
+  position: { x: number; y: number };
+}
+
 /** The symbol drawn at one end of a link. */
 export type EdgeMarker = 'none' | 'arrow' | 'diamond' | 'circle';
 export const EDGE_MARKERS: EdgeMarker[] = ['none', 'arrow', 'diamond', 'circle'];
@@ -116,6 +130,7 @@ export interface Tour {
 export interface AppState {
   diagrams: Diagram[];
   waypoints: Waypoint[];
+  appearances: Appearance[];
   edges: WaypointEdge[];
   tours: Tour[];
   selectedWaypointId: string | null;
