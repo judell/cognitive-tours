@@ -729,7 +729,6 @@ function Graph({
             isStartStop: inTour && highlightStartStop && stopIndex === 0,
           } satisfies WaypointNodeData,
           draggable: false,
-          connectable: false,
           selected: frameWaypoint.id === selectedWaypointId,
           measured: measured.get(frameWaypoint.id),
           zIndex: isCurrentStop ? 1000 : undefined,
@@ -1116,7 +1115,6 @@ function Graph({
       const draggedEnd = reconnectingEndRef.current;
       reconnectingEndRef.current = null;
       if (!moved) return;
-      // The frame box isn't connectable, so a moved end can't land on it.
       const change: LinkEndsChange = {};
       if (draggedEnd === 'source') {
         if (moved.source !== oldEdge.source) change.source = moved.source;
@@ -1278,21 +1276,19 @@ function Graph({
   // (a self-loop or duplicate is refused by the app with a message).
   const handleConnect = useCallback(
     (connection: Connection) => {
-      // Not to or from the frame box (it isn't connectable; the
-      // server would refuse a link across diagrams anyway).
-      const ends = [connection.source, connection.target];
-      if (ends.some(id => !id || id === frameId)) return;
-      if (connection.source && connection.target) {
-        setPendingConnection({
-          source: connection.source,
-          target: connection.target,
-          sourceHandle: isHandleId(connection.sourceHandle) ? connection.sourceHandle : undefined,
-          targetHandle: isHandleId(connection.targetHandle) ? connection.targetHandle : undefined,
-        });
-        setPendingLabel('');
-      }
+      // The frame box takes links like any waypoint (Dec 11,
+      // frame-box-links): the server counts the door as one of its
+      // diagram's waypoints.
+      if (!connection.source || !connection.target) return;
+      setPendingConnection({
+        source: connection.source,
+        target: connection.target,
+        sourceHandle: isHandleId(connection.sourceHandle) ? connection.sourceHandle : undefined,
+        targetHandle: isHandleId(connection.targetHandle) ? connection.targetHandle : undefined,
+      });
+      setPendingLabel('');
     },
-    [frameId]
+    []
   );
 
   const confirmConnect = useCallback(() => {

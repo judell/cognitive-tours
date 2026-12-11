@@ -1764,7 +1764,7 @@ create yourself repair your own cognitive debt. AI is a scaffold, not a substitu
   **Unchanged:** stubs (another diagram's waypoint, never a stop or a 
   link end here), the Tours menu, the card's layout, `?d=`, undo, 
   make-room, the markdown view. **Not here:** drawing a new link from or 
-  to the frame box; a "No stops yet" hint; moving Add to tour out of 
+  to the frame box (done later on Dec 11, `frame-box-links`); a "No stops yet" hint; moving Add to tour out of 
   More. Covered by `tests/diagrams-api.spec.ts` (the door accepted as a 
   stop by POST and PUT, another diagram's waypoint still refused naming 
   it; a link to the door accepted either way round, to a root waypoint 
@@ -2016,6 +2016,18 @@ create yourself repair your own cognitive debt. AI is a scaffold, not a substitu
   (travel with the waypoint selected) stays. ADR 009 rule 3 is marked 
   replaced. Covered by `tests/diagrams.spec.ts` (a link out of a diagram 
   is drawn on neither side, no chip; the arrival test removed) ✅
+
+- **The frame box takes links like any waypoint** (Dec 11, 
+  `frame-box-links`; `WaypointGraph.tsx`). Jon, drawing a link to the 
+  feature at the top of a diagram: "it is reject a link to the feature". 
+  The server had accepted links to the door since `frame-box-as-stop`, but 
+  the graph still made the frame node `connectable: false` and 
+  `handleConnect` dropped any new link to or from it. Both are gone: its 
+  attachment points show on hover, a link drawn to or from it asks for a 
+  label and saves, and an existing link's end can be dragged onto it. It 
+  stays undraggable and its position is never saved. Covered by 
+  `tests/diagrams.spec.ts` ("a new link can be drawn to the frame box, and 
+  a link's end dragged onto it") ✅
 
 ### What is NOT yet built
 - File content preview in detail panel

@@ -855,6 +855,53 @@ test('a link to the frame box: its inner end reattaches to another point and sav
   await expect(page.getByText('Failed to update link.')).toHaveCount(0);
 });
 
+// The frame box takes links like any waypoint (Dec 11, frame-box-links): a
+// new link can be drawn to it, and an existing link's end dragged onto it.
+test('a new link can be drawn to the frame box, and a link\'s end dragged onto it', async ({ page, request }) => {
+  const { diagramId, doorId, firstId, secondId, secondLabel } = await makeFramedChild(request);
+  type EdgeRow = { id: string; source: string; target: string; label?: string | null; sourceHandle?: string | null };
+  const edgesNow = async () => ((await (await request.get('/api/data')).json()) as { edges: EdgeRow[] }).edges;
+  const handleOf = (id: string, h: string) =>
+    page.locator(`.react-flow__node[data-id="${id}"] .react-flow__handle.source[data-handleid="${h}"]`);
+
+  // An inner link to reattach later: second → first (its source grip sits
+  // alone at second's right side).
+  const innerId = `e-frame-inner-${Date.now()}-${rand()}`;
+  const res = await request.post('/api/edges', { data: { id: innerId, source: secondId, target: firstId, label: 'inner' } });
+  expect(res.ok(), await res.text()).toBeTruthy();
+  made.edges.push(innerId);
+
+  await page.goto(`/?d=${diagramId}`);
+  await expect(node(page, secondLabel)).toBeVisible();
+  await mapSettled(page);
+
+  // Draw second → door.
+  const before = new Set((await edgesNow()).map(e => e.id));
+  await page.locator(`.react-flow__node[data-id="${secondId}"]`).hover();
+  await drag(page, await centreOf(handleOf(secondId, 'top')), await centreOf(handleOf(doorId, 'bottom-right')));
+  await expect(page.getByText('Add a label to this connection')).toBeVisible();
+  await page.getByPlaceholder(/depends on/).fill('drawn to the door');
+  await page.getByRole('button', { name: 'Add Connection' }).click();
+  let created: EdgeRow | undefined;
+  await expect.poll(async () => {
+    created = (await edgesNow()).find(e => !before.has(e.id) && e.source === secondId && e.target === doorId);
+    return created?.label;
+  }).toBe('drawn to the door');
+  if (created) made.edges.push(created.id);
+  await expect(page.getByTestId(`rf__edge-${created!.id}`)).toHaveCount(1);
+  await expect(page.getByText('Failed to save connection.')).toHaveCount(0);
+
+  // Drag the inner link's source end (at second) onto the door.
+  const edge = page.getByTestId(`rf__edge-${innerId}`);
+  const grip = await centreOf(edge.locator('.react-flow__edgeupdater-source'));
+  await drag(page, grip, await centreOf(handleOf(doorId, 'bottom-left')));
+  await expect.poll(async () => {
+    const e = (await edgesNow()).find(x => x.id === innerId);
+    return e && `${e.source === doorId}/${e.sourceHandle}`;
+  }).toBe('true/bottom-left');
+  await expect(page.getByText('Failed to update link.')).toHaveCount(0);
+});
+
 // New diagram (new-diagram-and-close-refit Part B, Dec 11; in the Diagrams
 // menu since diagrams-menu Part A, Dec 11): a name and a type, and Create
 // makes the diagram, a door to it of that type on the diagram shown, and
