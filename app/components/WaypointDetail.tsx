@@ -2,6 +2,7 @@
 
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { ChevronRight } from 'lucide-react';
+import { Markdown } from '@/app/components/Markdown';
 import type { Waypoint, WaypointType } from '@/app/lib/types';
 import { WAYPOINT_TYPES } from '@/app/lib/types';
 import { WAYPOINT_COLORS } from '@/app/lib/waypoint-colors';
@@ -321,16 +322,16 @@ export default function WaypointDetail({
     editing === 'description' ? (
       editor('description', 'Description')
     ) : waypoint.description ? (
-      <p
+      <div
         onClick={onSaveField ? () => startEditing('description') : undefined}
         title={onSaveField ? 'Click to edit' : undefined}
         data-testid="waypoint-description"
-        className={`text-base text-gray-700 leading-relaxed whitespace-pre-wrap ${
+        className={`text-base text-gray-700 leading-relaxed ${
           onSaveField ? 'cursor-text rounded -mx-1 px-1 hover:bg-blue-50' : ''
         }`}
       >
-        {waypoint.description}
-      </p>
+        <Markdown text={waypoint.description} />
+      </div>
     ) : onSaveField ? (
       <button
         onClick={() => startEditing('description')}
@@ -672,16 +673,16 @@ export default function WaypointDetail({
               editor('notes', 'Notes')
             ) : waypoint.notes ? (
               // Working asides, often long.
-              <p
+              <div
                 data-testid="waypoint-notes"
                 onClick={onSaveField ? () => startEditing('notes') : undefined}
                 title={onSaveField ? 'Click to edit' : undefined}
-                className={`text-base text-gray-500 leading-relaxed whitespace-pre-wrap ${
+                className={`text-base text-gray-500 leading-relaxed ${
                   onSaveField ? 'cursor-text rounded -mx-1 px-1 hover:bg-blue-50' : ''
                 }`}
               >
-                {waypoint.notes}
-              </p>
+                <Markdown text={waypoint.notes} />
+              </div>
             ) : (
               <button
                 onClick={() => startEditing('notes')}

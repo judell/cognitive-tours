@@ -358,6 +358,7 @@ One line per built feature, by area, in the order of its file; the entry itself,
 - **Edit a waypoint's words in place, in the panel** (Dec 7)
 - **The card's buttons are top-level on a minimal map** (Dec 11)
 - **On a minimal map the card is the editor** (Dec 11)
+- **Descriptions and notes render as Markdown** (Dec 11)
 
 ### Tours → `docs/agent/built-tours.md`
 

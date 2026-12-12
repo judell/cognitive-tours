@@ -337,3 +337,20 @@ The canvas, waypoint types, the waypoint card and in-place editing, halos, make-
   untouched). With the setting off the card and form are unchanged. The 
   on-state has no Playwright test (the suite's `.env.test` can't set it); 
   it was checked headless against a scratch copy with the setting on ✅
+
+- **Descriptions and notes render as Markdown** (Dec 11, 
+  `markdown-descriptions`; `app/components/Markdown.tsx` new, 
+  `WaypointDetail.tsx`, `react-markdown` 10.1.0 and `remark-gfm` 4.0.1, 
+  pinned). Jon, on "Heard words": "We need markdown rendering in the 
+  description." The card's description (`waypoint-description`) and, where 
+  shown, Notes (`waypoint-notes`) are now a `div` holding `<Markdown>`: 
+  paragraphs, bold, italic, code, bullet and numbered lists, GFM tables, 
+  links. No raw HTML (react-markdown's default). Links open in a new tab 
+  (`rel="noopener noreferrer"`) and stop the click, so a link doesn't open 
+  the editor; a click anywhere else on the text still opens the in-place 
+  editor on the raw Markdown. Styling is Tailwind child selectors on the 
+  wrapper. **Behaviour change:** the text no longer uses `whitespace-pre-wrap`; 
+  single newlines inside a paragraph are kept as line breaks (`whitespace-pre-line` 
+  on `p`, no `remark-breaks`), but runs of spaces and indentation collapse as 
+  in Markdown. Tour narratives, the Markdown view and exports are unchanged. 
+  Covered by `tests/edit-in-place.spec.ts` ✅

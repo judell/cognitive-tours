@@ -198,3 +198,28 @@ test('leaving a stop with unsaved words asks; Keep editing stays, Escape never l
     return waypoints.find((w: { id: string }) => w.id === a.id)?.description;
   }).toBe('Finished words.');
 });
+
+test('a description renders as Markdown; a click edits the raw text; a link opens a new tab without editing', async ({ page, request, context }) => {
+  const raw = '**Heard words** in a list:\n\n- **id**: a number\n- text: the word\n\nSee [the docs](http://localhost:3999/docs).';
+  const { label } = await addWaypoint(request, { description: raw });
+  await page.goto('/');
+  const panel = await show(page, label);
+
+  const description = panel.getByTestId('waypoint-description');
+  await expect(description.locator('strong').first()).toHaveText('Heard words');
+  await expect(description.locator('li')).toHaveCount(2);
+  await expect(description).not.toContainText('**');
+
+  // A click on a link follows it (new tab) and does not open the editor.
+  const link = description.getByRole('link', { name: 'the docs' });
+  await expect(link).toHaveAttribute('target', '_blank');
+  await expect(link).toHaveAttribute('rel', /noopener/);
+  const popup = context.waitForEvent('page');
+  await link.click();
+  (await popup).close().catch(() => {});
+  await expect(panel.getByRole('textbox', { name: 'Description' })).toHaveCount(0);
+
+  // A click on the text opens the editor holding the raw Markdown.
+  await description.locator('li').first().click();
+  await expect(panel.getByRole('textbox', { name: 'Description' })).toHaveValue(raw);
+});
