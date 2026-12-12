@@ -1,4 +1,4 @@
-import { Archive, Bot, Boxes, Brain, CircleHelp, Code, Flag, FlaskConical, Package, Puzzle, Scale, TriangleAlert, User, Workflow } from 'lucide-react';
+import { Archive, Bot, Boxes, Brain, CircleHelp, Code, Database, Flag, FlaskConical, Package, Puzzle, Scale, TriangleAlert, User, Workflow } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import type { WaypointType } from './types';
 
@@ -8,6 +8,7 @@ import type { WaypointType } from './types';
 // Operation and Model (Dec 9): a unit of runtime work, and the model it uses.
 // Product (Dec 10): the thing being made, the root of a map.
 // Group (Dec 11): a set of waypoints on one diagram; Boxes, like the Diagrams menu.
+// Data (Dec 11): what an Operation reads or writes; Database.
 export const WAYPOINT_ICONS: Record<WaypointType, LucideIcon> = {
   'Goal':           Flag,
   'Product':        Package,
@@ -17,6 +18,7 @@ export const WAYPOINT_ICONS: Record<WaypointType, LucideIcon> = {
   'Code Component': Code,
   'Operation':      Workflow,
   'Model':          Brain,
+  'Data':           Database,
   'Test':           FlaskConical,
   'Risk':           TriangleAlert,
   'AI Instruction': Bot,

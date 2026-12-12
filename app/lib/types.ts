@@ -8,6 +8,9 @@ export type WaypointType =
   | 'Code Component'
   | 'Operation'
   | 'Model'
+  // What an Operation reads or writes (Dec 11): a recording, a transcript,
+  // a word-timing file. Operation → reads/writes → Data.
+  | 'Data'
   | 'Test'
   | 'Risk'
   | 'AI Instruction'
@@ -26,6 +29,7 @@ export const WAYPOINT_TYPES: WaypointType[] = [
   'Code Component',
   'Operation',
   'Model',
+  'Data',
   'Test',
   'Risk',
   'AI Instruction',

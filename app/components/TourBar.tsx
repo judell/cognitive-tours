@@ -18,7 +18,7 @@ function typeBorderColor(type: WaypointType): string {
 
 const FILTER_PRESETS: { label: string; types: WaypointType[] }[] = [
   { label: 'Intent Layer', types: ['Goal', 'Product', 'User Need', 'Feature', 'ADR', 'Test', 'AI Instruction'] },
-  { label: 'Technical Layer', types: ['ADR', 'Code Component', 'Operation', 'Model', 'Test', 'Risk'] },
+  { label: 'Technical Layer', types: ['ADR', 'Code Component', 'Operation', 'Model', 'Data', 'Test', 'Risk'] },
   { label: 'Other', types: ['Open Question', 'Deprecated', 'Group'] },
 ];
 

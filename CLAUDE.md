@@ -2499,6 +2499,9 @@ Margaret-Anne's intended ontology — not fully implemented yet:
   describe it as *In:*, *Out:*, *Run by:*
 - **Model** (Dec 9) — a trained model an Operation uses, a downloaded 
   artifact rather than code (name, size, where it lives)
+- **Data** (Dec 11) — what an Operation reads or writes: a recording, a 
+  transcript, a word-timing file (format and where it lives). Lime, lucide 
+  `Database`, in the Technical Layer preset. Jon: "add a new type Data"
 - **Group** (Dec 11) — a set of waypoints of any types gathered on one 
   diagram; a door whose only job is to open it, its description saying what 
   the set has in common (first use: "Models and their uses", the Models and 
@@ -2524,6 +2527,7 @@ Margaret-Anne's intended ontology — not fully implemented yet:
 - Operation → alternative to → Operation (two ways to do the same work)
 - Code Component → performs → Operation
 - Operation → uses → Model
+- Operation → reads → Data; Operation → writes → Data
 - ADR → leads to → Operation or Model (the choice of an aligner or a 
   model is a decision)
 

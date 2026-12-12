@@ -13,6 +13,8 @@ export const WAYPOINT_COLORS: Record<WaypointType, string> = {
   'Code Component':  'bg-purple-100 border-purple-300 text-purple-900',
   'Operation':       'bg-teal-100 border-teal-300 text-teal-900',
   'Model':           'bg-indigo-100 border-indigo-300 text-indigo-900',
+  // Data (Dec 11): lime, apart from Operation's teal, which reads and writes it.
+  'Data':            'bg-lime-100 border-lime-500 text-lime-900',
   'Test':            'bg-pink-100 border-pink-300 text-pink-900',
   'Risk':            'bg-red-100 border-red-300 text-red-900 border-dotted',
   'AI Instruction':  'bg-orange-100 border-orange-300 text-orange-900',
