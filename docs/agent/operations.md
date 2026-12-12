@@ -7,7 +7,19 @@ Local development, the settings that still apply, credential rotation and publis
 ## Local development
 
 - **Schema changes:** `npx prisma migrate dev` on `dev.db`. Never `prisma db push` on `dev.db` (upstream's drift came from it). test.db is synced with `npx dotenv -e .env.test -- npx prisma db push`.
-- **Refreshing `dev.db` from a dump:** `scripts/seed-from-backup.ts <file.json>`, where the file has the shape `GET /api/data` returns; it replaces the whole local map. **Caveat (Dec 11):** the script is hard-wired to `prisma/dev.db`, but the app's `DATABASE_URL` is `file:./dev.db` at the repo root, so it writes a file the app doesn't read, or refuses when `DATABASE_URL` is loaded. The proposed `map-in-repo` item fixes this.
+- **Refreshing `dev.db` from a dump:** `npx tsx scripts/seed-from-backup.ts <file.json | folder>`, where a file has the shape `GET /api/data` returns and a folder is one `map:dump` wrote. It replaces the whole map in the root `./dev.db`, the one the app reads (until Dec 11 it was hard-wired to `prisma/dev.db`, which the app never read). `--db <file>` picks another target, which must be a `.db` under `maps/`.
+
+## Sharing a map through the repo
+
+A subproject's map of record is JSON in git, `maps/<name>/`, one file per diagram (`<diagram id>.json`), one record per line; its local SQLite cache, `maps/<name>/<name>.db`, is gitignored and rebuilt from the JSON. The first is `maps/studio/`, Bram Studio. This is step 1 of issue #3; the app still edits SQLite until #2's editing path replaces it.
+
+- **To work on it:** `npm run map:load -- <name>` (creates the cache if needed, runs the migrations on it, loads the folder), then `npm run map:dev -- <name>` (`next dev` on that cache; `--port N` to run two side by side).
+- **To hand off:** `npm run map:dump -- <name>` (`--port N` to match) with the app running, then commit `maps/<name>/` and push.
+- **To pick up:** pull, `map:load`, `map:dev`.
+- **Loading replaces your local cache of that subproject**, so dump and commit your own work on it before you pull.
+- **A merge conflict in `maps/`** is resolved by hand, record by record: each line is one waypoint, link, appearance or tour.
+- **A new subproject** is a new name: `map:load -- <name>` with no folder yet makes an empty map, and `map:dev` sets `SEED_ON_EMPTY=false` so it stays empty.
+- **The presentation snapshot** reads whichever app is on port 3000, so run `map:dev -- <name>` before `snapshot:presentation`.
 - **Update "Last updated" date** at the top of `CLAUDE.md` each session.
 
 ## Settings that still apply locally

@@ -347,3 +347,28 @@ The stack and deployment, the header, per-site settings (open on tour, minimal m
   Next crosses into Podcast and Transcription with `?d=`; a drag moves 
   nothing; the link card has no buttons; a `?d=` deep link lands on 
   Podcast; no non-GET request from the app, no page errors) ✅
+- **A map in the repo, one folder per subproject** (Dec 11, 
+  `map-in-repo`; issue #3, step 1). Jon: "Suppose I do want to commit 
+  to the database so somebody else can pick up where I left off", 
+  then "It might be desirable to segment by subproject", and the map 
+  lives in this repo. **JSON in git is the map of record; SQLite is a 
+  local cache.** `scripts/dump-map.ts` (`map:dump -- <name>`) GETs 
+  `/api/data` and writes `maps/<name>/<diagram id>.json`: the diagram 
+  record first, then the waypoints whose home it is, the appearances 
+  on it, the links whose source lives there and its tours; every 
+  record in exactly one file, sorted by id (appearances by waypoint), 
+  one per line, a tour's stops in order; a removed diagram's file is 
+  deleted. Named by id so a rename doesn't rename the file. 
+  `scripts/seed-from-backup.ts` (`map:load -- <name>`) reassembles the 
+  folder, creates `maps/<name>/<name>.db`, runs `prisma migrate 
+  deploy` on it and loads it; given a file or folder directly it 
+  targets the root `./dev.db` (it used to write `prisma/dev.db`, which 
+  the app never read) or a `--db` under `maps/`, and refuses anything 
+  else. `scripts/map-dev.ts` (`map:dev -- <name> [--port N]`) runs 
+  `next dev` with that cache as `DATABASE_URL` and `SEED_ON_EMPTY=false`. 
+  `maps/**/*.db` is gitignored. The first folder is `maps/studio/` 
+  (8 diagrams, 39 waypoints, 7 appearances, 37 links, 1 tour). Checked 
+  in a scratch copy on port 3017: dump → load → dump is byte-identical; 
+  `/api/data` matches the original record for record; restyling one 
+  link changes one line in one file; `--db prisma/test.db` is refused; 
+  a new name loads as one empty diagram. No Playwright test ✅
