@@ -2446,6 +2446,9 @@ export default function CognitiveToursApp() {
               onSelectTour={id => guardPanelEdit(() => selectTourAnywhere(id))}
               onCreateTour={createTourFromMenu}
               onDeleteTour={deleteTour}
+              onRenameTour={name => {
+                if (activeTourId) updateTour(activeTourId, { name });
+              }}
               onTourMenuOpenChange={setTourMenuOpen}
               onCreateDiagram={createDiagramWithDoor}
               onMakeDiagram={makeDiagramFromSelection}

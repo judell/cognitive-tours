@@ -275,3 +275,55 @@ test('with the minimal-map setting off, the eye and the canvas controls are pres
   await expect(page.getByRole('button', { name: 'Intro', exact: true })).toBeVisible();
   await expect(page.locator('[data-start-stop="true"]')).toBeVisible();
 });
+
+test('a tour is renamed in place from its title line (tour-title-in-place)', async ({ page, request }) => {
+  const ids = await addWaypoints(request, [`Ov R1 ${rand()}`, `Ov R2 ${rand()}`]);
+  const name = await addTour(request, ids);
+  const renamed = `Renamed tour ${rand()}`;
+
+  await page.goto('/');
+  await page.getByLabel('Tour:').selectOption({ label: name });
+  const header = page.getByTestId('tour-header');
+  await expect(header).toContainText(name);
+
+  // Escape restores the name and the tour stays active.
+  await header.getByRole('heading', { name }).click();
+  const input = page.getByTestId('tour-name-input');
+  await expect(input).toBeFocused();
+  await expect(input).toHaveValue(name);
+  await input.fill('Something else');
+  await page.keyboard.press('Escape');
+  await expect(input).toHaveCount(0);
+  await expect(header).toContainText(name);
+  await expect(page.locator('#tour-select')).not.toHaveValue('');
+
+  // A blank name disables Save, and Enter does nothing.
+  await header.getByRole('heading', { name }).click();
+  await input.fill('   ');
+  await expect(page.getByTestId('tour-rename-save')).toBeDisabled();
+  await input.press('Enter');
+  await expect(input).toBeVisible();
+  await input.press('Escape');
+
+  // An unchanged name just closes.
+  await header.getByRole('heading', { name }).click();
+  await input.press('Enter');
+  await expect(input).toHaveCount(0);
+
+  // Enter with a new name saves; a line break would be a space.
+  await header.getByRole('heading', { name }).click();
+  await input.fill(renamed);
+  await input.press('Enter');
+  await expect(input).toHaveCount(0);
+  await expect(header).toContainText(renamed);
+  await expect(page.locator('#tour-select')).not.toHaveValue('');
+  await expect(page.locator('#tour-select option', { hasText: renamed })).toHaveCount(1);
+
+  await page.getByTestId('tour-menu').click();
+  await expect(page.getByTestId('tour-menu-item').filter({ hasText: renamed })).toHaveCount(1);
+  await page.keyboard.press('Escape');
+
+  await page.reload();
+  await page.getByLabel('Tour:').selectOption({ label: renamed });
+  await expect(page.getByTestId('tour-header')).toContainText(renamed);
+});

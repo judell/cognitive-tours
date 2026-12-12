@@ -1442,7 +1442,7 @@ create yourself repair your own cognitive debt. AI is a scaffold, not a substitu
   card's door row (`dialog-opens`) instead, until the third round below 
   removed the row (Dec 11: the marker came back, much softer; see "Soft 
   door arrows"). **The title is editable in 
-  place** (`WaypointDetail.tsx`): the card's `h2` 
+  place** (`WaypointDetail.tsx`): (Since Dec 11, `title-textarea`, the title edits in a wrapping, auto-growing text area; Enter still saves and a pasted line break saves as a space. Jon: "I often write long titles and it's awkward without multiple lines.") the card's `h2` 
   (`data-testid="waypoint-label"`) becomes a one-line box on click 
   (`label-input`, `edit-label` around it, Save / Cancel; Enter saves, 
   Escape cancels and never leaves a tour, the text areas' capture-phase 
@@ -2158,6 +2158,23 @@ create yourself repair your own cognitive debt. AI is a scaffold, not a substitu
   a label's font, zooming in lowers it, no Aa button; stroke and symbols 
   follow the step) and the two stack-position tests in 
   `tests/basic.spec.ts`, now anchored on React Flow's controls ✅
+
+- **A tour's name is editable in place on the map** (Dec 11, 
+  `tour-title-in-place`; `WaypointGraph.tsx`, `CognitiveToursApp.tsx`). A 
+  tour's name could be changed only in Edit tour, which a minimal map 
+  doesn't render, so a typo in a tour made from the Tours menu stayed. Jon: 
+  "tour titles need to be editable." Click the name in the title line above 
+  the map (`tour-header-name`, pointer cursor, title "Click to rename") and 
+  it becomes a wrapping, auto-growing text area (`tour-name-input`, at most 
+  about three lines) with **Save** (`tour-rename-save`) and **Cancel** 
+  (`tour-rename-cancel`). Enter saves, Escape cancels (capture phase, so it 
+  never closes the card or ends the tour); a blank name is refused (Save 
+  disabled, Enter does nothing), a line break becomes a space, an unchanged 
+  name just closes. The graph's new `onRenameTour(name)` is wired to 
+  `updateTour(activeTourId, { name })` (optimistic, rolled back with "Failed 
+  to update tour."; only the name is sent, so the stops are untouched). The 
+  Tours menu, the selector and the markdown view follow. Every site; no data, 
+  API or schema change. Covered by `tests/tour-overview.spec.ts` ✅
 
 ### What is NOT yet built
 - File content preview in detail panel

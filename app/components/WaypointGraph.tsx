@@ -469,6 +469,8 @@ interface WaypointGraphProps {
   onSelectTour?: (id: string | null) => void;
   onCreateTour?: (name: string) => void;
   onDeleteTour?: (id: string) => void;
+  /** Rename the active tour from its title line (Dec 11, tour-title-in-place). */
+  onRenameTour?: (name: string) => void;
   /**
    * Every tour of the site under its home diagram, in the Diagrams menu's
    * order (Dec 11, tours-menu-and-label-size Part A); the menu heads each
@@ -573,6 +575,7 @@ function Graph({
   onSelectTour,
   onCreateTour,
   onDeleteTour,
+  onRenameTour,
   onTourMenuOpenChange,
   onCreateDiagram,
   onMakeDiagram,
@@ -1594,6 +1597,38 @@ function Graph({
   // eye in a circle icon next to the title. And it opens up into a modal").
   const [describingTour, setDescribingTour] = useState(false);
   const describedTour = tourDescription?.trim() ?? '';
+  // Renaming the tour in place (Dec 11): the name becomes a wrapping text area.
+  const [renamingTour, setRenamingTour] = useState(false);
+  const [tourNameDraft, setTourNameDraft] = useState('');
+  const tourNameRef = useRef<HTMLTextAreaElement>(null);
+  const cancelTourRename = useCallback(() => setRenamingTour(false), []);
+  const saveTourRename = () => {
+    const next = tourNameDraft.replace(/\s*[\r\n]+\s*/g, ' ').trim();
+    if (!next) return;
+    if (next !== tourName) onRenameTour?.(next);
+    setRenamingTour(false);
+  };
+  useEffect(() => {
+    if (!renamingTour) return;
+    const handler = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      e.stopPropagation();
+      setRenamingTour(false);
+    };
+    window.addEventListener('keydown', handler, true);
+    return () => window.removeEventListener('keydown', handler, true);
+  }, [renamingTour]);
+  useEffect(() => {
+    const el = tourNameRef.current;
+    if (!renamingTour || !el) return;
+    el.style.height = 'auto';
+    el.style.height = `${Math.min(el.scrollHeight, 84)}px`;
+  }, [renamingTour, tourNameDraft]);
+  // The tour ending (or another one starting) closes an open box.
+  useEffect(() => {
+    setRenamingTour(false);
+  }, [tourName]);
+
   // Escape closes the dialog and nothing else: capture phase, so no other
   // Escape handler sees it.
   useEffect(() => {
@@ -1656,10 +1691,69 @@ function Graph({
       {breadcrumb}
       {/* The tour's name takes the middle of what the breadcrumb leaves. */}
       <div className="flex-1 min-w-0 flex items-center justify-center gap-2">
-        {tourName && (
-          <h2 id="tour-header-name" className="text-lg font-bold text-gray-900 truncate" title={tourName}>
+        {tourName && !renamingTour && (
+          <h2
+            id="tour-header-name"
+            className={`text-lg font-bold text-gray-900 truncate ${onRenameTour ? 'cursor-pointer' : ''}`}
+            title={onRenameTour ? 'Click to rename' : tourName}
+            onClick={
+              onRenameTour
+                ? () => {
+                    setTourNameDraft(tourName);
+                    setRenamingTour(true);
+                  }
+                : undefined
+            }
+          >
             {tourName}
           </h2>
+        )}
+        {tourName && renamingTour && (
+          <form
+            data-testid="tour-rename-form"
+            className="flex items-start gap-1 min-w-0 flex-1 justify-center"
+            onSubmit={e => {
+              e.preventDefault();
+              saveTourRename();
+            }}
+          >
+            <h2 id="tour-header-name" className="sr-only">
+              {tourName}
+            </h2>
+            <textarea
+              ref={tourNameRef}
+              autoFocus
+              rows={1}
+              data-testid="tour-name-input"
+              aria-label="Tour name"
+              value={tourNameDraft}
+              onChange={e => setTourNameDraft(e.target.value.replace(/\s*[\r\n]+\s*/g, ' '))}
+              onFocus={e => e.target.select()}
+              onKeyDown={e => {
+                if (e.key === 'Enter') {
+                  e.preventDefault();
+                  saveTourRename();
+                }
+              }}
+              className="border border-gray-300 rounded px-2 py-0.5 text-lg font-bold text-gray-900 w-full max-w-xl resize-none overflow-y-auto leading-snug"
+            />
+            <button
+              type="submit"
+              data-testid="tour-rename-save"
+              disabled={!tourNameDraft.trim()}
+              className="px-2 py-1 text-sm bg-blue-600 text-white rounded hover:bg-blue-700 disabled:opacity-40"
+            >
+              Save
+            </button>
+            <button
+              type="button"
+              data-testid="tour-rename-cancel"
+              onClick={cancelTourRename}
+              className="px-2 py-1 text-sm border border-gray-300 rounded hover:bg-gray-50"
+            >
+              Cancel
+            </button>
+          </form>
         )}
         {/* Not on a minimal map (Dec 10): the description is then in the data only. */}
         {tourName && describedTour && !MINIMAL_MAP && (

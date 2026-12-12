@@ -103,6 +103,25 @@ test('edit the title in place: Enter saves and the node follows, a reload keeps 
   await expect(page.locator('.react-flow__node', { hasText: renamed })).toBeVisible();
 });
 
+test('the title box wraps and grows; a newline becomes a space', async ({ page, request }) => {
+  const { id, label } = await addWaypoint(request, { description: 'Titled.' });
+  await page.goto('/');
+  const panel = await show(page, label);
+  await panel.getByTestId('waypoint-label').click();
+  const box = panel.getByTestId('label-input');
+  await box.fill('x');
+  const oneLine = (await box.boundingBox())!.height;
+  await box.fill('A very long title that goes on and on, '.repeat(6));
+  await expect.poll(async () => (await box.boundingBox())!.height).toBeGreaterThan(oneLine + 10);
+  await box.fill('a\nb');
+  await expect(box).toHaveValue('a b');
+  await box.press('Enter');
+  await expect.poll(async () => {
+    const { waypoints } = await (await request.get('/api/data')).json();
+    return waypoints.find((w: { id: string }) => w.id === id)?.label;
+  }).toBe('a b');
+});
+
 test('Escape cancels an edit; Ctrl-Enter saves notes; an empty waypoint offers Add', async ({ page, request }) => {
   const { id, label } = await addWaypoint(request, { description: 'Kept.' });
   await page.goto('/');

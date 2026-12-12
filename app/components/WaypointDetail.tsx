@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { ChevronRight } from 'lucide-react';
 import type { Waypoint, WaypointType } from '@/app/lib/types';
 import { WAYPOINT_TYPES } from '@/app/lib/types';
@@ -206,6 +206,17 @@ export default function WaypointDetail({
   // Enter does nothing while it is only whitespace.
   const blankLabel = editing === 'label' && draft.trim() === '';
   const sections = useCardSections(!!narrative);
+  // The title box wraps and grows with its text (about 5 lines, then scrolls).
+  const labelBoxRef = useRef<HTMLTextAreaElement>(null);
+  useLayoutEffect(() => {
+    const el = labelBoxRef.current;
+    if (!el || editing !== 'label') return;
+    el.style.height = 'auto';
+    const lineHeight = parseFloat(getComputedStyle(el).lineHeight) || 24;
+    const maxHeight = lineHeight * 5 + 10;
+    el.style.height = `${Math.min(el.scrollHeight + 2, maxHeight)}px`;
+    el.style.overflowY = el.scrollHeight + 2 > maxHeight ? 'auto' : 'hidden';
+  }, [draft, editing]);
 
   const startEditing = (field: EditableField) => {
     if (!onSaveField) return;
@@ -550,13 +561,15 @@ export default function WaypointDetail({
           <>
             <h2 id="waypoint-dialog-title" className="sr-only">{waypoint.label}</h2>
             <div className="flex flex-col gap-2" data-testid="edit-label">
-              <input
-                type="text"
+              <textarea
+                ref={labelBoxRef}
+                rows={1}
                 aria-label="Title"
                 data-testid="label-input"
                 autoFocus
                 value={draft}
-                onChange={e => setDraft(e.target.value)}
+                // A title is one line of data: a line break (pasted) is a space.
+                onChange={e => setDraft(e.target.value.replace(/\s*[\r\n]+\s*/g, ' '))}
                 onKeyDown={e => {
                   if (e.key === 'Escape') {
                     // As in the text areas: cancels this edit only, and
@@ -567,7 +580,7 @@ export default function WaypointDetail({
                   }
                   if (e.key === 'Enter') { e.preventDefault(); saveEditing(); }
                 }}
-                className="w-full border border-blue-300 rounded px-2 py-1 text-lg font-semibold text-gray-900 leading-snug focus:outline-none focus:ring-2 focus:ring-blue-400"
+                className="w-full resize-none border border-blue-300 rounded px-2 py-1 text-lg font-semibold text-gray-900 leading-snug focus:outline-none focus:ring-2 focus:ring-blue-400"
               />
               <div className="flex items-center gap-2">
                 <button
