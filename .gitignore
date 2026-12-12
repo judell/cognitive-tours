@@ -46,9 +46,9 @@ next-env.d.ts
 prisma/dev.db
 prisma/dev.db-journal
 
-# A subproject's local cache, rebuilt from the committed JSON in maps/<name>/
-maps/**/*.db
-maps/**/*.db-journal
+# Plain `npm run dev`'s scratch map, and the test server's copy of its fixture (ADR 010)
+maps/local/
+tests/.map/
 
 # Private project facts (team site addresses), read by Claude Code locally
 CLAUDE.local.md

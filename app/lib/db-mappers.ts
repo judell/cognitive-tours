@@ -7,7 +7,7 @@ import type {
   TourWaypoint as DbTourWaypoint,
 } from '../generated/prisma/client';
 import type { Appearance, Diagram, Waypoint, WaypointEdge, Tour, TourStop, WaypointType, EdgeMarker, LineStyle, HandleId } from './types';
-import { EDGE_MARKERS, HANDLE_IDS, LINE_STYLES } from './types';
+import { EDGE_MARKERS, HANDLE_IDS, LINE_STYLES, MAP_DIAGRAM_ID } from './types';
 
 type EdgeStyleKey = 'startMarker' | 'endMarker' | 'lineStyle' | 'sourceHandle' | 'targetHandle';
 const EDGE_STYLE_FIELDS: { key: EdgeStyleKey; allowed: readonly string[] }[] = [
@@ -55,8 +55,42 @@ export async function handlesDiagramData(
   return { data: { handlesDiagramId: value } };
 }
 
-type OnDiagramRow = Pick<DbWaypoint, 'id' | 'diagramId' | 'opensDiagramId'>;
-type AppearanceKey = Pick<DbAppearance, 'waypointId' | 'diagramId'>;
+type OnDiagramRow = { id: string; diagramId: string; opensDiagramId: string | null };
+type AppearanceKey = { waypointId: string; diagramId: string };
+
+/**
+ * A link's two ends as linkAcrossDiagrams wants them, from the map's records
+ * (ADR 010): the waypoints found (an end that doesn't exist is left out) and
+ * their appearances.
+ */
+export function endsOf(
+  map: { waypoints: Waypoint[]; appearances: Appearance[] },
+  source: string,
+  target: string,
+): [OnDiagramRow[], AppearanceKey[]] {
+  const ends = map.waypoints
+    .filter(w => w.id === source || w.id === target)
+    .map(w => ({ id: w.id, diagramId: w.diagramId ?? MAP_DIAGRAM_ID, opensDiagramId: w.opensDiagramId ?? null }));
+  const appearances = map.appearances.filter(a => a.waypointId === source || a.waypointId === target);
+  return [ends, appearances];
+}
+
+/**
+ * Apply checked style and pin fields (edgeStyleData, handlesDiagramData) to a
+ * link record: a value sets the field, null clears it, as the database
+ * columns did.
+ */
+export function applyEdgeFields(
+  edge: WaypointEdge,
+  data: Partial<Record<EdgeStyleKey | 'handlesDiagramId', string | null>>,
+): void {
+  const record = edge as unknown as Record<string, unknown>;
+  for (const [key, value] of Object.entries(data)) {
+    if (value === undefined) continue;
+    if (value === null) delete record[key];
+    else record[key] = value;
+  }
+}
 
 /**
  * The diagrams a waypoint is on (Dec 11): its home, every diagram it has an

@@ -1,8 +1,7 @@
 import { requireEditPasscode } from '@/app/lib/edit-passcode';
-import { prisma } from '@/app/lib/db';
-import { Prisma } from '@/app/generated/prisma/client';
-import { positionOf, toAppearance } from '@/app/lib/db-mappers';
-import type { Appearance } from '@/app/lib/types';
+import { updateMap } from '@/app/lib/map-store';
+import { positionOf } from '@/app/lib/db-mappers';
+import { MAP_DIAGRAM_ID, type Appearance } from '@/app/lib/types';
 
 /**
  * Shows a waypoint on another diagram (Dec 11): `{ waypointId, diagramId,
@@ -19,25 +18,27 @@ export async function POST(request: Request) {
     if (!body.waypointId || !body.diagramId || !position) {
       return Response.json({ error: 'waypointId, diagramId and position {x, y} are required' }, { status: 400 });
     }
-    const waypoint = await prisma.waypoint.findUnique({ where: { id: body.waypointId } });
-    if (!waypoint) return Response.json({ error: `Unknown waypoint ${body.waypointId}` }, { status: 400 });
-    if (!(await prisma.diagram.findUnique({ where: { id: body.diagramId } }))) {
-      return Response.json({ error: `Unknown diagram ${body.diagramId}` }, { status: 400 });
-    }
-    if (waypoint.diagramId === body.diagramId) {
-      return Response.json({ error: 'A waypoint cannot appear on its own home diagram' }, { status: 400 });
-    }
-    if (waypoint.opensDiagramId === body.diagramId) {
-      return Response.json({ error: 'A door cannot appear on the diagram it opens' }, { status: 400 });
-    }
-    const row = await prisma.appearance.create({
-      data: { waypointId: body.waypointId, diagramId: body.diagramId, posX: position.x, posY: position.y },
+    const { waypointId, diagramId } = body;
+    return await updateMap(map => {
+      const waypoint = map.waypoints.find(w => w.id === waypointId);
+      if (!waypoint) return Response.json({ error: `Unknown waypoint ${waypointId}` }, { status: 400 });
+      if (!map.diagrams.some(d => d.id === diagramId)) {
+        return Response.json({ error: `Unknown diagram ${diagramId}` }, { status: 400 });
+      }
+      if ((waypoint.diagramId ?? MAP_DIAGRAM_ID) === diagramId) {
+        return Response.json({ error: 'A waypoint cannot appear on its own home diagram' }, { status: 400 });
+      }
+      if (waypoint.opensDiagramId === diagramId) {
+        return Response.json({ error: 'A door cannot appear on the diagram it opens' }, { status: 400 });
+      }
+      if (map.appearances.some(a => a.waypointId === waypointId && a.diagramId === diagramId)) {
+        return Response.json({ error: 'This waypoint already appears on that diagram' }, { status: 400 });
+      }
+      const appearance: Appearance = { waypointId, diagramId, position };
+      map.appearances.push(appearance);
+      return Response.json(appearance, { status: 201 });
     });
-    return Response.json(toAppearance(row), { status: 201 });
   } catch (err) {
-    if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2002') {
-      return Response.json({ error: 'This waypoint already appears on that diagram' }, { status: 400 });
-    }
     console.error('appearance create failed', err);
     return Response.json({ error: 'Failed to create appearance' }, { status: 500 });
   }

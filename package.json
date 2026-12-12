@@ -11,8 +11,7 @@
     "postinstall": "prisma generate",
     "snapshot:presentation": "tsx scripts/snapshot-presentation.ts",
     "map:dev": "tsx scripts/map-dev.ts",
-    "map:load": "tsx scripts/seed-from-backup.ts --map",
-    "map:dump": "tsx scripts/dump-map.ts"
+    "map:import": "tsx scripts/import-map.ts"
   },
   "dependencies": {
     "@libsql/client": "^0.17.3",

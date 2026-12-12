@@ -1,7 +1,5 @@
 import { requireEditPasscode } from '@/app/lib/edit-passcode';
-import { prisma } from '@/app/lib/db';
-import { Prisma } from '@/app/generated/prisma/client';
-import { toDiagram } from '@/app/lib/db-mappers';
+import { now, updateMap } from '@/app/lib/map-store';
 import type { Diagram } from '@/app/lib/types';
 
 /** A new diagram (Dec 10): `{ id?, name }`. The id is made up when left out. */
@@ -16,12 +14,15 @@ export async function POST(request: Request) {
       return Response.json({ error: 'id must be a non-empty string' }, { status: 400 });
     }
     const id = body.id?.trim() ?? `d-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
-    const row = await prisma.diagram.create({ data: { id, name } });
-    return Response.json(toDiagram(row), { status: 201 });
+    return await updateMap(map => {
+      if (map.diagrams.some(d => d.id === id)) {
+        return Response.json({ error: 'A diagram with that id already exists' }, { status: 409 });
+      }
+      const diagram: Diagram = { id, name, createdAt: now() };
+      map.diagrams.push(diagram);
+      return Response.json(diagram, { status: 201 });
+    });
   } catch (err) {
-    if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2002') {
-      return Response.json({ error: 'A diagram with that id already exists' }, { status: 409 });
-    }
     console.error('diagram create failed', err);
     return Response.json({ error: 'Failed to create diagram' }, { status: 500 });
   }

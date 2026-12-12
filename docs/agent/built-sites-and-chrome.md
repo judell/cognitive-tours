@@ -372,3 +372,32 @@ The stack and deployment, the header, per-site settings (open on tour, minimal m
   `/api/data` matches the original record for record; restyling one 
   link changes one line in one file; `--db prisma/test.db` is refused; 
   a new name loads as one empty diagram. No Playwright test ✅
+- **No database: the app reads and writes the map's JSON files** (Dec 
+  11, `json-store`; ADR 010). Jon, on the SQLite cache `map-in-repo` 
+  left: "This is a pretty small amount of data. What is SQLite even 
+  buying us here? Caching does not sound important." The 11 route 
+  files under `app/api/` now work on the map's records through 
+  `app/lib/map-store.ts`: `readMap()` reads the folder named by 
+  `MAP_DIR` on every request (so a pull or a hand edit shows on the 
+  next load), and `updateMap(fn)` reads, lets `fn` change the records 
+  and writes back only the files that changed (temp file and rename), 
+  through one write queue on `globalThis` (Next may load each route's 
+  bundle separately). The format is `app/lib/map-files.ts` (the one 
+  `map-in-repo` wrote). The API is unchanged: same bodies, responses, 
+  status codes and rules (a waypoint delete takes its appearances and 
+  keeps its links and stops for undo; d-map and non-empty diagrams 
+  can't be deleted; links must share a diagram, `linkAcrossDiagrams` 
+  via `endsOf`; style and pin fields set or clear through 
+  `applyEdgeFields`). `/api/data` still seeds an empty folder unless 
+  `SEED_ON_EMPTY=false`, adds d-map if missing, and returns diagrams 
+  and tours in creation order. `map:dev -- <name>` sets 
+  `MAP_DIR=maps/<name>`; plain `npm run dev` uses `maps/local/` 
+  (gitignored). `map:load` and `map:dump` are gone; `map:import -- 
+  <name> <url | file>` (`scripts/import-map.ts`) brings in an 
+  `/api/data` dump. **Tests:** `tests/fixtures/map/` (from `test.db`, 
+  brought to the current schema and read through the old `/api/data`), 
+  copied to `tests/.map/` as the test server starts; 
+  `playwright.config.ts` takes `PORT` and clears `NEXT_PUBLIC_MINIMAL_MAP` 
+  and `NEXT_PUBLIC_OPEN_ON_TOUR` so a local `.env` can't change the 
+  app under test; `snapshot-positions.ts` reads the fixture. Prisma 
+  stays installed, unused, until `remove-prisma`.

@@ -1,7 +1,5 @@
 import { requireEditPasscode } from '@/app/lib/edit-passcode';
-import { prisma } from '@/app/lib/db';
-import { Prisma } from '@/app/generated/prisma/client';
-import { toDiagram } from '@/app/lib/db-mappers';
+import { updateMap } from '@/app/lib/map-store';
 import { MAP_DIAGRAM_ID, type Diagram } from '@/app/lib/types';
 
 /** Renames a diagram: `{ name }`. */
@@ -16,12 +14,13 @@ export async function PUT(
     const body = (await request.json()) as Partial<Diagram>;
     const name = typeof body.name === 'string' ? body.name.trim() : '';
     if (!name) return Response.json({ error: 'name is required' }, { status: 400 });
-    const row = await prisma.diagram.update({ where: { id }, data: { name } });
-    return Response.json(toDiagram(row));
+    return await updateMap(map => {
+      const diagram = map.diagrams.find(d => d.id === id);
+      if (!diagram) return Response.json({ error: 'Diagram not found' }, { status: 404 });
+      diagram.name = name;
+      return Response.json(diagram);
+    });
   } catch (err) {
-    if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2025') {
-      return Response.json({ error: 'Diagram not found' }, { status: 404 });
-    }
     console.error(`diagram update failed id=${id}`, err);
     return Response.json({ error: 'Failed to update diagram' }, { status: 500 });
   }
@@ -44,28 +43,22 @@ export async function DELETE(
     if (id === MAP_DIAGRAM_ID) {
       return Response.json({ error: 'The Map diagram cannot be deleted' }, { status: 400 });
     }
-    const diagram = await prisma.diagram.findUnique({ where: { id } });
-    if (!diagram) return Response.json({ error: 'Diagram not found' }, { status: 404 });
-    const [waypoints, tours] = await Promise.all([
-      prisma.waypoint.count({ where: { diagramId: id } }),
-      prisma.tour.count({ where: { diagramId: id } }),
-    ]);
-    if (waypoints > 0 || tours > 0) {
-      return Response.json(
-        { error: `This diagram still holds ${waypoints} waypoint(s) and ${tours} tour(s); move or delete them first` },
-        { status: 400 },
-      );
-    }
-    await prisma.$transaction([
-      prisma.waypoint.updateMany({ where: { opensDiagramId: id }, data: { opensDiagramId: null } }),
-      prisma.appearance.deleteMany({ where: { diagramId: id } }),
-      prisma.diagram.delete({ where: { id } }),
-    ]);
-    return Response.json({ id });
+    return await updateMap(map => {
+      if (!map.diagrams.some(d => d.id === id)) return Response.json({ error: 'Diagram not found' }, { status: 404 });
+      const waypoints = map.waypoints.filter(w => (w.diagramId ?? MAP_DIAGRAM_ID) === id).length;
+      const tours = map.tours.filter(t => (t.diagramId ?? MAP_DIAGRAM_ID) === id).length;
+      if (waypoints > 0 || tours > 0) {
+        return Response.json(
+          { error: `This diagram still holds ${waypoints} waypoint(s) and ${tours} tour(s); move or delete them first` },
+          { status: 400 },
+        );
+      }
+      for (const w of map.waypoints) if (w.opensDiagramId === id) w.opensDiagramId = null;
+      map.appearances = map.appearances.filter(a => a.diagramId !== id);
+      map.diagrams = map.diagrams.filter(d => d.id !== id);
+      return Response.json({ id });
+    });
   } catch (err) {
-    if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2025') {
-      return Response.json({ error: 'Diagram not found' }, { status: 404 });
-    }
     console.error(`diagram delete failed id=${id}`, err);
     return Response.json({ error: 'Failed to delete diagram' }, { status: 500 });
   }

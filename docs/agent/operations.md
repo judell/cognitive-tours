@@ -6,20 +6,22 @@ Local development, the settings that still apply, credential rotation and publis
 
 ## Local development
 
-- **Schema changes:** `npx prisma migrate dev` on `dev.db`. Never `prisma db push` on `dev.db` (upstream's drift came from it). test.db is synced with `npx dotenv -e .env.test -- npx prisma db push`.
-- **Refreshing `dev.db` from a dump:** `npx tsx scripts/seed-from-backup.ts <file.json | folder>`, where a file has the shape `GET /api/data` returns and a folder is one `map:dump` wrote. It replaces the whole map in the root `./dev.db`, the one the app reads (until Dec 11 it was hard-wired to `prisma/dev.db`, which the app never read). `--db <file>` picks another target, which must be a `.db` under `maps/`.
+- **No database since `json-store` (ADR 010).** Prisma, `prisma/`, `dev.db` and `test.db` are unused until `remove-prisma` deletes them.
+- **Bringing in an old `/api/data` backup:** `npm run map:import -- <name> <backup.json>` (see below).
 
 ## Sharing a map through the repo
 
-A subproject's map of record is JSON in git, `maps/<name>/`, one file per diagram (`<diagram id>.json`), one record per line; its local SQLite cache, `maps/<name>/<name>.db`, is gitignored and rebuilt from the JSON. The first is `maps/studio/`, Bram Studio. This is step 1 of issue #3; the app still edits SQLite until #2's editing path replaces it.
+A subproject's map is JSON in git, `maps/<name>/`, one file per diagram (`<diagram id>.json`), one record per line, and the app reads and writes it directly: there is no database (ADR 010). The first is `maps/studio/`, Bram Studio.
 
-- **To work on it:** `npm run map:load -- <name>` (creates the cache if needed, runs the migrations on it, loads the folder), then `npm run map:dev -- <name>` (`next dev` on that cache; `--port N` to run two side by side).
-- **To hand off:** `npm run map:dump -- <name>` (`--port N` to match) with the app running, then commit `maps/<name>/` and push.
-- **To pick up:** pull, `map:load`, `map:dev`.
-- **Loading replaces your local cache of that subproject**, so dump and commit your own work on it before you pull.
+- **To work on it:** `npm run map:dev -- <name>` (`--port N` to run two side by side). Every edit is written to `maps/<name>/` at once.
+- **To hand off:** commit `maps/<name>/` and push. `git status` shows what you haven't shared.
+- **To pick up:** pull. The app reads the folder on every request, so reload the page.
 - **A merge conflict in `maps/`** is resolved by hand, record by record: each line is one waypoint, link, appearance or tour.
-- **A new subproject** is a new name: `map:load -- <name>` with no folder yet makes an empty map, and `map:dev` sets `SEED_ON_EMPTY=false` so it stays empty.
+- **A new subproject** is a new name: `map:dev -- <name>` on a folder that doesn't exist starts an empty map (it sets `SEED_ON_EMPTY=false`).
+- **Plain `npm run dev`** uses `maps/local/`, a gitignored scratch map seeded with the self-documentation map.
+- **Bringing in a map** from an `/api/data` dump (an upstream site, a backup): `npm run map:import -- <name> <url | backup.json>`, then review with `git diff`.
 - **The presentation snapshot** reads whichever app is on port 3000, so run `map:dev -- <name>` before `snapshot:presentation`.
+- **Tests** run against `tests/fixtures/map/`, copied fresh into `tests/.map/` as the test server starts; in a scratch copy, `PORT=3021 npx playwright test` (any port but the dev server's).
 - **Update "Last updated" date** at the top of `CLAUDE.md` each session.
 
 ## Settings that still apply locally

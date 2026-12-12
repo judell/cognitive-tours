@@ -1,6 +1,5 @@
 import { requireEditPasscode } from '@/app/lib/edit-passcode';
-import { prisma } from '@/app/lib/db';
-import { toTour } from '@/app/lib/db-mappers';
+import { now, storedStops, updateMap } from '@/app/lib/map-store';
 import { MAP_DIAGRAM_ID, type Tour } from '@/app/lib/types';
 
 export async function POST(request: Request) {
@@ -12,28 +11,28 @@ export async function POST(request: Request) {
       return Response.json({ error: 'Missing required fields' }, { status: 400 });
     }
     const diagramId = body.diagramId || MAP_DIAGRAM_ID;
-    if (!(await prisma.diagram.findUnique({ where: { id: diagramId } }))) {
-      return Response.json({ error: `Unknown diagram ${diagramId}` }, { status: 400 });
-    }
-    const stops = body.stops ?? [];
-    const row = await prisma.tour.create({
-      data: {
+    return await updateMap(map => {
+      if (!map.diagrams.some(d => d.id === diagramId)) {
+        return Response.json({ error: `Unknown diagram ${diagramId}` }, { status: 400 });
+      }
+      if (map.tours.some(t => t.id === body.id)) {
+        return Response.json({ error: 'Failed to create tour' }, { status: 500 });
+      }
+      const author = body.author?.trim();
+      const stamp = now();
+      const tour: Tour = {
         id: body.id,
         name: body.name,
         description: body.description ?? '',
-        author: body.author?.trim() || null,
+        ...(author ? { author } : {}),
+        createdAt: stamp,
+        updatedAt: stamp,
         diagramId,
-        waypoints: {
-          create: (body.stops ?? []).map((s, order) => ({
-            waypointId: s.waypointId,
-            order,
-            narrative: s.narrative?.trim() || null,
-          })),
-        },
-      },
-      include: { waypoints: true },
+        stops: storedStops(body.stops),
+      };
+      map.tours.push(tour);
+      return Response.json(tour);
     });
-    return Response.json(toTour(row));
   } catch {
     return Response.json({ error: 'Failed to create tour' }, { status: 500 });
   }

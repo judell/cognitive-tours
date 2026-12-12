@@ -11,8 +11,8 @@ export const POSITIONS_FILE = join(tmpdir(), 'cognitive-tours-test-positions.jso
 /**
  * The map makes room for new waypoints by pushing others aside and saving
  * their new positions (app/lib/make-room.ts), so a test that adds a
- * waypoint can move the ones already in test.db. After each test, put every
- * waypoint that was there before the run back where it was, so test.db
+ * waypoint can move the ones already in the test map. After each test, put every
+ * waypoint that was there before the run back where it was, so the map
  * stays as it was. The positions come from one snapshot taken before any
  * test ran, not a per-test one: tests run in parallel, so a per-test
  * snapshot could catch another test's push, and the last test to finish

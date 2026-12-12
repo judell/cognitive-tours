@@ -1,76 +1,67 @@
-import { prisma } from '@/app/lib/db';
-import { toAppearance, toDiagram, toWaypoint, toEdge, toTour } from '@/app/lib/db-mappers';
+import { now, storedStops, updateMap } from '@/app/lib/map-store';
 import { INITIAL_DIAGRAMS, INITIAL_WAYPOINTS, INITIAL_EDGES, INITIAL_TOURS } from '@/app/lib/mock-data';
 import { MAP_DIAGRAM_ID } from '@/app/lib/types';
 
+/**
+ * The whole map, read from the map folder (ADR 010). Through updateMap, so
+ * the two repairs below are written back; a read that changes nothing writes
+ * nothing.
+ */
 export async function GET() {
   try {
-    // Team sites set SEED_ON_EMPTY=false so a new team's database starts empty
-    // instead of with the self-documentation map.
-    const seedOnEmpty = process.env.SEED_ON_EMPTY !== 'false';
-    const count = await prisma.waypoint.count();
-    if (seedOnEmpty && count === 0) {
-      for (const d of INITIAL_DIAGRAMS) {
-        await prisma.diagram.upsert({ where: { id: d.id }, update: {}, create: d });
-      }
-      for (const w of INITIAL_WAYPOINTS) {
-        await prisma.waypoint.create({
-          data: {
+    const map = await updateMap(map => {
+      // map:dev sets SEED_ON_EMPTY=false so a new subproject's map starts
+      // empty instead of with the self-documentation map.
+      const seedOnEmpty = process.env.SEED_ON_EMPTY !== 'false';
+      if (seedOnEmpty && map.waypoints.length === 0) {
+        const stamp = now();
+        for (const d of INITIAL_DIAGRAMS) {
+          if (!map.diagrams.some(x => x.id === d.id)) map.diagrams.push({ ...d, createdAt: stamp });
+        }
+        for (const w of INITIAL_WAYPOINTS) {
+          map.waypoints.push({
             id: w.id,
             label: w.label,
             type: w.type,
-            description: w.description,
-            notes: w.notes ?? null,
-            posX: w.position.x,
-            posY: w.position.y,
-          },
-        });
-      }
-      for (const e of INITIAL_EDGES) {
-        await prisma.edge.create({
-          data: { id: e.id, source: e.source, target: e.target, label: e.label ?? null },
-        });
-      }
-      for (const t of INITIAL_TOURS) {
-        await prisma.tour.create({
-          data: {
+            ...(w.description != null && { description: w.description }),
+            ...(w.notes != null && { notes: w.notes }),
+            position: { x: w.position.x, y: w.position.y },
+            diagramId: MAP_DIAGRAM_ID,
+            opensDiagramId: null,
+          });
+        }
+        for (const e of INITIAL_EDGES) {
+          map.edges.push({ id: e.id, source: e.source, target: e.target, ...(e.label != null && { label: e.label }) });
+        }
+        for (const t of INITIAL_TOURS) {
+          map.tours.push({
             id: t.id,
             name: t.name,
             description: t.description,
-            waypoints: {
-              create: t.stops.map((s, order) => ({
-                waypointId: s.waypointId,
-                order,
-                narrative: s.narrative?.trim() || null,
-              })),
-            },
-          },
-        });
+            createdAt: stamp,
+            updatedAt: stamp,
+            diagramId: MAP_DIAGRAM_ID,
+            stops: storedStops(t.stops),
+          });
+        }
       }
-    }
+      // Every diagramId names a diagram, and d-map always exists: a new or
+      // emptied folder gets it now, so no separate repair step is needed.
+      if (!map.diagrams.some(d => d.id === MAP_DIAGRAM_ID)) {
+        map.diagrams.push({ id: MAP_DIAGRAM_ID, name: 'Map', createdAt: now() });
+      }
+      return map;
+    });
 
-    // Every diagramId names a diagram, and d-map always exists. A database
-    // that got its columns without the migration (a dev.db synced with db
-    // push, a restore from an old backup) has waypoints on d-map but no
-    // Diagram row: put it there now, so no separate repair step is needed.
-    if ((await prisma.diagram.count({ where: { id: MAP_DIAGRAM_ID } })) === 0) {
-      await prisma.diagram.create({ data: { id: MAP_DIAGRAM_ID, name: 'Map' } });
-    }
-
-    const [diagramRows, waypointRows, appearanceRows, edgeRows, tourRows] = await Promise.all([
-      prisma.diagram.findMany({ orderBy: { createdAt: 'asc' } }),
-      prisma.waypoint.findMany(),
-      prisma.appearance.findMany(),
-      prisma.edge.findMany(),
-      prisma.tour.findMany({ include: { waypoints: true } }),
-    ]);
-
+    // In creation order, as the database returned them.
+    const byCreated = (a: { id: string; createdAt?: string }, b: { id: string; createdAt?: string }) =>
+      (a.createdAt ?? '').localeCompare(b.createdAt ?? '') || a.id.localeCompare(b.id);
     return Response.json({
-      diagrams: diagramRows.map(toDiagram),
-      waypoints: waypointRows.map(toWaypoint),
-      appearances: appearanceRows.map(toAppearance),
-      edges: edgeRows.map(toEdge),
-      tours: tourRows.map(toTour),
+      diagrams: [...map.diagrams].sort(byCreated),
+      waypoints: map.waypoints,
+      appearances: map.appearances,
+      edges: map.edges,
+      tours: [...map.tours].sort(byCreated),
     });
   } catch (err) {
     console.error('Failed to load data:', err);

@@ -298,8 +298,10 @@ app/
   lib/
     types.ts           — TypeScript interfaces (source of truth; waypoint types, Diagram, Appearance, MAP_DIAGRAM_ID)
     project.ts         — per-site settings (NEXT_PUBLIC_*), the Start-here tour pick, the diagram URL (?d=), breadcrumb path and diagram tree
-    db.ts              — database client (Turso in production, local SQLite in dev)
-    db-mappers.ts      — Prisma rows → AppState types; diagramsOn, linkAcrossDiagrams, stopOffDiagram
+    map-files.ts       — the map's file format: one JSON file per diagram, one record per line (ADR 010)
+    map-store.ts       — the store: reads MAP_DIR on every request, queued writes of changed files
+    db-mappers.ts      — link and position validation (edgeStyleData, linkAcrossDiagrams, endsOf, positionOf); its Prisma row mappers are unused
+    db.ts              — unused since json-store (ADR 010); remove-prisma deletes it
     waypoint-colors.ts, waypoint-icons.tsx — per-type colours and lucide icons
     make-room.ts       — layout adjustment around new waypoints
     seen.ts            — the red "new to you" halo and the tab-return refresh
@@ -307,7 +309,7 @@ app/
     edit-passcode.ts   — the optional per-site edit passcode
     sites.ts           — every site, from MY_SITE_URL and SITE_NAMES
     repo.ts, code-folder.ts — per-browser repo URL and local folder for file links
-    mock-data.ts       — seed data (used only on first DB run)
+    mock-data.ts       — seed data (written into an empty map folder unless SEED_ON_EMPTY=false)
   api/
     data/route.ts      — GET bulk load + seed
     waypoints/         — POST create, PUT/DELETE by id
@@ -316,22 +318,20 @@ app/
     diagrams/          — POST create, PUT rename / DELETE by id (Dec 10; d-map can't be deleted)
     appearances/       — POST, PUT/DELETE by waypoint and diagram (Dec 11: a waypoint on another diagram)
     backup-nightly/, reset-nightly/ — the Vercel crons (nightly backups; the demo's hourly reset)
-prisma/
-  schema.prisma        — DB schema (Diagram, Waypoint, Appearance, Edge, Tour, TourWaypoint)
-  dev.db               — empty placeholder; the app's dev.db is ./dev.db at the root (untracked; never commit it)
-tests/                 — Playwright tests (isolated prisma/test.db; snapshot-positions.ts and keep-positions.ts keep it stable)
+prisma/                — unused since json-store (ADR 010); remove-prisma deletes it
+tests/                 — Playwright tests against tests/fixtures/map/, copied fresh to tests/.map/ per run (snapshot-positions.ts and keep-positions.ts put pushed waypoints back)
 scripts/
-  dump-map.ts          — map:dump: write a map to maps/<name>/, one JSON file per diagram
-  seed-from-backup.ts  — map:load: rebuild a local SQLite cache from a map folder or an /api/data file
-  map-dev.ts           — map:dev: next dev on maps/<name>/<name>.db
+  map-dev.ts           — map:dev: next dev with MAP_DIR=maps/<name>
+  import-map.ts        — map:import: an /api/data dump (URL or file) into maps/<name>/
+  seed-from-backup.ts  — unused since json-store; remove-prisma deletes it
   snapshot-presentation.ts — the view-only Pages snapshot (notes and paths stripped)
   backup-all-sites.ts, restore-production-from-backup.ts — inherited from upstream, unused here
 maps/
-  <name>/              — one subproject's map of record: <diagram id>.json per diagram, committed; <name>.db is its gitignored local cache
+  <name>/              — one subproject's map: <diagram id>.json per diagram, committed, read and written by the app (local/ is plain npm run dev's, gitignored)
 .specify/
   memory/constitution.md — 8 principles
 specs/                 — Spec Kit feature specs
-docs/adr/              — Architectural Decision Records (009: nested diagrams)
+docs/adr/              — Architectural Decision Records (009: nested diagrams; 010: the map is JSON files)
 docs/agent/            — the reference files below
 ```
 
@@ -476,6 +476,7 @@ One line per built feature, by area, in the order of its file; the entry itself,
 - **A minimal map: the first stop glows, and a setting strips the chrome** (Dec 10)
 - **View-only presentations on GitHub Pages** (Dec 11)
 - **A map in the repo, one folder per subproject** (Dec 11)
+- **No database: the app reads and writes the map's JSON files** (Dec 11; ADR 010)
 
 ---
 
