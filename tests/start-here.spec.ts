@@ -12,7 +12,7 @@ test.describe('Start here walkthrough', () => {
     const card = page.getByRole('dialog', { name: 'Intro', exact: true });
     await expect(card).toBeVisible();
     await expect(card).toContainText('The map');
-    await expect(card).toContainText('1 of 4');
+    await expect(card).toContainText('1 of 3');
     await expect(page.getByTestId('start-here-highlight')).toBeVisible();
 
     await card.getByRole('button', { name: 'Next' }).click();
@@ -25,10 +25,9 @@ test.describe('Start here walkthrough', () => {
     await expect(page.locator('#tour-select')).not.toHaveValue('');
 
     await card.getByRole('button', { name: 'Back' }).click();
-    await expect(card).toContainText('2 of 4');
+    await expect(card).toContainText('2 of 3');
     await card.getByRole('button', { name: 'Next' }).click();
-    await card.getByRole('button', { name: 'Next' }).click();
-    await expect(card).toContainText('Make your own');
+    await expect(card).toContainText('Step through a tour');
     await card.getByRole('button', { name: 'Done' }).click();
     await expect(card).toHaveCount(0);
     // The tour it selected is left selected, ready to read.
@@ -47,7 +46,7 @@ test.describe('Start here walkthrough', () => {
     await expect(card).toHaveCount(0);
 
     await page.getByRole('button', { name: 'Intro', exact: true }).click();
-    await expect(card).toContainText('1 of 4');
+    await expect(card).toContainText('1 of 3');
   });
 
   test('Escape closes it without leaving an active tour', async ({ page }) => {
@@ -86,7 +85,7 @@ test.describe('Start here walkthrough', () => {
 
       await page.goto(`/?d=${diagramId}`);
       const card = page.getByRole('dialog', { name: 'Intro', exact: true });
-      await expect(card).toContainText('1 of 4');
+      await expect(card).toContainText('1 of 3');
       await card.getByRole('button', { name: 'Next' }).click();
       await card.getByRole('button', { name: 'Next' }).click();
       await expect(card).toContainText('Step through a tour');
@@ -103,16 +102,14 @@ test.describe('Start here walkthrough', () => {
     }
   });
 
-  test('on an empty map it has two steps and skips the tour ones', async ({ page }) => {
+  test('on an empty map it has one step and skips the tour ones', async ({ page }) => {
     await page.route('**/api/data', route =>
       route.fulfill({ json: { waypoints: [], edges: [], tours: [] } }),
     );
     await page.goto('/');
     const card = page.getByRole('dialog', { name: 'Intro', exact: true });
     await expect(card).toContainText('This map is empty');
-    await expect(card).toContainText('1 of 2');
-    await card.getByRole('button', { name: 'Next' }).click();
-    await expect(card).toContainText('Or start from a draft');
+    await expect(card).toContainText('1 of 1');
     await card.getByRole('button', { name: 'Done' }).click();
     await expect(card).toHaveCount(0);
   });

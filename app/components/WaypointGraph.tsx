@@ -29,7 +29,6 @@ import { WAYPOINT_COLORS } from '@/app/lib/waypoint-colors';
 import { WaypointTypeIcon } from '@/app/lib/waypoint-icons';
 import { makeRoom, type Box } from '@/app/lib/make-room';
 import { CANVAS_COLOR, MINIMAL_MAP } from '@/app/lib/project';
-import { CopyCommand, PLUGIN_INSTALL_URL, skillCommand, useSiteOrigin } from '@/app/components/ClaudeCodePanel';
 
 type WaypointNodeData = {
   waypoint: Waypoint;
@@ -1807,8 +1806,6 @@ function Graph({
         {tourHeader}
         <div className="flex-1 min-h-0 overflow-y-auto flex items-center justify-start pt-16 pb-8 px-4 text-gray-400 flex-col gap-3">
           <p>{isRoot ? 'No waypoints yet.' : 'Nothing on this diagram yet.'}</p>
-          {/* The first-tours card is for an empty site; a child diagram just starts empty. */}
-          {isRoot && <FirstToursCard />}
           <p className="mt-2 text-gray-500">{isRoot ? 'Or manually start adding waypoints:' : 'Start adding waypoints:'}</p>
           <button
             onClick={onAddWaypointClick}
@@ -2434,49 +2431,6 @@ function Graph({
         </ReactFlow>
       </div>
     </div>
-  );
-}
-
-// Empty-map pointer to the first-tours skill in the Cognitive Tours plugin
-// for Claude Code (plugins/cognitive-tours). A web page can't run a skill
-// (it runs in the user's terminal, in their checkout), so this copies the
-// command with this site's address filled in. The header's "Claude Code
-// skills" panel (ClaudeCodePanel.tsx) lists all five the same way.
-function FirstToursCard() {
-  const origin = useSiteOrigin();
-
-  return (
-    <section
-      aria-label="Don't start from a blank page"
-      className="mt-2 w-full max-w-md rounded-lg border border-gray-200 bg-white p-4 text-left text-sm text-gray-700"
-    >
-      <h2 className="text-base font-semibold text-gray-900">Don&apos;t start from a blank page</h2>
-      <p className="mt-2">
-        New to this repo? Open Claude Code inside it and run the <code>first-tours</code>{' '}skill. It reads the
-        code and docs, then adds a starting map here: about a dozen waypoints and two short tours
-        (one from the user&apos;s side, one from the builder&apos;s; at most 8 stops each).
-      </p>
-      <p className="mt-2">
-        It shows you the plan before adding anything, and marks everything it adds as drafted by
-        Claude, for you to check and rewrite in your own words.
-      </p>
-      <div className="mt-3">
-        <CopyCommand
-          command={skillCommand('first-tours', origin)}
-          testId="first-tours-command"
-          copyLabel="Copy command"
-        />
-      </div>
-      <p className="mt-2 text-xs text-gray-500">
-        Needs the{' '}
-        <a href={PLUGIN_INSTALL_URL} target="_blank" rel="noopener noreferrer" className="underline hover:text-gray-700">
-          Cognitive Tours plugin
-        </a>{' '}
-        for Claude Code. The skill offers to remember this site, so later skills need only{' '}
-        <code>/cognitive-tours:</code> and their name. This card only appears while the map is
-        completely empty.
-      </p>
-    </section>
   );
 }
 

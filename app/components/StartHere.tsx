@@ -18,7 +18,6 @@ type Step = {
 };
 
 const MAP = '[data-start-here="map"]';
-const SKILLS = '[data-start-here="skills"]';
 
 function stepsFor(mapIsEmpty: boolean, hasTours: boolean): Step[] {
   if (mapIsEmpty) {
@@ -28,12 +27,6 @@ function stepsFor(mapIsEmpty: boolean, hasTours: boolean): Step[] {
         title: 'This map is empty',
         body:
           'A map holds waypoints, the places worth knowing in a project: goals, needs, decisions, code, tests and open questions. Tours are guided walks through them, written by people. Start with Add first waypoint.',
-      },
-      {
-        target: SKILLS,
-        title: 'Or start from a draft',
-        body:
-          'Claude Code skills shows how to draft a starting map from your repo with Claude Code, for you to check and rewrite in your own words.',
       },
     ];
   }
@@ -62,12 +55,6 @@ function stepsFor(mapIsEmpty: boolean, hasTours: boolean): Step[] {
       },
     );
   }
-  steps.push({
-    target: SKILLS,
-    title: 'Make your own',
-    body:
-      'Add Waypoint and + New Tour let you write your own. Claude Code skills drafts a starting map from your repo, for you to check and rewrite in your own words.',
-  });
   return steps;
 }
 

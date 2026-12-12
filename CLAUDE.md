@@ -273,7 +273,7 @@ create yourself repair your own cognitive debt. AI is a scaffold, not a substitu
   command button for `/cognitive-tours:first-tours site <this site>` 
   (the plugin's name for it, since Nov 5): a web page can't run a 
   skill, so it hands over the command with its own address. Covered by 
-  Playwright tests ✅
+  Playwright tests ✅ (Removed from this fork on Dec 11, `strip-plugin-skills`.)
 - **The skills are a Claude Code plugin** (Nov 5), so students and 
   anyone else can use them in their own repos: 
   `/plugin install cognitive-tours --marketplace 
@@ -293,7 +293,7 @@ create yourself repair your own cognitive debt. AI is a scaffold, not a substitu
   line, only into a `CLAUDE.local.md` that git ignores. This repo's 
   line is in `CLAUDE.local.md`. The edge vocabulary is written into the 
   skills instead of read from this file. Docs: README "Skills for 
-  Claude Code" and `docs/GETTING-STARTED.md` §3 ✅
+  Claude Code" and `docs/GETTING-STARTED.md` §3 ✅ (Removed from this fork on Dec 11, `strip-plugin-skills`.)
 - **A "Claude Code skills" button on every site** (Nov 5; 
   `app/components/ClaudeCodePanel.tsx`), pinned right in the header 
   opposite the Project pill. It opens a panel with the plugin's install 
@@ -302,7 +302,7 @@ create yourself repair your own cognitive debt. AI is a scaffold, not a substitu
   so nobody has to find the address or type a command. first-tours is 
   marked "meant for an empty map" when the map isn't. Escape closes it 
   without leaving an active tour. The empty-map card shares its Copy 
-  control (`CopyCommand`). Covered by Playwright tests ✅
+  control (`CopyCommand`). Covered by Playwright tests ✅ (Removed from this fork on Dec 11, `strip-plugin-skills`.)
 - **Visitor counts on every site** (Nov 7): Vercel Web Analytics 
   (`@vercel/analytics` pinned at 2.0.1, `<Analytics />` in 
   `app/layout.tsx`). A site counts only once its Vercel project's 
@@ -1196,7 +1196,7 @@ create yourself repair your own cognitive debt. AI is a scaffold, not a substitu
   changes it violates my intent somehow or my intent descriptions need 
   to be updated"); the stale ADR *AI asks, the human writes* is the 
   example it would have caught. Listed in the Claude Code skills panel 
-  (covered by `tests/basic.spec.ts`) ✅
+  (covered by `tests/basic.spec.ts`) ✅ (Removed from this fork on Dec 11, `strip-plugin-skills`.)
 
 - **Edit tour asks before losing work** (Dec 7; `TourBar.tsx`). 
   **Delete tour** asks first ("Delete the tour "X" and its N stop 
@@ -2225,11 +2225,11 @@ create yourself repair your own cognitive debt. AI is a scaffold, not a substitu
   Run `/suggest-waypoint`, then `/suggest-tour`: they find what's worth 
   recording (decisions first) and, once you OK them, add the waypoints and stops; you write the descriptions and narratives. 
   Also useful any time you suspect work went unrecorded 
-  (`/suggest-waypoint since YYYY-MM-DD`).
+  (`/suggest-waypoint since YYYY-MM-DD`). (Removed from this fork on Dec 11, `strip-plugin-skills`.)
 - **Auditing reads the live site.** /audit-waypoints and /audit-tours 
   both read the site's /api/data directly (GET only; pass `site <url>` 
   for a team's site), so there's no dev.db refresh step. 
-  `scripts/seed-from-backup.ts` is still how to refresh local dev data.
+  `scripts/seed-from-backup.ts` is still how to refresh local dev data. (Removed from this fork on Dec 11, `strip-plugin-skills`.)
   - **Applying a schema migration to production (Turso).** Vercel builds 
   don't run migrations. Before merging a branch with a new migration to 
   `main`: (0) sign in to the Turso CLI with `turso auth login`, using 
@@ -2682,7 +2682,7 @@ Full constitution: .specify/memory/constitution.md
   tonight: a stale "implemented by" edge, a bridge still referencing a 
   component's old location, and a missing stop for a component that had 
   grown significantly (Tour Control Panel absent from the Architecture 
-  tour despite being a first-class piece of CognitiveToursApp.tsx now).
+  tour despite being a first-class piece of CognitiveToursApp.tsx now). (Removed from this fork on Dec 11, `strip-plugin-skills`.)
 
   Scope for a first version, read-only like audit-waypoints, one finding 
   at a time:
@@ -2825,7 +2825,7 @@ Full constitution: .specify/memory/constitution.md
   skill, so it runs in any repo); the plan lists which existing 
   waypoints shift and how far, and offers the nearest empty spot 
   instead if more than ~8 would move or any by over 300 px. On Batch 
-  A of the owner's map: 5 of 66 shifted, by 8–102 px.
+  A of the owner's map: 5 of 66 shifted, by 8–102 px. (Removed from this fork on Dec 11, `strip-plugin-skills`.)
 
 
 ---

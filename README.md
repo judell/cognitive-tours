@@ -2,7 +2,7 @@
 
 **Maps and guided tours of your code that you write yourself, linking why to how.**
 
-**[Try the demo](https://cognitive-tours-demo.vercel.app)** · [Install](#install) · [Quick start](#quick-start) · [Things to try](#things-to-try) · [The research](#the-research)
+**[Try the demo](https://cognitive-tours-demo.vercel.app)** · [The research](#the-research)
 
 [![A tour in Cognitive Tours: the map of waypoints on the left, the current stop and the bridge to the next one in Tour Controls on the right](docs/images/graph-view.png)](https://cognitive-tours-demo.vercel.app)
 
@@ -10,7 +10,7 @@
 
 - **Code outruns understanding.** With AI writing more of it, teams ship code nobody fully understands, and lose track of *why* it is the way it is (cognitive debt and intent debt).
 - **Writing the tour is how you get it back.** You place waypoints (goals, needs, decisions, code, tests, risks, open questions), connect them, and write guided tours that walk from why to how. Tours you write yourself rebuild your own understanding; tours you share pass some of it on.
-- **AI is a scaffold, not a substitute.** Claude Code skills can draft a starting map or ask you the right questions, but the understanding stays yours.
+- **AI is a scaffold, not a substitute.** AI can help you capture what you know, but the understanding stays yours.
 
 **Status:** a research prototype, built by its author with AI assistance (Claude Code), and used on itself: the map and tours describe how it was built. Feedback and ideas are welcome.
 
@@ -20,32 +20,6 @@
 - **A sandbox of your own** to write waypoints and tours: ask the author for one.
 
 More in **[Getting started](docs/GETTING-STARTED.md)**, including a map of Flask, a codebase the author didn't write.
-
-## Install
-
-The Claude Code plugin **cognitive-tours** works in any repo. In your terminal:
-
-```
-claude plugin install cognitive-tours --marketplace margaretstorey/cognitive-tours
-```
-
-Then restart Claude Code. Details, other ways to install, and updating: [Skills for Claude Code](#skills-for-claude-code).
-
-## Quick start
-
-1. Open your repo in Claude Code.
-2. Ask: **"Make a starting map of this repo."** The first time, use the full command from your site's **Claude Code skills** button, which tells the skill which map is yours; it offers to remember it.
-3. Read the drafted map on your site, then rewrite it in your own words: it's marked as drafted by Claude until you do.
-
-## Things to try
-
-| Ask Claude Code | On the map |
-|---|---|
-| "Make a starting map of this repo" | Click **Intro** for the walkthrough |
-| "Help me record what I just did" | Pick a tour and step through it with **Next** |
-| "Add this to a tour" | Open a stop's file in VS Code or on GitHub |
-| "Is my map out of date with the code?" | Write the bridge from one stop to the next in **Edit tour** |
-| "Which of my tours are stale?" | Filter by layer (intent, technical) to see one view of the map |
 
 ## The research
 
@@ -93,63 +67,7 @@ Tours link waypoints according to a goal (name of the tour)
 
 ## Skills for Claude Code
 
-A Claude Code plugin, **cognitive-tours**, bundles six skills that work in
-any repo. Install it once, **in your terminal**:
-
-```
-claude plugin install cognitive-tours --marketplace margaretstorey/cognitive-tours
-```
-
-or **inside Claude Code** (at Claude's prompt, not the shell's):
-
-```
-/plugin install cognitive-tours --marketplace margaretstorey/cognitive-tours
-```
-
-(Older Claude Code: `/plugin marketplace add margaretstorey/cognitive-tours`,
-then `/plugin install cognitive-tours@cognitive-tours`.) Restart any open
-Claude Code session to pick up the skills. To get a newer version later:
-`claude plugin update cognitive-tours`.
-
-You don't have to remember the commands: ask Claude Code in your own words,
-such as "make a starting map of this repo", "help me record what I just
-did", "add this to a tour" or "which of my tours are stale?", and it picks
-the right skill.
-
-- **`/cognitive-tours:first-tours site <url>`**: no blank page on a repo you
-  don't know yet. It reads the repo and, after you OK the plan, adds a
-  starting map: about a dozen waypoints and two short tours (the user's view
-  and the builder's view), marked as drafted by Claude for you to check and
-  rewrite. An empty map's **Copy command** button gives you this command
-  with the site filled in.
-- **`suggest-waypoint`, `suggest-tour`**: record recent work. After you OK
-  each small batch, they add the waypoints (placed beside related ones) or
-  the tour stops for you; you write the descriptions and narratives in the
-  app, with help if you ask.
-- **`audit-waypoints`, `audit-tours`**: report where the map has drifted from
-  the code: descriptions that no longer match their files, file paths that
-  no longer exist (with the commit that removed them), stale tour
-  narratives, and edge labels drifting apart.
-- **`audit-intent`**: checks your intent against the code: your goals, user
-  needs, features and decisions (on the map and in the repo's constitution,
-  specs and ADRs) against what recent commits did. Each finding asks you
-  which it is: a change that works against your intent, or intent that's
-  out of date because the code moved on deliberately. It only reports.
-
-**Try the skills on the demo.** The skills run in a copy of the repo a map
-describes, and the demo maps this repo. In a terminal:
-
-```
-git clone https://github.com/margaretstorey/cognitive-tours && cd cognitive-tours && claude
-```
-
-Then copy a command from the demo's **Claude Code skills** button (it has
-the demo's address filled in) and paste it into Claude Code. The demo has
-no passcode, and it resets every hour, so nothing you add there lasts.
-
-Or try it on a blank sandbox of your own (ask the author for one).
-Details in [docs/GETTING-STARTED.md](docs/GETTING-STARTED.md#3-the-ai-skills-claude-code).
-The plugin's files are in [`plugins/cognitive-tours/`](plugins/cognitive-tours/).
+The Claude Code skills (starting map, suggest, audit) live in the upstream repo, [margaretstorey/cognitive-tours](https://github.com/margaretstorey/cognitive-tours); this fork doesn't ship them.
 
 ---
 

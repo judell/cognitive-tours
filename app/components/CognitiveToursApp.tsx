@@ -26,7 +26,6 @@ import {
   diagramTree,
   pickStartHereTourId,
 } from '@/app/lib/project';
-import { ClaudeCodeSkillsButton } from '@/app/components/ClaudeCodePanel';
 import { StartHere } from '@/app/components/StartHere';
 import { EDIT_PASSCODE_HEADER } from '@/app/lib/edit-passcode';
 import { useRepoUrl } from '@/app/lib/repo';
@@ -1915,8 +1914,7 @@ export default function CognitiveToursApp() {
   const [diagramMenuOpen, setDiagramMenuOpen] = useState(false);
 
   // Ctrl/⌘-Z undoes the most recent delete, except while typing or with a
-  // form, the tour editor, or a dialog (the waypoint dialog, the skills
-  // panel, the Intro) open.
+  // form, the tour editor, or a dialog (the waypoint dialog, the Intro) open.
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
       if (e.key.toLowerCase() !== 'z' || !(e.metaKey || e.ctrlKey) || e.shiftKey || e.altKey) return;
@@ -2267,10 +2265,10 @@ export default function CognitiveToursApp() {
     <div className="flex flex-col h-screen overflow-hidden">
       {/* One row of chrome above the map (Dec 9), so the map gets the screen: the
           title and tagline, the site's Project pill and notice, the tour controls, the
-          exports, Intro and Claude Code skills, all as outlined pills in one flow. It
+          exports and Intro, all as outlined pills in one flow. It
           wraps like words in a sentence (each item on its own, no right-aligned group)
-          rather than hiding anything. No transform on this row: the walkthrough and the
-          skills panel are fixed-position elements inside it.
+          rather than hiding anything. No transform on this row: the walkthrough is a
+          fixed-position element inside it.
           NEXT_PUBLIC_SITE_COLOR and NEXT_PUBLIC_SITE_NOTICE (app/lib/project.ts)
           let a site, e.g. a demo, look different so nobody mistakes which one they're on. */}
       <div
@@ -2280,8 +2278,8 @@ export default function CognitiveToursApp() {
       >
         <h1 className="text-lg font-bold leading-7 text-white whitespace-nowrap">Cognitive Tours</h1>
         {/* A minimal map (Dec 10, NEXT_PUBLIC_MINIMAL_MAP): the title is the whole row.
-            Nothing below here renders, so the Intro never opens and the skills panel's
-            and tour editor's Escape handlers are never installed. */}
+            Nothing below here renders, so the Intro never opens and the tour
+            editor's Escape handlers are never installed. */}
         {!MINIMAL_MAP && (<>
         {/* Hidden on a narrow window rather than wrapping onto a line of its own; on a
             wider one it takes only the room the controls leave (flex-basis 0, grown to
@@ -2358,9 +2356,6 @@ export default function CognitiveToursApp() {
             hasTours={diagramTours.length > 0}
             onShowTour={showTourForStartHere}
           />
-          <span data-start-here="skills">
-            <ClaudeCodeSkillsButton mapIsEmpty={waypoints.length === 0} />
-          </span>
         </TourBar>
         </>)}
       </div>

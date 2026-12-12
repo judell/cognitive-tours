@@ -9,7 +9,6 @@ import { parseSiteColor, parseSiteNotice, pickStartHereTourId } from '../app/lib
 import { resetPlan } from '../app/api/reset-nightly/reset';
 import { EDIT_PASSCODE_HEADER, editAllowed, requireEditPasscode } from '../app/lib/edit-passcode';
 import { START_HERE_SEEN_KEY } from '../app/components/StartHere';
-import { startInRepoCommand } from '../app/components/ClaudeCodePanel';
 import { keepPositions } from './keep-positions';
 
 keepPositions(test);
@@ -945,8 +944,8 @@ test.describe('project name', () => {
 // controls and the header's buttons as pills, wrapping like words in a sentence.
 test.describe('one-row header', () => {
   type Item = { name: string; box: { x: number; y: number; width: number; height: number } };
-  const FULL_MAP = ['+ New Tour', 'Filter', 'Export full map ↓', 'Download backup ↓', 'Intro', 'Claude Code skills'];
-  const IN_TOUR = ['+ New Tour', 'Filter', 'Edit tour', 'Markdown View', 'Export tour ↓', 'Intro', 'Claude Code skills'];
+  const FULL_MAP = ['+ New Tour', 'Filter', 'Export full map ↓', 'Download backup ↓', 'Intro'];
+  const IN_TOUR = ['+ New Tour', 'Filter', 'Edit tour', 'Markdown View', 'Export tour ↓', 'Intro'];
 
   /** Everything in the row, in reading order, with its bounding box. */
   async function rowItems(page: import('@playwright/test').Page, buttons: string[]): Promise<Item[]> {
@@ -1019,17 +1018,12 @@ test.describe('one-row header', () => {
     expect(Math.abs(first2.box.x - items[0].box.x), `${first2.name} starts at the left`).toBeLessThan(2);
     expect(first2.box.y).toBeGreaterThan(last1.box.y + 10);
 
-    // Clickable where they landed: Filter's panel pops below the row, the
-    // skills panel opens from its pill.
+    // Clickable where they landed: Filter's panel pops below the row.
     const filter = page.getByRole('button', { name: 'Filter', exact: true });
     await filter.click();
     const selectAll = page.getByRole('button', { name: 'Select all' });
     await expect(selectAll).toBeVisible();
     expect((await selectAll.boundingBox())!.y).toBeGreaterThan((await filter.boundingBox())!.y + 20);
-    await page.getByRole('button', { name: 'Claude Code skills', exact: true }).click();
-    await expect(page.getByRole('dialog', { name: 'Claude Code skills for this map' })).toBeVisible();
-    await page.keyboard.press('Escape');
-    await expect(page.getByRole('dialog', { name: 'Claude Code skills for this map' })).toHaveCount(0);
   });
 });
 
@@ -1387,101 +1381,6 @@ test.describe('Start here tour setting', () => {
     expect(pickStartHereTourId(tours, 'Renamed or deleted')).toBe('t-arch');
     expect(pickStartHereTourId(tours, null)).toBe('t-arch');
     expect(pickStartHereTourId([], 'A Research Story Behind Cognitive Tours')).toBeNull();
-  });
-});
-
-test.describe('empty map points to /first-tours', () => {
-  test('shows the card with this site in the command, and copies it', async ({ page, context, baseURL }) => {
-    await context.grantPermissions(['clipboard-read', 'clipboard-write']);
-    await page.route('**/api/data', route =>
-      route.fulfill({ json: { waypoints: [], edges: [], tours: [] } }),
-    );
-    await page.goto('/');
-    const card = page.getByRole('region', { name: "Don't start from a blank page" });
-    await expect(card).toBeVisible();
-    // The build once dropped the space after <code>first-tours</code>.
-    await expect(card).toContainText('first-tours skill');
-    await expect(page.getByRole('button', { name: 'Add first waypoint' })).toBeVisible();
-    const origin = new URL(baseURL!).origin;
-    await expect(card.getByTestId('first-tours-command')).toHaveText(`/cognitive-tours:first-tours site ${origin}`);
-    await card.getByRole('button', { name: 'Copy command' }).click();
-    await expect(card.getByRole('button', { name: 'Copied' })).toBeVisible();
-    expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(`/cognitive-tours:first-tours site ${origin}`);
-    await expect(card.getByRole('link', { name: 'Cognitive Tours plugin' })).toHaveAttribute(
-      'href',
-      /github\.com\/margaretstorey\/cognitive-tours#skills-for-claude-code$/,
-    );
-  });
-
-  test('is not shown when the map has waypoints', async ({ page }) => {
-    await page.goto('/');
-    await expect(page.locator('.react-flow__node').first()).toBeVisible();
-    await expect(page.getByRole('region', { name: "Don't start from a blank page" })).toHaveCount(0);
-  });
-});
-
-test.describe('Claude Code skills panel', () => {
-  const SKILLS = ['first-tours', 'suggest-waypoint', 'suggest-tour', 'audit-waypoints', 'audit-tours', 'audit-intent'];
-
-  test('lists every skill with this site filled in, copies a command, and closes on Escape', async ({ page, context, baseURL }) => {
-    await context.grantPermissions(['clipboard-read', 'clipboard-write']);
-    await page.goto('/');
-    await page.getByRole('button', { name: 'Claude Code skills' }).click();
-    const dialog = page.getByRole('dialog', { name: 'Claude Code skills for this map' });
-    await expect(dialog).toBeVisible();
-
-    await expect(dialog.getByTestId('install-command')).toHaveText(
-      'claude plugin install cognitive-tours --marketplace margaretstorey/cognitive-tours',
-    );
-    const origin = new URL(baseURL!).origin;
-    for (const skill of SKILLS) {
-      const command = dialog.getByTestId(`command-${skill}`);
-      await expect(command).toHaveText(`/cognitive-tours:${skill} site ${origin}`);
-      // The whole command is visible (wrapped), not cut off.
-      expect(await command.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
-    }
-    await expect(dialog.getByTestId('first-time-note')).toContainText('The first time, copy a full command');
-    await expect(dialog.getByTestId('first-time-note')).toContainText('Or just ask Claude Code in your own words');
-    // How to get there: Claude Code, an update line, and (no repo set on the
-    // test site) cd into your copy, then `claude`. No reset note off the demo.
-    await expect(dialog.getByTestId('skills-intro')).toContainText('The suggest skills add the waypoints');
-    await expect(dialog.getByTestId('update-command')).toHaveText('claude plugin update cognitive-tours');
-    await expect(dialog.getByTestId('start-steps')).toContainText('then type claude');
-    await expect(dialog.getByTestId('reset-note')).toHaveCount(0);
-    // This map has waypoints, so first-tours says it's meant for an empty one.
-    await expect(dialog.getByTestId('skill-first-tours')).toContainText('Meant for an empty map');
-
-    const row = dialog.getByTestId('skill-suggest-waypoint');
-    await row.getByRole('button', { name: 'Copy' }).click();
-    await expect(row.getByRole('button', { name: 'Copied' })).toBeVisible();
-    expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(
-      `/cognitive-tours:suggest-waypoint site ${origin}`,
-    );
-
-    await page.keyboard.press('Escape');
-    await expect(dialog).toHaveCount(0);
-  });
-
-  test('a site that knows its repo offers a clone-and-start command', () => {
-    expect(startInRepoCommand('https://github.com/margaretstorey/cognitive-tours')).toBe(
-      'git clone https://github.com/margaretstorey/cognitive-tours && cd cognitive-tours && claude',
-    );
-    expect(startInRepoCommand('https://github.com/acme-startup/acme/')).toBe(
-      'git clone https://github.com/acme-startup/acme/ && cd acme && claude',
-    );
-    expect(startInRepoCommand(null)).toBeNull();
-  });
-
-  test('Escape closes the panel without leaving an active tour', async ({ page }) => {
-    await page.goto('/');
-    await page.getByLabel('Tour:').selectOption({ label: 'New Developer Orientation' });
-    await expect(page.getByTestId('tour-header')).toBeVisible();
-
-    await page.getByRole('button', { name: 'Claude Code skills' }).click();
-    await page.keyboard.press('Escape');
-    await expect(page.getByRole('dialog', { name: 'Claude Code skills for this map' })).toHaveCount(0);
-    await expect(page.getByTestId('tour-header')).toBeVisible();
-    await expect(page.locator('#tour-select')).not.toHaveValue('');
   });
 });
 
