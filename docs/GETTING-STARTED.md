@@ -41,7 +41,7 @@ Use **Download backup** (top right) to save a copy, and **Export tour** or
 
 - **Ask for a site.** Each team in the author's course gets its own site and
   database, with an empty map.
-- **Or run your own copy,** locally or deployed: see [SETUP.md](../SETUP.md).
+- **Or run your own copy:** see "Running locally" in the [README](../README.md#running-locally).
 
 ## 3. The AI skills (Claude Code)
 

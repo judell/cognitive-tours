@@ -98,6 +98,8 @@ empty map of your own; plain `npm run dev` opens a scratch map in
 link or tour. To share your work, commit and push; to pick up someone
 else's, pull and reload.
 
+**A note on Bram.** This repo is maintained using [Bram](https://github.com/judell/bram), a workspace that routes AI-agent changes through an approval Worklist. If you don't use Bram, ignore the Bram parts: the "driven through Bram" section of `AGENTS.md` and the `bram:start`/`bram:end` import at the end of `CLAUDE.md`. Nothing in the app depends on Bram. If your AI agent starts proposing "worklist items", tell it Bram isn't in use here, or delete those lines from your copy. To use Bram yourself, install it and run its Setup on your clone.
+
 ---
 
 ## Architecture
