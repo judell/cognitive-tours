@@ -6,7 +6,6 @@ import {
   ReactFlowProvider,
   Background,
   ConnectionMode,
-  ControlButton,
   Controls,
   Handle,
   Panel,
@@ -96,30 +95,34 @@ const HANDLE_SPOTS: { id: HandleId; position: Position; style: React.CSSProperti
 ];
 const HANDLE_CLASS = '!bg-gray-400';
 
-// The Aa control's three steps, remembered per browser as the label size
-// (React Flow's default label is 10px). The line's stroke and the end
-// symbols' size follow the same step, so bigger labels mean bigger symbols;
-// the first step is already half again the size the symbols were first drawn
-// at (12px on a 1px line), which read as tiny at the zoom a whole map needs.
-// (24/30/36 was tried first and read as too big: "one font size smaller".)
+// Link label, end-symbol and stroke sizes come in four steps, and the graph
+// picks the one whose label, times the viewport's zoom, is closest to about
+// LINK_TARGET_PX on screen (Dec 11, tours-menu-and-label-size: it replaced
+// the Aa button). A diagram fitted near zoom 1 keeps the 10px label; a crowded
+// one fitted at 0.6 gets 20px. The first step is already half again the size
+// the symbols were first drawn at (12px on a 1px line).
 const LINK_SIZE_STEPS = [
   { label: 10, symbol: 18, stroke: 2 },
   { label: 13, symbol: 24, stroke: 2.5 },
   { label: 16, symbol: 30, stroke: 3 },
+  { label: 20, symbol: 36, stroke: 3.5 },
 ] as const;
 type LinkSizeStep = (typeof LINK_SIZE_STEPS)[number];
-const LINK_LABEL_SIZES: readonly number[] = LINK_SIZE_STEPS.map(s => s.label);
-const LINK_LABEL_SIZE_KEY = 'cognitiveTours.linkLabelSize';
-function linkSizeStep(labelSize: number): LinkSizeStep {
-  return LINK_SIZE_STEPS.find(s => s.label === labelSize) ?? LINK_SIZE_STEPS[0];
+const LINK_TARGET_PX = 12;
+// Only change step when the new one is clearly closer (about 10%), so a zoom
+// sitting on a band edge doesn't flip back and forth.
+const LINK_HYSTERESIS = 0.1;
+function linkStepError(step: LinkSizeStep, zoom: number): number {
+  return Math.abs(Math.log((step.label * zoom) / LINK_TARGET_PX));
 }
-function nextLinkLabelSize(labelSize: number): number {
-  return LINK_LABEL_SIZES[(LINK_LABEL_SIZES.indexOf(labelSize) + 1) % LINK_LABEL_SIZES.length];
-}
-function storedLinkLabelSize(): number {
-  if (typeof window === 'undefined') return LINK_LABEL_SIZES[0];
-  const n = Number(window.localStorage.getItem(LINK_LABEL_SIZE_KEY));
-  return LINK_LABEL_SIZES.includes(n) ? n : LINK_LABEL_SIZES[0];
+function pickLinkStepIndex(zoom: number, current: number): number {
+  let best = current;
+  let bestErr = linkStepError(LINK_SIZE_STEPS[current], zoom) - LINK_HYSTERESIS;
+  LINK_SIZE_STEPS.forEach((s, i) => {
+    const err = linkStepError(s, zoom);
+    if (err < bestErr) { best = i; bestErr = err; }
+  });
+  return best;
 }
 
 // The tour's path on the map. The bridge (current stop → next) is drawn in
@@ -467,11 +470,11 @@ interface WaypointGraphProps {
   onCreateTour?: (name: string) => void;
   onDeleteTour?: (id: string) => void;
   /**
-   * The name of the active tour's own diagram when that isn't the diagram
-   * shown (Dec 11, tour-across-diagrams): the tour is then in `tours` too, and
-   * the menu lists it first, checked, as "<name> (from <diagram>)".
+   * Every tour of the site under its home diagram, in the Diagrams menu's
+   * order (Dec 11, tours-menu-and-label-size Part A); the menu heads each
+   * group with the diagram's name.
    */
-  activeTourFrom?: string | null;
+  tourGroups?: { id: string; name: string; tours: Tour[] }[];
   /** Told when the menu opens or closes, so the card's Escape yields to it. */
   onTourMenuOpenChange?: (open: boolean) => void;
   /**
@@ -515,6 +518,7 @@ const NEW_NODE_WIDTH = 180;
 const NEW_NODE_HEIGHT = 60;
 const NEW_NODE_MARGIN = 16;
 
+const NO_TOUR_GROUPS: { id: string; name: string; tours: Tour[] }[] = [];
 const NO_DIAGRAM_TREE: { id: string; name: string; depth: number }[] = [];
 const NO_TOURS: Tour[] = [];
 const NO_IDS = new Set<string>();
@@ -565,7 +569,7 @@ function Graph({
   coveredRef,
   tours = NO_TOURS,
   activeTourId = null,
-  activeTourFrom = null,
+  tourGroups = NO_TOUR_GROUPS,
   onSelectTour,
   onCreateTour,
   onDeleteTour,
@@ -1097,21 +1101,31 @@ function Graph({
     return () => cancelAnimationFrame(frame);
   }, [tourKey, currentStopId, searching, getInternalNode, getViewport, setViewport, coveredRef]);
 
-  // Link label size (the Aa control in the corner). React Flow measures a
-  // label's background only when the label text changes, so on a size change
-  // the labels are left out for one frame and come back at the new size.
-  // Read once on mount: the graph only renders client-side, after the data
-  // has loaded, so there is no server render to disagree with.
-  const [linkLabelSize, setLinkLabelSize] = useState<number>(() => storedLinkLabelSize());
+  // Link label size follows the zoom. React Flow measures a label's
+  // background only when the label text changes, so on a step change the
+  // labels are left out for one frame and come back at the new size. Read
+  // after every move ends (fits, and hand pans and zooms once they settle),
+  // never mid-gesture, and once after the initial fit.
+  const [linkStepIdx, setLinkStepIdx] = useState(0);
+  const linkStepRef = useRef(0);
   const [relabelling, setRelabelling] = useState(false);
-  const linkSize = linkSizeStep(linkLabelSize);
-  const cycleLinkLabelSize = useCallback(() => {
-    const next = nextLinkLabelSize(linkLabelSize);
-    window.localStorage.setItem(LINK_LABEL_SIZE_KEY, String(next));
-    setLinkLabelSize(next);
+  const linkSize = LINK_SIZE_STEPS[linkStepIdx];
+  const linkLabelSize = linkSize.label;
+  const updateLinkStep = useCallback((zoom: number) => {
+    const next = pickLinkStepIndex(zoom, linkStepRef.current);
+    if (next === linkStepRef.current) return;
+    linkStepRef.current = next;
+    setLinkStepIdx(next);
     setRelabelling(true);
     requestAnimationFrame(() => setRelabelling(false));
-  }, [linkLabelSize]);
+  }, []);
+  const onGraphMoveEnd = useCallback((_e: unknown, viewport: { zoom: number }) => {
+    updateLinkStep(viewport.zoom);
+  }, [updateLinkStep]);
+  const onGraphInit = useCallback(() => {
+    // The initial fit applies a frame or two after init.
+    requestAnimationFrame(() => requestAnimationFrame(() => updateLinkStep(getViewport().zoom)));
+  }, [updateLinkStep, getViewport]);
 
   // The tour's path, in both views: each pair of consecutive stops walked so
   // far (i → i+1 with i+1 ≤ current) is the trail; the current stop → next is
@@ -1404,23 +1418,16 @@ function Graph({
     if (clickTimerRef.current) clearTimeout(clickTimerRef.current);
   }, []);
   // The Tours menu (Dec 10, tour-icon), above the Route button in the
-  // bottom-left stack: the diagram's tours to select (the active one
+  // bottom-left stack: every tour of the site, under its home diagram, to select (the active one
   // checked), None, New tour (a name box in the menu; Enter or Create makes
   // an empty tour of this diagram and selects it) and, during a tour, Delete
-  // tour (asks first, in the editor's words). Listed alphabetically, as the
-  // header's selector lists them.
+  // tour (asks first, in the editor's words). Grouped and ordered as the
+  // header's selector lists them (tourGroups).
   const [tourMenuOpen, setTourMenuOpen] = useState(false);
   const [namingTour, setNamingTour] = useState(false);
   const [newTourName, setNewTourName] = useState('');
   const [confirmingTourDelete, setConfirmingTourDelete] = useState(false);
   const tourMenuRef = useRef<HTMLDivElement>(null);
-  // Alphabetical; an active tour from another diagram first.
-  const sortedTours = useMemo(() => {
-    const sorted = [...tours].sort((a, b) => a.name.localeCompare(b.name));
-    const i = activeTourFrom ? sorted.findIndex(t => t.id === activeTourId) : -1;
-    return i < 0 ? sorted : [sorted[i], ...sorted.slice(0, i), ...sorted.slice(i + 1)];
-  }, [tours, activeTourId, activeTourFrom]);
-  const tourMenuLabel = (t: Tour) => (t.id === activeTourId && activeTourFrom ? `${t.name} (from ${activeTourFrom})` : t.name);
   const activeTour = tours.find(t => t.id === activeTourId) ?? null;
   const closeTourMenu = useCallback(() => {
     setTourMenuOpen(false);
@@ -1731,6 +1738,7 @@ function Graph({
         // links fade as a whole; waypoints slide aside while making room, and
         // only then (drags stay instant).
         className={`ct-graph flex-1 min-h-0 relative ${roomAnimating ? 'ct-room-animating' : ''}`}
+        data-link-size={linkLabelSize}
         data-connecting={connecting ? 'true' : undefined}
         ref={paneRef}
         onMouseMove={onPaneMouseMove}
@@ -1758,6 +1766,8 @@ function Graph({
           onPaneClick={onPaneClick}
           onEdgeClick={onEdgeClick}
           onEdgeDoubleClick={onEdgeClick}
+          onInit={onGraphInit}
+          onMoveEnd={onGraphMoveEnd}
           fitView
           fitViewOptions={{ padding: 0.2 }}
           // React Flow's default minimum is 0.5, too close to show a large map
@@ -1910,8 +1920,8 @@ function Graph({
                   data-testid="tour-menu-popover"
                   className="absolute bottom-full left-0 mb-2 w-64 rounded-lg bg-white border border-gray-300 shadow-lg p-1.5 text-sm flex flex-col gap-0.5"
                 >
-                  {sortedTours.length === 0 ? (
-                    <p className="px-2 py-1.5 text-gray-500">No tours on this diagram yet</p>
+                  {tourGroups.length === 0 ? (
+                    <p className="px-2 py-1.5 text-gray-500">No tours yet</p>
                   ) : (
                     <>
                       <button
@@ -1929,7 +1939,10 @@ function Graph({
                         <span className="w-4 shrink-0">{!activeTourId && <Check size={14} aria-hidden="true" />}</span>
                         <span className="truncate">None (show this diagram)</span>
                       </button>
-                      {sortedTours.map(t => (
+                      {tourGroups.map(g => (
+                        <div key={g.id} role="group" aria-label={g.name} className="flex flex-col gap-0.5">
+                          <p data-testid="tour-menu-group" data-diagram-id={g.id} className="px-2 pt-1.5 text-xs font-medium text-gray-500 truncate">{g.name}</p>
+                          {g.tours.map(t => (
                         <button
                           key={t.id}
                           type="button"
@@ -1937,7 +1950,7 @@ function Graph({
                           aria-checked={t.id === activeTourId}
                           data-testid="tour-menu-item"
                           data-tour-id={t.id}
-                          title={tourMenuLabel(t)}
+                          title={t.name}
                           onClick={() => {
                             onSelectTour?.(t.id);
                             closeTourMenu();
@@ -1945,8 +1958,10 @@ function Graph({
                           className={`${MENU_ITEM_CLASS} ${t.id === activeTourId ? 'font-medium text-gray-900' : 'text-gray-800'}`}
                         >
                           <span className="w-4 shrink-0">{t.id === activeTourId && <Check size={14} aria-hidden="true" />}</span>
-                          <span className="truncate">{tourMenuLabel(t)}</span>
+                          <span className="truncate">{t.name}</span>
                         </button>
+                      ))}
+                        </div>
                       ))}
                     </>
                   )}
@@ -2020,19 +2035,7 @@ function Graph({
                 <Route size={18} aria-hidden="true" />
               </button>
             </div>
-            <Controls position="bottom-left" className="!static !m-0">
-              {/* Link size: labels 10 → 13 → 16 px and round again, lines and
-                  symbols with them, remembered per browser. */}
-              <ControlButton
-                onClick={cycleLinkLabelSize}
-                title={`Link labels ${linkLabelSize}px, symbols ${linkSize.symbol}px. Click for ${nextLinkLabelSize(linkLabelSize)}px labels`}
-                aria-label="Link label size"
-                data-testid="link-label-size"
-                data-size={linkLabelSize}
-              >
-                <span style={{ fontSize: 11, fontWeight: 700, lineHeight: 1 }}>Aa</span>
-              </ControlButton>
-            </Controls>
+            <Controls position="bottom-left" className="!static !m-0" />
           </Panel>
           <EdgeMarkerDefs size={linkSize.symbol} />
           {/* Add Waypoint lives on the canvas (the dialog shows one waypoint at a

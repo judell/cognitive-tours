@@ -481,6 +481,8 @@ create yourself repair your own cognitive debt. AI is a scaffold, not a substitu
   background only when its text changes, so the labels are left out for 
   one frame on a size change and come back at the new size (Jon, Dec 9: 
   "a very concise affordance to increase the font of all the labels"). 
+  (Dec 11: the Aa button is gone, replaced by a size that follows the 
+  zoom; see "Link size follows the zoom".) 
   **Lines and symbols are bigger, and follow Aa** (Dec 9, 
   `bigger-link-symbols`): every link is 2 px wide and the end symbols 
   18 px, half again their first size (12 px on a 1 px line; Jon: "The 
@@ -770,7 +772,10 @@ create yourself repair your own cognitive debt. AI is a scaffold, not a substitu
   z-40/z-50 form and dialogs), growing downward to at most 85 % of the 
   map area's height and scrolling inside after that. Top to bottom: the 
   header row (**Stop N of M**, **Prev**, **Next**, **×**; only **×** 
-  for a waypoint outside the tour or a link), the type chip and label, 
+  for a waypoint outside the tour or a link; since Dec 11, 
+  `card-close-inline`, a card that isn't a stop has no header row and its 
+  × sits on the body's first line, beside the type chip or "About this 
+  link": "The X doesn't need to take up its own row"), the type chip and label, 
   for a stop with a narrative the narrative in amber 
   (`docent-narrative-bar`, now above the sections: the tour's words are 
   what the card is for), then three **expanders** (buttons with 
@@ -1062,7 +1067,9 @@ create yourself repair your own cognitive debt. AI is a scaffold, not a substitu
   diagram, and descending or ascending ends the active tour (a tour 
   moved off the diagram by a teammate ends on the next refresh; since 
   Dec 11 a diagram change no longer ends a tour, see "A tour can cross 
-  diagrams"). 
+  diagrams"). **Replaced Dec 11** (`tours-menu-and-label-size` Part A): the 
+  selector and the Tours menu list every tour of the site, grouped by home 
+  diagram; the greyed `tours-elsewhere` line is gone. 
   `pickStartHereTourId(tours, name, diagramId)` takes the diagram's 
   tours, so `NEXT_PUBLIC_START_HERE_TOUR`, the Intro and the open-on-tour 
   launch apply to the root on launch and to a child when deep-linked to 
@@ -2073,7 +2080,9 @@ create yourself repair your own cognitive debt. AI is a scaffold, not a substitu
   **Add to tour** on any diagram appends to the active tour (the frame box 
   goes first only on the tour's own diagram's door). The **Tours menu** 
   lists an active tour from another diagram at the top, checked, "<name> 
-  (from <diagram>)", and so does the header's Tour: selector. Known limits: 
+  (from <diagram>)", and so does the header's Tour: selector (**replaced 
+  Dec 11**: both now list every tour under its diagram, with no "(from …)"; 
+  see `tours-menu-and-label-size` Part A). Known limits: 
   Export tour and the Markdown view title such a tour with the diagram 
   shown, not its own; Make a diagram still refuses a selection holding a 
   stop of a tour on this diagram, which no longer strictly matters. Edit tour and Export tour resolve stops from every 
@@ -2107,6 +2116,48 @@ create yourself repair your own cognitive debt. AI is a scaffold, not a substitu
   nothing is selected or dragged, and `z-10` keeps it above the hover 
   attachment points. A non-door has neither glyph and the frame box never 
   the down one. Every site. Covered by `tests/diagrams.spec.ts` ✅
+
+- **The Tours menu and the Tour: selector list every tour on the site** 
+  (Dec 11, `tours-menu-and-label-size` Part A; `CognitiveToursApp.tsx`, 
+  `WaypointGraph.tsx`, `TourBar.tsx`). Jon, Dec 11: "since tours can cross 
+  diagrams now, I don't think we should limit the tours that we show on the 
+  tours menu to the current diagram. It should be a complete list, just like 
+  ... the diagrams are a complete list." Both lists are grouped under each 
+  tour's home diagram (`Tour.diagramId`), in the Diagrams menu's tree order 
+  (`diagramTree`), a small grey non-selectable heading per diagram in the 
+  menu (`tour-menu-group`, `data-diagram-id`) and one `<optgroup>` per 
+  diagram in the selector; tours alphabetical within a group; a diagram 
+  with no tours has no group. The active tour is checked wherever it lives; 
+  the "(from <diagram>)" label (`activeTourFrom`, `tourMenuLabel`) and the 
+  greyed `tours-elsewhere` line are gone; "No tours on this diagram yet" is 
+  "No tours yet", shown only when the site has none. **Selecting a tour of 
+  another diagram goes there first** (`selectTourAnywhere`: `goToDiagram`, 
+  `?d=` pushed so Back returns, then `selectTour`: whole fit, no stop open, 
+  stop 1 glowing); since a diagram change no longer ends a tour, the tour 
+  stays active. New tour still creates on the diagram shown; None and Delete 
+  tour are unchanged; `pickStartHereTourId` is unchanged. No data, API or 
+  schema change. Covered by `tests/diagrams.spec.ts` ✅
+- **Link size follows the zoom; the Aa button is gone** (Dec 11, 
+  `tours-menu-and-label-size` Part B; `WaypointGraph.tsx`). Jon: "The 
+  font adjuster should be automatic and not need to exist as a button. I 
+  use it to compensate for the number of objects that are on the screen. 
+  It should just adapt." `LINK_SIZE_STEPS` gains a fourth step (label 20, 
+  symbol 36, stroke 3.5); the graph picks the step whose label times the 
+  viewport zoom is closest to about 12 px on screen, so a diagram fitted 
+  near zoom 1 keeps 10 px and a crowded one fitted at 0.6 gets 20 px. It 
+  is read on React Flow's `onMoveEnd` (after every fit, and after a hand 
+  pan or zoom settles, never mid-gesture) and once after the initial fit 
+  (`onInit`), with a 10 % hysteresis so a zoom on a band edge doesn't 
+  flip. The one-frame `relabelling` dance (React Flow measures a label's 
+  background only when its text changes) runs only when the step changes. 
+  Gone: the button (`link-label-size`), `nextLinkLabelSize`, 
+  `storedLinkLabelSize` and the localStorage key (a stored value is simply 
+  not read). The canvas wrapper (`.ct-graph`) carries `data-link-size` 
+  (the label px) for tests. Every site; no data, API or schema change. 
+  Covered by `tests/link-style.spec.ts` (zooming out raises the size and 
+  a label's font, zooming in lowers it, no Aa button; stroke and symbols 
+  follow the step) and the two stack-position tests in 
+  `tests/basic.spec.ts`, now anchored on React Flow's controls ✅
 
 ### What is NOT yet built
 - File content preview in detail panel

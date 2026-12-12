@@ -76,9 +76,9 @@ test.describe('create a waypoint', () => {
     await page.goto('/');
     const icon = page.getByTestId('create-waypoint');
     await expect(icon).toHaveAttribute('title', 'New waypoint');
-    // Above React Flow's zoom controls and the Aa button, at the same left edge.
+    // Above React Flow's zoom controls, at the same left edge.
     const iconBox = (await icon.boundingBox())!;
-    const aaBox = (await page.getByTestId('link-label-size').boundingBox())!;
+    const aaBox = (await page.locator('.react-flow__controls').boundingBox())!;
     expect(iconBox.y + iconBox.height).toBeLessThanOrEqual(aaBox.y);
     expect(Math.abs(iconBox.x - aaBox.x)).toBeLessThan(8);
     await icon.click();
@@ -689,10 +689,10 @@ test.describe('the Tours menu', () => {
     await page.goto('/');
     const icon = page.getByTestId('tour-menu');
     await expect(icon).toHaveAttribute('title', 'Tours');
-    // Under New waypoint, above the Aa button, at the same left edge.
+    // Under New waypoint, above React Flow's controls, at the same left edge.
     const createBox = (await page.getByTestId('create-waypoint').boundingBox())!;
     const iconBox = (await icon.boundingBox())!;
-    const aaBox = (await page.getByTestId('link-label-size').boundingBox())!;
+    const aaBox = (await page.locator('.react-flow__controls').boundingBox())!;
     expect(createBox.y + createBox.height).toBeLessThanOrEqual(iconBox.y);
     expect(iconBox.y + iconBox.height).toBeLessThanOrEqual(aaBox.y);
     expect(Math.abs(iconBox.x - createBox.x)).toBeLessThan(8);

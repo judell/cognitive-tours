@@ -95,7 +95,8 @@ test('an arrow at the to-end and a dashed line are drawn, saved, and still there
   await panel.getByRole('group', { name: 'Line' }).getByRole('button', { name: 'Dashed' }).click();
 
   await expect(path).toHaveAttribute('marker-end', /url\(/);
-  await expect(path).toHaveCSS('stroke-dasharray', /^8(px)?, 5(px)?$/);
+  // Dashed; the pattern scales with the stroke, which follows the zoom.
+  await expect(path).toHaveCSS('stroke-dasharray', /^\d+(\.\d+)?(px)?, \d+(\.\d+)?(px)?$/);
   await expect.poll(async () => {
     const e = await getEdge(request, edgeId);
     return e && `${e.endMarker}/${e.lineStyle}/${e.startMarker ?? '-'}/${e.label}`;
@@ -110,7 +111,7 @@ test('an arrow at the to-end and a dashed line are drawn, saved, and still there
   const again = page.getByTestId(`rf__edge-${edgeId}`).locator('path.react-flow__edge-path');
   await expect(again).toHaveAttribute('marker-end', /url\(/);
   await expect(again).toHaveAttribute('marker-start', /ct-marker-diamond/);
-  await expect(again).toHaveCSS('stroke-dasharray', /^8(px)?, 5(px)?$/);
+  await expect(again).toHaveCSS('stroke-dasharray', /^\d+(\.\d+)?(px)?, \d+(\.\d+)?(px)?$/);
   // The symbols' definitions are on the canvas, so the markers resolve.
   await expect(page.locator('marker#ct-marker-diamond')).toHaveCount(1);
   await expect(page.locator('marker#ct-marker-circle')).toHaveCount(1);
@@ -141,27 +142,49 @@ test('choosing None and Solid clears the fields; the server refuses an unknown s
   expect((await request.put(`/api/edges/e-does-not-exist-${rand()}`, { data: { label: 'x' } })).status()).toBe(404);
 });
 
-test('the Aa control makes every link label bigger and remembers it', async ({ page, request }) => {
+// tours-menu-and-label-size Part B: the link size follows the zoom (the Aa
+// button is gone). Zoom with React Flow's own controls, then wait for the
+// canvas's data-link-size to settle on a new step.
+async function zoomUntilSizeChanges(page: Page, control: 'zoom-out' | 'zoom-in', from: number) {
+  const canvas = page.locator('.ct-graph');
+  const btn = page.locator(`.react-flow__controls-${control === 'zoom-out' ? 'zoomout' : 'zoomin'}`);
+  for (let i = 0; i < 25; i++) {
+    // (the whole test map can be fitted far out, so allow many steps)
+    await btn.click();
+    await page.waitForTimeout(450);
+    if (Number(await canvas.getAttribute('data-link-size')) !== from) break;
+  }
+  await expect(canvas).not.toHaveAttribute('data-link-size', String(from));
+  return Number(await canvas.getAttribute('data-link-size'));
+}
+
+test('zooming out raises the link label size, zooming in lowers it; no Aa button', async ({ page, request }) => {
   const [a, b] = await addWaypoints(request, [`Size From ${rand()}`, `Size To ${rand()}`], true);
   const edgeId = await addEdge(request, a, b, { label: `sized ${rand()}` });
 
   await page.goto('/');
+  await expect(page.getByTestId('link-label-size')).toHaveCount(0);
+  const canvas = page.locator('.ct-graph');
   const text = page.getByTestId(`rf__edge-${edgeId}`).locator('text.react-flow__edge-text');
-  await expect(text).toHaveCSS('font-size', '10px');
+  await expect(text).toBeVisible();
+  // Let the initial fit settle, then read where we start.
+  await page.waitForTimeout(1000);
+  const start = Number(await canvas.getAttribute('data-link-size'));
+  await expect(text).toHaveCSS('font-size', `${start}px`);
 
-  const control = page.getByTestId('link-label-size');
-  await control.click();
-  await expect(text).toHaveCSS('font-size', '13px');
-  await control.click();
-  await expect(text).toHaveCSS('font-size', '16px');
+  // Zoom in first if already at the largest step, so zooming out has room to raise it.
+  let base = start;
+  if (base === 20) base = await zoomUntilSizeChanges(page, 'zoom-in', base);
+  const out = await zoomUntilSizeChanges(page, 'zoom-out', base);
+  expect(out).toBeGreaterThan(base);
+  await expect(text).toHaveCSS('font-size', `${out}px`);
   // The label's background grows with it (React Flow re-measures on remount).
   const bg = page.getByTestId(`rf__edge-${edgeId}`).locator('rect.react-flow__edge-textbg');
-  await expect.poll(async () => Number(await bg.getAttribute('height'))).toBeGreaterThan(16);
+  await expect.poll(async () => Number(await bg.getAttribute('height'))).toBeGreaterThan(out);
 
-  await page.reload();
-  await expect(page.getByTestId(`rf__edge-${edgeId}`).locator('text.react-flow__edge-text')).toHaveCSS('font-size', '16px');
-  await page.getByTestId('link-label-size').click();
-  await expect(page.getByTestId(`rf__edge-${edgeId}`).locator('text.react-flow__edge-text')).toHaveCSS('font-size', '10px');
+  const back = await zoomUntilSizeChanges(page, 'zoom-in', out);
+  expect(back).toBeLessThan(out);
+  await expect(text).toHaveCSS('font-size', `${back}px`);
 });
 
 // bigger-link-symbols: the symbol a link's path points at, measured in canvas
@@ -180,45 +203,38 @@ async function markerWidthPx(page: Page, edgeId: string, end: 'marker-start' | '
   return units === 'userSpaceOnUse' ? width : width * stroke;
 }
 
-test('links are 2px with 18px symbols, and both grow with the Aa control', async ({ page, request }) => {
+test('links are 2px with 18px symbols at the default size, and both grow when zoomed out', async ({ page, request }) => {
   const [a, b, c] = await addWaypoints(request, [`Big From ${rand()}`, `Big To ${rand()}`, `Big Third ${rand()}`], true);
   const arrowId = await addEdge(request, a, b, { endMarker: 'arrow', startMarker: 'circle', lineStyle: 'dashed' });
   const diamondId = await addEdge(request, b, c, { endMarker: 'diamond' });
 
-  // Start from the default step whatever an earlier test in this browser left
-  // (once per tab: the reload below must keep what the clicks stored).
-  await page.addInitScript(() => {
-    if (sessionStorage.getItem('ct-test:size-cleared')) return;
-    sessionStorage.setItem('ct-test:size-cleared', '1');
-    localStorage.removeItem('cognitiveTours.linkLabelSize');
-  });
   await page.goto('/');
+  const canvas = page.locator('.ct-graph');
   const path = page.getByTestId(`rf__edge-${arrowId}`).locator('path.react-flow__edge-path');
-  await expect(path).toHaveCSS('stroke-width', '2px');
-  expect(await markerWidthPx(page, arrowId, 'marker-end')).toBe(18);
-  // The symbols' definitions on the canvas, at the default size, for both ends.
-  expect(await markerWidthPx(page, arrowId, 'marker-start')).toBe(18);
-  expect(await markerWidthPx(page, diamondId, 'marker-end')).toBe(18);
+  await expect(path).toBeVisible();
+  await page.waitForTimeout(1000);
+  const size = Number(await canvas.getAttribute('data-link-size'));
+  // Each step's stroke, symbol size, from the table in WaypointGraph.
+  const steps: Record<number, { stroke: number; symbol: number }> = {
+    10: { stroke: 2, symbol: 18 }, 13: { stroke: 2.5, symbol: 24 }, 16: { stroke: 3, symbol: 30 }, 20: { stroke: 3.5, symbol: 36 },
+  };
+  expect(steps[size]).toBeTruthy();
+  await expect(path).toHaveCSS('stroke-width', `${steps[size].stroke}px`);
+  expect(await markerWidthPx(page, arrowId, 'marker-end')).toBe(steps[size].symbol);
+  expect(await markerWidthPx(page, arrowId, 'marker-start')).toBe(steps[size].symbol);
+  expect(await markerWidthPx(page, diamondId, 'marker-end')).toBe(steps[size].symbol);
   for (const id of ['ct-marker-arrow', 'ct-marker-diamond', 'ct-marker-circle']) {
-    await expect(page.locator(`marker#${id}`)).toHaveAttribute('markerWidth', '18');
+    await expect(page.locator(`marker#${id}`)).toHaveAttribute('markerWidth', String(steps[size].symbol));
     await expect(page.locator(`marker#${id}`)).toHaveAttribute('orient', 'auto-start-reverse');
   }
 
-  const control = page.getByTestId('link-label-size');
-  await control.click();
-  await control.click();
-  await expect(path).toHaveCSS('stroke-width', '3px');
-  // The dash pattern scales with the stroke.
-  await expect(path).toHaveCSS('stroke-dasharray', /^12(px)?, 7.5(px)?$/);
-  expect(await markerWidthPx(page, arrowId, 'marker-end')).toBe(30);
-  expect(await markerWidthPx(page, diamondId, 'marker-end')).toBe(30);
-
-  await page.reload();
-  const again = page.getByTestId(`rf__edge-${arrowId}`).locator('path.react-flow__edge-path');
-  await expect(again).toHaveCSS('stroke-width', '3px');
-  expect(await markerWidthPx(page, arrowId, 'marker-end')).toBe(30);
-  // Round again to the default, so the browser is left as it was found.
-  await page.getByTestId('link-label-size').click();
-  await expect(again).toHaveCSS('stroke-width', '2px');
-  expect(await markerWidthPx(page, arrowId, 'marker-end')).toBe(18);
+  let base = size;
+  if (base === 20) base = await zoomUntilSizeChanges(page, 'zoom-in', base);
+  const out = await zoomUntilSizeChanges(page, 'zoom-out', base);
+  await expect(path).toHaveCSS('stroke-width', `${steps[out].stroke}px`);
+  // The dash pattern scales with the stroke (8 5 at 2px).
+  const dash = (n: number) => `${n}(px)?`;
+  await expect(path).toHaveCSS('stroke-dasharray', new RegExp(`^${dash(steps[out].stroke * 4)}, ${dash(steps[out].stroke * 2.5)}$`));
+  expect(await markerWidthPx(page, arrowId, 'marker-end')).toBe(steps[out].symbol);
+  expect(await markerWidthPx(page, diamondId, 'marker-end')).toBe(steps[out].symbol);
 });

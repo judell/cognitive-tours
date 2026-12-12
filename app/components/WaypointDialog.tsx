@@ -119,8 +119,12 @@ export default function WaypointDialog({ labelledBy, ariaLabel, stop, onClose, e
       className="absolute z-[15] flex flex-col overflow-hidden text-left bg-white rounded-xl shadow-2xl border border-gray-200 max-w-[calc(100vw-32px)]"
       style={{ right: CARD_INSET, bottom: CARD_INSET, width: CARD_WIDTH, maxHeight: '85%' }}
     >
+      {/* A stop's card has a header row (1 of 3, ←, →, ×). Any other card has
+          none: the × sits on the body's first line, beside the type chip or
+          "About this link" (Dec 11, card-close-inline: "The X doesn't need to
+          take up its own row"). */}
+      {stop ? (
       <div className="flex items-center gap-2 px-3 py-1.5 border-b border-gray-100 shrink-0 min-h-[2.5rem]">
-        {stop && (
           <>
             <span data-testid="dialog-stop-count" className="text-sm font-medium tabular-nums text-gray-700">
               {/* "Stop" is read, not shown: the badge on the map already says it. */}
@@ -148,7 +152,6 @@ export default function WaypointDialog({ labelledBy, ariaLabel, stop, onClose, e
               <ArrowRight size={20} strokeWidth={2.75} aria-hidden />
             </button>
           </>
-        )}
         <button
           ref={closeRef}
           onClick={onClose}
@@ -159,6 +162,17 @@ export default function WaypointDialog({ labelledBy, ariaLabel, stop, onClose, e
           ×
         </button>
       </div>
+      ) : (
+        <button
+          ref={closeRef}
+          onClick={onClose}
+          aria-label="Close"
+          title="Close"
+          className="absolute top-3 right-3 z-10 w-8 h-8 rounded-full text-gray-500 hover:bg-gray-100 hover:text-gray-900 text-xl leading-none"
+        >
+          ×
+        </button>
+      )}
       <div className="flex-1 min-h-0 overflow-y-auto">{children}</div>
     </div>
   );

@@ -614,21 +614,26 @@ export default function CognitiveToursApp() {
     [diagrams, waypoints],
   );
 
+  // The Tours menu and the header's selector list every tour of the site
+  // (Dec 11, tours-menu-and-label-size Part A), grouped under its home diagram
+  // in the Diagrams menu's tree order, alphabetical within a group; a diagram
+  // with no tours has no group.
+  const tourGroups = useMemo(
+    () =>
+      diagramMenuTree
+        .map(d => ({
+          id: d.id,
+          name: d.name,
+          tours: tours.filter(t => diagramOf(t) === d.id).sort((a, b) => a.name.localeCompare(b.name)),
+        }))
+        .filter(g => g.tours.length > 0),
+    [diagramMenuTree, tours],
+  );
+
   const selectedWaypoint = waypoints.find(w => w.id === selectedWaypointId) ?? null;
   // A link deleted meanwhile (with its waypoint, say) simply stops showing.
   const selectedEdge = edges.find(e => e.id === selectedEdgeId) ?? null;
   const activeTour = tours.find(t => t.id === activeTourId) ?? null;
-  // A tour runs across diagrams (Dec 11, tour-across-diagrams): while one from
-  // another diagram is active, the selector and the Tours menu list it with
-  // the diagram's own tours (the menu first, as "<name> (from <diagram>)"),
-  // so what is running can be seen, edited and ended from anywhere.
-  const activeTourFrom =
-    activeTour && diagramOf(activeTour) !== currentDiagramId ? diagramNameOf(diagramOf(activeTour)) ?? diagramOf(activeTour) : null;
-  const listedTours = useMemo(
-    () => (activeTour && diagramOf(activeTour) !== currentDiagramId ? [activeTour, ...diagramTours] : diagramTours),
-    [activeTour, currentDiagramId, diagramTours],
-  );
-  const otherTourCount = tours.length - listedTours.length;
   const activeTourLength = activeTour?.stops.length ?? 0;
   const showingMarkdown = markdownViewOpen && !!activeTour;
 
@@ -1861,10 +1866,8 @@ export default function CognitiveToursApp() {
   // tour and opens no stop: the Start here arrow on stop 1 is the way in,
   // and any stop can be clicked. "None" ends a tour; Escape never does
   // (since Dec 10 it closes the dialog, or nothing).
-  // A tour belongs to its diagram (doors-and-tours-per-diagram): the selector
-  // offers only the diagram shown's tours, so selecting one never changes
-  // diagram (the Dec 10 interim rule that went to the tour's diagram first is
-  // gone with the scoped selector).
+  // (selectTourAnywhere, below, goes to the tour's diagram first when the
+  // selector or the Tours menu picks a tour of another one.)
   const selectTour = useCallback((id: string | null) => {
     setActiveTourId(id);
     setActiveTourStepRaw(0);
@@ -1880,6 +1883,21 @@ export default function CognitiveToursApp() {
       setNewOnly(false);
     }
   }, []);
+
+  // Selecting from the selector or the Tours menu (Dec 11,
+  // tours-menu-and-label-size Part A): both list every tour of the site, so a
+  // tour of another diagram goes to that diagram first (`?d=` pushed, as the
+  // Diagrams menu does), then is selected as any tour is. A diagram change no
+  // longer ends a tour (tour-across-diagrams), and the select that follows
+  // clears the card and selection the move set, so the tour starts clean.
+  const selectTourAnywhere = useCallback(
+    (id: string | null) => {
+      const tour = id ? tours.find(t => t.id === id) : null;
+      if (tour && diagramOf(tour) !== currentDiagramId) goToDiagram(diagramOf(tour));
+      selectTour(id);
+    },
+    [tours, currentDiagramId, goToDiagram, selectTour],
+  );
 
   // New tour from the map's Tours menu (Dec 10, tour-icon): an empty tour of
   // the diagram shown, selected at once, so its stops can be added from the
@@ -2312,10 +2330,10 @@ export default function CognitiveToursApp() {
             walkthrough and the plugin's commands with this site filled in. The span is the
             walkthrough's ring target, so it stays a box; it wraps on its own like any pill. */}
         <TourBar
-          tours={listedTours}
-          otherTourCount={otherTourCount}
+          tours={tours}
+          tourGroups={tourGroups}
           activeTourId={activeTourId}
-          onSelectTour={id => guardPanelEdit(() => selectTour(id))}
+          onSelectTour={id => guardPanelEdit(() => selectTourAnywhere(id))}
           onCreateTour={createTour}
           onUpdateTour={updateTour}
           onDeleteTour={deleteTour}
@@ -2422,10 +2440,10 @@ export default function CognitiveToursApp() {
               focusRequest={focusRequestHere}
               fitRequest={fitRequest}
               coveredRef={cardRef}
-              tours={listedTours}
+              tours={tours}
+              tourGroups={tourGroups}
               activeTourId={activeTourId}
-              activeTourFrom={activeTourFrom}
-              onSelectTour={id => guardPanelEdit(() => selectTour(id))}
+              onSelectTour={id => guardPanelEdit(() => selectTourAnywhere(id))}
               onCreateTour={createTourFromMenu}
               onDeleteTour={deleteTour}
               onTourMenuOpenChange={setTourMenuOpen}

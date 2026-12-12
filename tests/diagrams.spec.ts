@@ -546,34 +546,23 @@ test('Delete diagram is refused while the diagram holds anything, and once empty
   // with the child gone this may be a one-diagram site again, with no breadcrumb row.)
 });
 
-test('the Tour: selector lists the current diagram\'s tours only; a tour never changes diagram; leaving the diagram keeps it', async ({ page, request }) => {
+test('the Tour: selector lists every tour under its diagram; selecting one of the diagram shown stays; leaving the diagram keeps it', async ({ page, request }) => {
   const { diagramId, diagramName, doorLabel, insideId, insideLabel } = await makeChild(request);
   const childTour = await makeTour(request, diagramId, [{ waypointId: insideId }]);
-  const plural = (n: number) => `${n} tour${n === 1 ? '' : 's'} on other diagrams`;
-  // What the selector lists, and what the site holds, read together (other
-  // suites add and delete tours meanwhile, so this is compared under a poll).
   const select = page.locator('#tour-select');
-  const listed = async () => (await select.locator('option[value]:not([value=""])').allTextContents()).sort();
-  const expected = async (diagram: string) => {
-    const { tours } = await data(request);
-    const here = tours.filter(t => (t.diagramId ?? 'd-map') === diagram);
-    return { names: here.map(t => t.name).sort(), elsewhere: plural(tours.length - here.length) };
-  };
 
   await page.goto('/');
   await expect(page.locator('.react-flow').first()).toBeVisible();
-  // On the root: its tours, not the child's; the rest counted in a greyed line.
+  // On the root: every tour of the site, the child's too, under an optgroup named for its diagram; no "elsewhere" line.
   await expect(select.locator('option').first()).toHaveText('None (show this diagram)');
-  await expect(select.locator(`option[value="${childTour.id}"]`)).toHaveCount(0);
-  const elsewhere = select.getByTestId('tours-elsewhere');
-  await expect(elsewhere).toBeDisabled();
-  await expect.poll(async () => ({ names: await listed(), elsewhere: await elsewhere.textContent() })).toEqual(await expected('d-map'));
+  await expect(select.locator(`optgroup[data-diagram-id="${diagramId}"]`)).toHaveAttribute('label', diagramName);
+  await expect(select.locator(`optgroup[data-diagram-id="${diagramId}"] option`)).toHaveText([childTour.name]);
+  await expect(select.getByTestId('tours-elsewhere')).toHaveCount(0);
 
-  // On the child (down by a double-click on the door): its one tour, and the rest counted.
+  // On the child (down by a double-click on the door): the same list.
   await doubleClick(page, doorLabel);
   await expect(node(page, insideLabel)).toBeVisible();
-  await expect(select.locator('option[value]:not([value=""])')).toHaveText([childTour.name]);
-  await expect.poll(async () => ({ names: await listed(), elsewhere: await elsewhere.textContent() })).toEqual(await expected(diagramId));
+  await expect(select.locator(`optgroup[data-diagram-id="${diagramId}"] option`)).toHaveText([childTour.name]);
 
   // Selecting it stays on the child.
   await select.selectOption({ label: childTour.name });
@@ -608,11 +597,11 @@ test('the Tour: selector lists the current diagram\'s tours only; a tour never c
   await expect(page.getByTestId('stop-badge')).toHaveCount(0);
   await select.selectOption('');
   await expect(page.locator('#tour-header-name')).toHaveCount(0);
-  await expect(select.locator(`option[value="${childTour.id}"]`)).toHaveCount(0);
+  await expect(select.locator(`option[value="${childTour.id}"]`)).toHaveCount(1);
 });
 
-test('the Tours menu lists only the current diagram\'s tours, and selecting one stays on the diagram', async ({ page, request }) => {
-  const { diagramId, doorLabel, insideId, insideLabel } = await makeChild(request);
+test('the Tours menu lists every tour under its diagram; selecting one of another diagram goes there with the tour active', async ({ page, request }) => {
+  const { diagramId, diagramName, doorLabel, insideId, insideLabel } = await makeChild(request);
   const childTour = await makeTour(request, diagramId, [{ waypointId: insideId }]);
   const icon = page.getByTestId('tour-menu');
   const menu = page.getByTestId('tour-menu-popover');
@@ -620,23 +609,25 @@ test('the Tours menu lists only the current diagram\'s tours, and selecting one 
 
   await page.goto('/');
   await expect(page.locator('.react-flow').first()).toBeVisible();
-  // On the root: its tours, not the child's: the same list as the header's
-  // selector (one state, read at one moment, so other suites' tours can't
-  // make this flaky).
+  // On the root: the child's tour is listed too, under a heading naming its diagram,
+  // and the whole list reads as the header's selector does.
   await icon.click();
   await expect(menu).toBeVisible();
-  await expect(menu.locator(`[data-tour-id="${childTour.id}"]`)).toHaveCount(0);
+  await expect(menu.locator(`[data-tour-id="${childTour.id}"]`)).toHaveCount(1);
+  await expect(menu.locator(`[data-testid="tour-menu-group"][data-diagram-id="${diagramId}"]`)).toHaveText(diagramName);
+  await expect(menu.getByTestId('tour-menu-group').first()).toBeVisible();
   expect((await items.allTextContents()).slice(1)).toEqual(
     await page.locator('#tour-select option[value]:not([value=""]):not([disabled])').allTextContents(),
   );
   await page.keyboard.press('Escape');
   await expect(menu).toHaveCount(0);
 
-  // On the child: its one tour; selecting it stays on the child, with its stop numbered.
+  // On the child: its tour is listed under its heading; selecting it stays, with its stop numbered.
   await doubleClick(page, doorLabel);
   await expect(node(page, insideLabel)).toBeVisible();
   await icon.click();
-  await expect(items).toHaveText(['None (show this diagram)', childTour.name]);
+  await expect(items.first()).toHaveText('None (show this diagram)');
+  await expect(menu.locator(`[data-tour-id="${childTour.id}"]`)).toHaveText(childTour.name);
   await menu.locator(`[data-tour-id="${childTour.id}"]`).click();
   await expect(menu).toHaveCount(0);
   await expect(page.getByTestId('tour-header')).toContainText(childTour.name);
@@ -644,10 +635,46 @@ test('the Tours menu lists only the current diagram\'s tours, and selecting one 
   await expect(node(page, insideLabel).getByTestId('stop-badge')).toHaveText('1');
 });
 
+test('selecting a tour of another diagram, from the Tours menu or the selector, goes to its diagram with the tour active', async ({ page, request }) => {
+  const { diagramId, doorId, doorLabel, insideLabel } = await makeChild(request);
+  const rootTour = await makeTour(request, 'd-map', [{ waypointId: doorId }]);
+  const icon = page.getByTestId('tour-menu');
+  const menu = page.getByTestId('tour-menu-popover');
+  const select = page.locator('#tour-select');
+
+  // From the Tours menu: down on the child, the root's tour is listed under its heading.
+  await page.goto(`/?d=${diagramId}`);
+  await expect(node(page, insideLabel)).toBeVisible();
+  await icon.click();
+  await expect(menu.locator(`[data-testid="tour-menu-group"][data-diagram-id="d-map"]`)).toBeVisible();
+  await menu.locator(`[data-tour-id="${rootTour.id}"]`).click();
+  await expect(menu).toHaveCount(0);
+  await expect.poll(() => diagramInUrl(page)).toBeNull();
+  await expect(node(page, doorLabel)).toBeVisible();
+  await expect(page.locator('#tour-header-name')).toHaveText(rootTour.name);
+  await expect(select).toHaveValue(rootTour.id);
+  await expect(page.locator('[data-start-stop="true"]')).toBeVisible();
+  await expect(page.getByTestId('waypoint-dialog')).toHaveCount(0);
+
+  // Back returns to the child (the tour stays active there).
+  await page.goBack();
+  await expect.poll(() => diagramInUrl(page)).toBe(diagramId);
+  await expect(node(page, insideLabel)).toBeVisible();
+
+  // From the header's selector: the same.
+  await select.selectOption('');
+  await expect(page.locator('#tour-header-name')).toHaveCount(0);
+  await select.selectOption(rootTour.id);
+  await expect.poll(() => diagramInUrl(page)).toBeNull();
+  await expect(node(page, doorLabel)).toBeVisible();
+  await expect(page.locator('#tour-header-name')).toHaveText(rootTour.name);
+  await expect(page.locator('[data-start-stop="true"]')).toBeVisible();
+});
+
 // A tour runs across diagrams (Dec 11, tour-across-diagrams): its stops may
 // be on any diagram; Prev and Next onto a stop on another diagram go there
 // with its card open; a diagram change keeps the tour; Add to tour on another
-// diagram appends; the Tours menu lists the running tour "(from <diagram>)".
+// diagram appends; the Tours menu lists the running tour checked.
 test('a tour runs across diagrams: Next goes down to the next stop and Prev back up; descending keeps the tour; Add to tour there appends; the Tours menu lists it; None ends it', async ({ page, request }) => {
   const { diagramId, doorId, doorLabel, insideId, insideLabel } = await makeChild(request);
   const extraId = `w-nav-extra-${Date.now()}-${rand()}`;
@@ -709,11 +736,12 @@ test('a tour runs across diagrams: Next goes down to the next stop and Prev back
   await page.keyboard.press('Escape');
   await expect(dialog).toHaveCount(0);
 
-  // The Tours menu on the child lists the running tour, checked, "(from <root>)"; None ends it.
+  // The Tours menu on the child lists the running tour, checked, under its home diagram's heading; None ends it.
   await page.getByTestId('tour-menu').click();
   const menu = page.getByTestId('tour-menu-popover');
   const running = menu.locator(`[data-tour-id="${tour.id}"]`);
-  await expect(running).toContainText(`${tour.name} (from `);
+  await expect(running).toHaveText(tour.name);
+  await expect(menu.locator('[data-testid="tour-menu-group"][data-diagram-id="d-map"]')).toBeVisible();
   await expect(running).toHaveAttribute('aria-checked', 'true');
   await menu.locator('[data-tour-id=""]').click();
   await expect(tourName).toHaveCount(0);

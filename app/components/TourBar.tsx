@@ -23,10 +23,10 @@ const FILTER_PRESETS: { label: string; types: WaypointType[] }[] = [
 ];
 
 interface TourBarProps {
-  /** The tours of the diagram shown (Dec 10, doors-and-tours-per-diagram): the only ones the selector lists. */
+  /** Every tour of the site (the editor and Export tour look the active one up here). */
   tours: Tour[];
-  /** How many tours live on other diagrams: named in a greyed line of the selector, never selectable. */
-  otherTourCount?: number;
+  /** The selector's options (Dec 11, tours-menu-and-label-size Part A): every tour under its home diagram, in the Diagrams menu's order. */
+  tourGroups: { id: string; name: string; tours: Tour[] }[];
   activeTourId: string | null;
   onSelectTour: (id: string | null) => void;
   /** The app adds the tour's diagram (the one shown) before saving. */
@@ -101,7 +101,7 @@ function editorSnapshot(e: Pick<TourEditorState, 'name' | 'description' | 'autho
 
 export default function TourBar({
   tours,
-  otherTourCount = 0,
+  tourGroups,
   activeTourId,
   onSelectTour,
   onCreateTour,
@@ -147,10 +147,6 @@ export default function TourBar({
   const stopWaypoints = useMemo(
     () => allWaypoints ?? (frameWaypoint ? [frameWaypoint, ...waypoints] : waypoints),
     [allWaypoints, frameWaypoint, waypoints],
-  );
-  const sortedTours = useMemo(
-    () => [...tours].sort((a, b) => a.name.localeCompare(b.name)),
-    [tours]
   );
 
   useEffect(() => {
@@ -318,25 +314,21 @@ export default function TourBar({
     activeTourId ? 'border-green-600' : 'border-white/70'
   }`;
 
-  // The selector lists the tours of the diagram shown (Dec 10, doors-and-
-  // tours-per-diagram); tours elsewhere are counted in a greyed line so a
-  // reader knows they exist, and found by going to their diagram.
+  // The selector lists every tour of the site, one optgroup per home diagram
+  // (tours-menu-and-label-size Part A); choosing one elsewhere goes there.
   const tourOptions = (
     <>
       <option value="">None (show this diagram)</option>
-      {sortedTours.length > 0 ? (
-        <optgroup label={`Tours on this diagram (${sortedTours.length})`}>
-          {sortedTours.map(t => (
-            <option key={t.id} value={t.id}>{t.name}</option>
-          ))}
-        </optgroup>
+      {tourGroups.length > 0 ? (
+        tourGroups.map(g => (
+          <optgroup key={g.id} label={g.name} data-testid="tour-select-group" data-diagram-id={g.id}>
+            {g.tours.map(t => (
+              <option key={t.id} value={t.id}>{t.name}</option>
+            ))}
+          </optgroup>
+        ))
       ) : (
-        <option disabled>No tours on this diagram yet: use + New Tour</option>
-      )}
-      {otherTourCount > 0 && (
-        <option disabled data-testid="tours-elsewhere">
-          {otherTourCount} tour{otherTourCount === 1 ? '' : 's'} on other diagrams
-        </option>
+        <option disabled>No tours yet: use + New Tour</option>
       )}
     </>
   );
