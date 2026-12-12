@@ -2,9 +2,19 @@
 
 **Maps and guided tours of your code that you write yourself, linking why to how.**
 
-**[Try the demo](https://cognitive-tours-demo.vercel.app)** · [The research](#the-research)
+> **A separate implementation.** This repo began as a fork of
+> [Cognitive Tours](https://github.com/margaretstorey/cognitive-tours) by
+> Margaret-Anne Storey and went its own way in December 2026. It may never
+> merge back. Its direction: git as the shared store for maps, a static
+> viewer on GitHub Pages, and the fewest moving parts
+> ([#1](https://github.com/judell/cognitive-tours/issues/1),
+> [#2](https://github.com/judell/cognitive-tours/issues/2),
+> [#3](https://github.com/judell/cognitive-tours/issues/3)). The idea and the
+> research below are hers.
 
-[![A tour in Cognitive Tours: the map of waypoints on the left, the current stop and the bridge to the next one in Tour Controls on the right](docs/images/graph-view.png)](https://cognitive-tours-demo.vercel.app)
+**[See an example](https://judell.github.io/cognitive-tours/studio/)** · [The research](#the-research)
+
+[![A tour in Cognitive Tours: the map of waypoints on the left, the current stop and the bridge to the next one in Tour Controls on the right](docs/images/graph-view.png)](https://judell.github.io/cognitive-tours/studio/)
 
 ## Why
 
@@ -12,14 +22,11 @@
 - **Writing the tour is how you get it back.** You place waypoints (goals, needs, decisions, code, tests, risks, open questions), connect them, and write guided tours that walk from why to how. Tours you write yourself rebuild your own understanding; tours you share pass some of it on.
 - **AI is a scaffold, not a substitute.** AI can help you capture what you know, but the understanding stays yours.
 
-**Status:** a research prototype, built by its author with AI assistance (Claude Code), and used on itself: the map and tours describe how it was built. Feedback and ideas are welcome.
+**Status:** an experimental line of work, maintained by Jon Udell with AI assistance (Claude Code). The original research prototype, and its live demo, are [upstream](https://github.com/margaretstorey/cognitive-tours).
 
-## Try it in two minutes, no install
+## Try it, no install
 
-- **[The demo](https://cognitive-tours-demo.vercel.app):** a real map, of Cognitive Tours itself. Click **Intro** for a one-minute walkthrough, then pick **"A Research Story Behind Cognitive Tours"** and step through it. Anyone can edit it; it resets every hour.
-- **A sandbox of your own** to write waypoints and tours: ask the author for one.
-
-More in **[Getting started](docs/GETTING-STARTED.md)**, including a map of Flask, a codebase the author didn't write.
+- **[Bram Studio](https://judell.github.io/cognitive-tours/studio/):** a view-only map of a real project, an audio and video editor, published on GitHub Pages. Pick **"The transcription pipeline"** from the Tours menu and step through it.
 
 ## The research
 
@@ -37,8 +44,8 @@ waypoint is a meaningful place in your project: a user need, a design
 decision, a risk, a key component, a test, or an open question. You then 
 connect waypoints into guided tours that tell the story of your codebase.
 
-The app is self-documenting: the waypoints and tours in the live app 
-describe Cognitive Tours itself.
+Upstream's app is self-documenting: the waypoints and tours on its live 
+demo describe Cognitive Tours itself.
 
 Tours support **docent mode** — per-step narrative written by the tour author 
 that guides the reader between waypoints, like a museum audio guide. Tours can 
@@ -77,7 +84,7 @@ See [SETUP.md](./SETUP.md) for instructions on cloning this to run against your 
 ## Running locally
 
 ```bash
-git clone https://github.com/margaretstorey/cognitive-tours
+git clone https://github.com/judell/cognitive-tours
 cd cognitive-tours
 npm install
 npx prisma generate
@@ -87,25 +94,9 @@ npm run dev
 
 Open http://localhost:3000.
 
-### Environment variables
-
-To connect to the shared Turso database, 
-create a `.env.local` file:
-
-TURSO_DATABASE_URL=your-turso-url
-
-TURSO_AUTH_TOKEN=your-turso-token
-
-Contact Margaret-Anne for the credentials.
-
-**Note:** The shared database has no conflict protection. If two people 
-edit simultaneously, changes can overwrite each other silently. Coordinate 
-with Margaret-Anne before making significant changes, and back up `/api/data` 
-first. Alternatively, create your own Turso database at turso.tech for 
-isolated local development.
-
-The app uses SQLite locally via Prisma. The production deployment uses 
-Turso (hosted SQLite) on Vercel.
+The app uses SQLite locally via Prisma. The Turso and Vercel code
+inherited from upstream is still in the repo, but this implementation
+doesn't deploy there; issue #1 plans its removal.
 
 ---
 
@@ -122,11 +113,9 @@ See `CLAUDE.md` for the full project state, key decisions, and backlog.
 
 ## Contributing
 
-**If you are a new collaborator, start here:** open the demo and follow 
-the tours before reading any code. "A Research Story Behind Cognitive Tours" 
-explains the research motivation, and "Architecture of the Cognitive Tours 
-App Code" walks through the code. The app is self-documenting: the tours are 
-the onboarding.
+**If you are a new collaborator, start here:** read issues #1–#3 for where
+this implementation is going, and walk the Bram Studio tour above to see
+what a map looks like.
 
 Read `CLAUDE.md` before touching any code. It is the cognitive layer — the 
 bridge between intent, understanding, and code.

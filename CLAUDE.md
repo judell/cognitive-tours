@@ -16,26 +16,34 @@ Last updated: December 11 2026
 
 ## What this project is
 
+**A separate, parallel implementation** (Dec 11). This repo began as a fork
+of Margaret-Anne Storey's Cognitive Tours (margaretstorey/cognitive-tours)
+and is no longer one: Jon left GitHub's fork network and dropped the
+`upstream` remote. It may never merge back. Its direction is git as the
+shared store for maps, a static viewer on GitHub Pages, and the fewest
+moving parts: issues #1 (umbrella), #2 (tree of diagrams, editing through
+the Contents API) and #3 (the map as a file). Much below was written
+upstream; where it describes upstream's deployment (Turso, Vercel, the
+team sites), it is marked as inherited.
+
 **Cognitive Tours** is a software comprehension tool where developers create
 waypoints and guided tours to navigate intent, decisions, and code together.
 The core thesis: understanding cannot be outsourced or automated. Tours you
 create yourself repair your own cognitive debt. AI is a scaffold, not a substitute.
 
 **Domains:** cognitive.tours | cognitivetours.dev
-**GitHub:** margaretstorey/cognitive-tours
+**GitHub:** judell/cognitive-tours (upstream, credited: margaretstorey/cognitive-tours)
 **Research foundation:** Triple Debt Model paper, ACM Queue: https://queue.acm.org/doi/10.1145/3807966 (preprint arXiv:2603.22106)
 
 ---
 
 ## Must-knows
 
-Each of these has cost a session before; the procedures are in `docs/agent/operations.md`.
+Each of these has cost a session before; the procedures are in `docs/agent/operations.md`. (Upstream's release rules, migrating every Turso database and `main`/`stable`, don't apply here: this repo deploys only to GitHub Pages.)
 
 - **Never let `TURSO_DATABASE_URL` alone pick the database.** Any file choosing Turso or `DATABASE_URL` checks `NODE_ENV === 'production'` explicitly: the Turso variable is always in `.env`, and the June 30 bug sent dev and test writes to production.
 - **Run tests only in a scratch copy on their own port (3001), never in the repo or on 3000.** The suite starts its own `next dev` on 3000 against test.db, which collides with the dev server already running there on dev.db and with the repo's `.next`.
 - **Don't commit `.claude/settings.json`, `AGENTS.md`, `.claude/bram-reference/` or `dev.db`.** They are Bram's local setup and the local database, not this project's work.
-- **Back up every site before a migration, and migrate every Turso database before a release.** Vercel builds don't run migrations, and every site's code reads the new columns the moment it deploys.
-- **`main` deploys only the owner's site; `stable` deploys the other 18.** Releasing is `git push origin main:stable`, a deliberate step; never commit to `stable` directly.
 - **Rotate any credential that has been exposed** (chat, docs, a commit message, a commit): treat it as a real leak.
 - **`public/presentation/<name>/data.json` is published publicly** (GitHub Pages, on every push to `main` that changes it). Snapshot only what may be public, and review its diff before committing.
 
@@ -71,11 +79,13 @@ Margaret-Anne's intended ontology — not fully implemented yet:
   in `projects/<name>/studio.db`); **Fields:** only the ones the story 
   turns on (e.g. id, t0/t1, text, shown, kept/cut_reason, 
   speaker_id/speaker_how), not the whole schema; **Written by / read 
-  by:** which Operations touch it. Its links are labelled "writes" and 
-  "reads", so when every step writes back to one store, the pipeline 
-  draws as a star around it: each Operation → writes → the same Data, 
-  and a tour can keep returning to it as each step adds the fields it 
-  owns
+  by:** which Operations touch it. **Draw a pipeline as a flow** 
+  (Dec 11): each state of the data is its own Data box, and the words 
+  pass through the Operations, Data → Operation → Data, in plain solid 
+  lines (the Transcription diagram: Heard → Timed → Paragraphed → 
+  Attributed → Corrected → Edited words). A star, every Operation 
+  writing one shared Data, was tried and dropped: Jon, "It wasn't 
+  working, and we went to a more conventional flow"
 - **Group** (Dec 11) — a set of waypoints of any types gathered on one 
   diagram; a door whose only job is to open it, its description saying what 
   the set has in common (first use: "Models and their uses", the Models and 
@@ -102,9 +112,10 @@ Margaret-Anne's intended ontology — not fully implemented yet:
 - Code Component → performs → Operation
 - Operation → uses → Model
 - Operation → runs on → Model (socket at the model's end; Dec 11)
-- Data → becomes → Data (double line: the same thing reaching a new state)
 - X → does not depend on → Y (bar at the end not read)
-- Operation → reads → Data; Operation → writes → Data
+- Data → Operation → Data (the flow; the input link unlabelled or 
+  "you" when a person drives the step, the output "makes" or 
+  "transforms")
 - ADR → leads to → Operation or Model (the choice of an aligner or a 
   model is a decision)
 
@@ -112,16 +123,18 @@ Margaret-Anne's intended ontology — not fully implemented yet:
 a convention, not enforced, and existing links have none):
 - an **arrow at the *to* end** for the directed vocabulary above 
   (motivates, supported by, implemented by, leads to, validates, 
-  threatens, performs, uses, feeds, reads, writes);
+  threatens, performs, uses, feeds, makes, transforms);
 - a **diamond at the whole's end** for *contains* and *decomposes into* 
   (the Feature or Code Component that holds the parts);
 - **circles at both ends** for *alternative to* (neither end leads);
 - a **socket at the model's or tool's end** for *runs on* (replaces 
   borrowing the circle for Operation → uses → Model; Dec 11);
 - a **bar at the end not read** for *does not depend on*;
-- a **double line** for *becomes*: the same thing reaching a new state, 
-  the tour's spine;
-- a **dotted line plus a label** for *only when…* (the condition);
+- a **dotted line plus a label** for *only when…* (the condition), e.g. 
+  "runs on, when on macOS 26" with a socket;
+- **no double line for the spine** (Dec 11): drawn double on the 
+  Transcription flow and reverted, Jon: "just clutter really". The 
+  style stays available in the link panel;
 - a **dashed line** for a tentative or questioned link.
 
 **Not done**
@@ -160,7 +173,7 @@ presets in "What is built and working" for the concrete implementation.
   not a deliverable.
 - **Web app, not VS Code extension** — tool-agnostic, shareable URL. VS Code
   link is provided as a convenience but the tool doesn't require VS Code.
-- **One map, many people; no accounts yet** (Nov 2026, for the Startup
+- **One map, many people; no accounts yet** (*inherited from upstream*; here the direction is git as the shared store, issue #3) (Nov 2026, for the Startup
   Studio teams; this replaces "Single user for now"). Each team shares
   one site, and everyone on the team edits the same map: what a
   teammate adds shows up when you come back to the tab. Still not
@@ -168,7 +181,7 @@ presets in "What is built and working" for the concrete implementation.
   two people save at once (the last save wins, and saving **Edit tour**
   replaces the whole stop list). Backups, Undo for deletes and an
   optional per-site passcode are the safety net for now.
-- **Turso for cloud, SQLite locally** — Vercel deployment live; Turso provides persistent SQLite across deploys.
+- **Turso for cloud, SQLite locally** — *inherited from upstream*: Vercel and Turso were upstream's deployment. This repo runs SQLite locally and publishes only to GitHub Pages; the Turso code stays until issue #1 removes it.
 - **Layout adjustment, not auto-layout** (Nov 7): new waypoints get room 
   by pushing neighbours aside (`app/lib/make-room.ts`), never by 
   re-laying out the map, to preserve the user's mental map.
@@ -245,7 +258,7 @@ Full constitution: .specify/memory/constitution.md
   double-click on a link opens **About this link** in the panel, and 
   Delete lives there (see "Links can be edited" in What is built).
 - Some tour connections point at wrong nodes (e.g. FileType → CognitiveTourApp should point to the Waypoints feature node instead) — needs a pass to verify across all tours
-- **Vercel Git connection can silently disconnect.** If pushes stop triggering deploys (commits show on `origin/main` via `git log`, but nothing new appears in Vercel's Deployments tab), check Project Settings → Git in Vercel. It may show "Connect Git" instead of a connected repo. Fix: reconnect via "Adjust GitHub App Permissions" if the repo isn't listed, then "Connect."
+- **Vercel Git connection can silently disconnect** (*inherited from upstream; this repo doesn't deploy to Vercel*). If pushes stop triggering deploys (commits show on `origin/main` via `git log`, but nothing new appears in Vercel's Deployments tab), check Project Settings → Git in Vercel. It may show "Connect Git" instead of a connected repo. Fix: reconnect via "Adjust GitHub App Permissions" if the repo isn't listed, then "Connect."
 - **Undo for deletes only, and no multi-user conflict protection** — 
   since Nov 10, deleting a waypoint or a link can be undone (Undo toast 
   or Ctrl/⌘-Z, this page view only; since Dec 9 a batch delete from the 
@@ -254,7 +267,7 @@ Full constitution: .specify/memory/constitution.md
   (drag or click it back), and there is no locking. With multiple users, concurrent edits 
   can overwrite each other silently. Back up /api/data before 
   collaborative sessions.
-  - **Redeploy button doesn't always trigger a build.** Manually clicking "Redeploy" from the Deployments list may not produce a new deployment. Try Redeploy from inside a specific deployment's detail page instead; if that also fails, a trivial no-op commit (even via GitHub's web editor) reliably forces a fresh build.
+  - **Redeploy button doesn't always trigger a build** (*inherited from upstream, Vercel*). Manually clicking "Redeploy" from the Deployments list may not produce a new deployment. Try Redeploy from inside a specific deployment's detail page instead; if that also fails, a trivial no-op commit (even via GitHub's web editor) reliably forces a fresh build.
 
 ### Small improvements (quality of life)
 
@@ -470,7 +483,7 @@ The detail this file used to carry lives in `docs/agent/`, moved there unchanged
   - `built-diagrams.md`: the diagram tree, doors, the frame box, appearances, the Diagrams menu, tours that cross diagrams.
   - `built-links.md`: the link panel, end symbols, reconnecting, label size.
   - `built-sites-and-chrome.md`: the stack and deployment, the header, per-site settings, minimal map, open on tour, the Intro, the plugin history.
-- **Before a migration, release, backup or restore, or a change to a site's settings**, read `docs/agent/operations.md`: the backup and migration loops, `main`/`stable`, the team sites, every `NEXT_PUBLIC_*` setting, credential rotation.
+- **Before a schema change, a change to a setting, or publishing a presentation**, read `docs/agent/operations.md`: local development and migrations, the `NEXT_PUBLIC_*` settings that still apply, credential rotation, publishing to GitHub Pages. Upstream's backup, restore, Turso and `main`/`stable` procedures were removed from it on Dec 11.
 - **For background or the old backlog**, read `docs/agent/research.md`: related work and papers, and the "What to work on next" list.
 - **When you add a feature**, put its entry at the end of the right `built-<area>.md` and one line for it in the Feature index here.
 
