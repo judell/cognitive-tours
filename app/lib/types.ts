@@ -84,11 +84,11 @@ export interface Appearance {
 }
 
 /** The symbol drawn at one end of a link. */
-export type EdgeMarker = 'none' | 'arrow' | 'diamond' | 'circle';
-export const EDGE_MARKERS: EdgeMarker[] = ['none', 'arrow', 'diamond', 'circle'];
+export type EdgeMarker = 'none' | 'arrow' | 'diamond' | 'circle' | 'socket' | 'bar';
+export const EDGE_MARKERS: EdgeMarker[] = ['none', 'arrow', 'diamond', 'circle', 'socket', 'bar'];
 
-export type LineStyle = 'solid' | 'dashed';
-export const LINE_STYLES: LineStyle[] = ['solid', 'dashed'];
+export type LineStyle = 'solid' | 'dashed' | 'dotted' | 'double';
+export const LINE_STYLES: LineStyle[] = ['solid', 'dashed', 'dotted', 'double'];
 
 /** A waypoint's attachment points: three per side, at 20%, 50% and 80%. */
 export const HANDLE_IDS = [

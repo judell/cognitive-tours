@@ -26,7 +26,7 @@ interface LinkDetailProps {
   editGuardRef?: React.MutableRefObject<PanelEditGuard | null>;
 }
 
-const MARKER_NAMES: Record<EdgeMarker, string> = { none: 'None', arrow: 'Arrow', diamond: 'Diamond', circle: 'Circle' };
+const MARKER_NAMES: Record<EdgeMarker, string> = { none: 'None', arrow: 'Arrow', diamond: 'Diamond', circle: 'Circle', socket: 'Socket (runs on)', bar: 'Bar (does not depend on)' };
 
 /** A small picture of a line ending in the symbol, the way it draws on the map. */
 function MarkerPicture({ kind, end }: { kind: EdgeMarker; end: 'start' | 'end' }) {
@@ -35,8 +35,10 @@ function MarkerPicture({ kind, end }: { kind: EdgeMarker; end: 'start' | 'end' }
     kind === 'arrow' ? <path d="M19 3 L27 8 L19 13 Z" /> :
     kind === 'diamond' ? <path d="M17 8 L22 3 L27 8 L22 13 Z" /> :
     kind === 'circle' ? <circle cx="22.5" cy="8" r="4.5" /> :
+    kind === 'socket' ? <path d="M21 2.5 A5.5 5.5 0 0 1 21 13.5" fill="none" strokeWidth="1.5" strokeLinecap="round" /> :
+    kind === 'bar' ? <path d="M26 2.5 L26 13.5" fill="none" strokeWidth="2" strokeLinecap="round" /> :
     null;
-  const lineEnd = kind === 'none' ? 27 : 19;
+  const lineEnd = kind === 'none' ? 27 : kind === 'bar' ? 26 : kind === 'socket' ? 21 : 19;
   return (
     <svg aria-hidden="true" width="28" height="16" viewBox="0 0 28 16" className="fill-gray-700 stroke-gray-700">
       <g transform={end === 'start' ? 'translate(28 0) scale(-1 1)' : undefined}>
@@ -47,7 +49,7 @@ function MarkerPicture({ kind, end }: { kind: EdgeMarker; end: 'start' | 'end' }
   );
 }
 
-/** One end's four choices: none, arrow, diamond, circle. */
+/** One end's four choices: none, arrow, diamond, circle, socket, bar. */
 function MarkerRow({
   heading,
   end,
@@ -60,7 +62,7 @@ function MarkerRow({
   onPick: (m: EdgeMarker) => void;
 }) {
   return (
-    <div role="group" aria-label={heading} className="flex items-center gap-2">
+    <div role="group" aria-label={heading} className="flex flex-wrap items-center gap-2">
       <span className="w-24 shrink-0 text-sm text-gray-500 truncate" title={heading}>
         {heading}
       </span>
@@ -240,10 +242,10 @@ export default function LinkDetail({
             value={edge.endMarker ?? 'none'}
             onPick={m => onSetStyle(edge.id, { endMarker: m })}
           />
-          <div role="group" aria-label="Line" className="flex items-center gap-2">
+          <div role="group" aria-label="Line" className="flex flex-wrap items-center gap-2">
             <span className="w-24 shrink-0 text-sm text-gray-500 truncate">Line</span>
             <div className="inline-flex rounded-md border border-gray-300 overflow-hidden">
-              {(['solid', 'dashed'] as LineStyle[]).map(style => {
+              {(['solid', 'dashed', 'dotted', 'double'] as LineStyle[]).map(style => {
                 const active = (edge.lineStyle ?? 'solid') === style;
                 return (
                   <button

@@ -108,3 +108,26 @@ Link labels, drawing links, the link panel, end symbols, reconnecting ends and l
   a label's font, zooming in lowers it, no Aa button; stroke and symbols 
   follow the step) and the two stack-position tests in 
   `tests/basic.spec.ts`, now anchored on React Flow's controls ✅
+
+- **Link vocabulary: socket and bar symbols, dotted and double lines** 
+  (Dec 11, `link-vocabulary`; `app/lib/types.ts`, `WaypointGraph.tsx`, 
+  `LinkDetail.tsx`). Studio's transcription write-up (brought by Jon) 
+  needed *runs on*, *becomes*, *does not depend on* and *only when*; the 
+  sound version ignoring corrections is "one of the best design points in 
+  Studio, and today it can only live in prose." `EDGE_MARKERS` gains 
+  **socket** (an open half-circle stroke past the line's end: *runs on*, at 
+  the model or tool's end; "Socket (runs on)") and **bar** (a short 
+  perpendicular stroke: *does not depend on*, at the end not read; "Bar 
+  (does not depend on)"), each with a grey and an amber bridge `<marker>` 
+  (`ct-marker-socket`, `ct-marker-bar`) sized like the others. `LINE_STYLES` 
+  gains **dotted** (`stroke-dasharray` `0 <3 × stroke>` with round caps; 
+  *only when…*, the condition as the label) and **double** (*becomes*: a 
+  custom edge type `ct-double`, `DoubleEdge`, strokes the path three times 
+  as wide in the line colour and draws a one-width stroke in the canvas 
+  colour (`CANVAS_COLOR`, else white) on top, `path.ct-double-inner`; label, 
+  markers, reconnect and clicks are the ordinary edge's; dimming, trail and 
+  bridge style the line colour and width, so both strokes follow). The 
+  panel's end rows have six buttons and the Line toggle reads Solid / 
+  Dashed / Dotted / Double (rows wrap). No schema or API change (the 
+  mappers check against the arrays). Conventions in CLAUDE.md's "Suggested 
+  use of the link symbols". Covered by `tests/link-style.spec.ts` ✅

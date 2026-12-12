@@ -142,6 +142,64 @@ test('choosing None and Solid clears the fields; the server refuses an unknown s
   expect((await request.put(`/api/edges/e-does-not-exist-${rand()}`, { data: { label: 'x' } })).status()).toBe(404);
 });
 
+// link-vocabulary (Dec 11): socket and bar end symbols; dotted and double lines.
+test('socket and bar symbols save and draw at the right end', async ({ page, request }) => {
+  const bLabel = `Vocab To ${rand()}`;
+  const aLabel = `Vocab From ${rand()}`;
+  const [a, b] = await addWaypoints(request, [aLabel, bLabel]);
+  const edgeId = await addEdge(request, a, b, { label: 'runs on' });
+
+  await page.goto('/');
+  const path = page.getByTestId(`rf__edge-${edgeId}`).locator('path.react-flow__edge-path');
+  await clickLink(page, edgeId);
+  const panel = page.getByTestId('link-detail');
+  await panel.getByRole('group', { name: `At ${bLabel}` }).getByRole('button', { name: 'Socket (runs on)' }).click();
+  await expect(path).toHaveAttribute('marker-end', /ct-marker-socket/);
+  await panel.getByRole('group', { name: `At ${aLabel}` }).getByRole('button', { name: 'Bar (does not depend on)' }).click();
+  await expect(path).toHaveAttribute('marker-start', /ct-marker-bar/);
+  await expect.poll(async () => {
+    const e = await getEdge(request, edgeId);
+    return e && `${e.startMarker}/${e.endMarker}`;
+  }).toBe('bar/socket');
+
+  await page.reload();
+  const again = page.getByTestId(`rf__edge-${edgeId}`).locator('path.react-flow__edge-path');
+  await expect(again).toHaveAttribute('marker-end', /ct-marker-socket/);
+  await expect(again).toHaveAttribute('marker-start', /ct-marker-bar/);
+  await expect(page.locator('marker#ct-marker-socket')).toHaveCount(1);
+  await expect(page.locator('marker#ct-marker-bar')).toHaveCount(1);
+});
+
+test('dotted and double lines save and draw; double shows two strokes', async ({ page, request }) => {
+  const [a, b] = await addWaypoints(request, [`Line From ${rand()}`, `Line To ${rand()}`]);
+  const edgeId = await addEdge(request, a, b, { label: 'only when' });
+
+  await page.goto('/');
+  const group = page.getByTestId(`rf__edge-${edgeId}`);
+  const path = group.locator('path.react-flow__edge-path');
+  await expect(group.locator('path.ct-double-inner')).toHaveCount(0);
+  await clickLink(page, edgeId);
+  const line = page.getByTestId('link-detail').getByRole('group', { name: 'Line' });
+
+  await line.getByRole('button', { name: 'Dotted' }).click();
+  await expect(path).toHaveCSS('stroke-linecap', 'round');
+  await expect(path).toHaveCSS('stroke-dasharray', /^0(px)?, \d+(\.\d+)?(px)?$/);
+  await expect.poll(async () => (await getEdge(request, edgeId))?.lineStyle).toBe('dotted');
+
+  await line.getByRole('button', { name: 'Double' }).click();
+  await expect(group.locator('path.ct-double-inner')).toHaveCount(1);
+  await expect(path).toHaveCount(1);
+  await expect(path).toHaveCSS('stroke-dasharray', 'none');
+  await expect.poll(async () => (await getEdge(request, edgeId))?.lineStyle).toBe('double');
+  const outer = Number(await path.evaluate(el => getComputedStyle(el).strokeWidth.replace('px', '')));
+  const inner = Number(await group.locator('path.ct-double-inner').evaluate(el => getComputedStyle(el).strokeWidth.replace('px', '')));
+  expect(outer).toBeGreaterThan(inner);
+
+  await page.reload();
+  await expect(page.getByTestId(`rf__edge-${edgeId}`).locator('path.ct-double-inner')).toHaveCount(1);
+  expect((await request.put(`/api/edges/${edgeId}`, { data: { lineStyle: 'wavy' } })).status()).toBe(400);
+});
+
 // tours-menu-and-label-size Part B: the link size follows the zoom (the Aa
 // button is gone). Zoom with React Flow's own controls, then wait for the
 // canvas's data-link-size to settle on a new step.

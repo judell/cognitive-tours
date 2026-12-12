@@ -100,6 +100,9 @@ Margaret-Anne's intended ontology — not fully implemented yet:
 - Operation → alternative to → Operation (two ways to do the same work)
 - Code Component → performs → Operation
 - Operation → uses → Model
+- Operation → runs on → Model (socket at the model's end; Dec 11)
+- Data → becomes → Data (double line: the same thing reaching a new state)
+- X → does not depend on → Y (bar at the end not read)
 - Operation → reads → Data; Operation → writes → Data
 - ADR → leads to → Operation or Model (the choice of an aligner or a 
   model is a decision)
@@ -112,6 +115,12 @@ a convention, not enforced, and existing links have none):
 - a **diamond at the whole's end** for *contains* and *decomposes into* 
   (the Feature or Code Component that holds the parts);
 - **circles at both ends** for *alternative to* (neither end leads);
+- a **socket at the model's or tool's end** for *runs on* (replaces 
+  borrowing the circle for Operation → uses → Model; Dec 11);
+- a **bar at the end not read** for *does not depend on*;
+- a **double line** for *becomes*: the same thing reaching a new state, 
+  the tour's spine;
+- a **dotted line plus a label** for *only when…* (the condition);
 - a **dashed line** for a tentative or questioned link.
 
 **Not done**
@@ -408,6 +417,7 @@ One line per built feature, by area, in the order of its file; the entry itself,
 - **Drag to connect waypoints with optional edge label prompt**
 - **Links can be edited: a panel, end symbols, and reattachable ends** (Dec 9)
 - **Link size follows the zoom; the Aa button is gone** (Dec 11)
+- **Link vocabulary: socket and bar symbols, dotted and double lines** (Dec 11)
 
 ### Sites and chrome → `docs/agent/built-sites-and-chrome.md`
 

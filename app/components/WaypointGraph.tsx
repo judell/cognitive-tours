@@ -10,6 +10,8 @@ import {
   Handle,
   Panel,
   Position,
+  BaseEdge,
+  getBezierPath,
   useReactFlow,
   getViewportForBounds,
   reconnectEdge,
@@ -21,6 +23,8 @@ import {
   type HandleType,
   type NodeTypes,
   type NodeProps,
+  type EdgeProps,
+  type EdgeTypes,
 } from '@xyflow/react';
 import { ArrowDownRight, ArrowUpLeft, Boxes, Check, Eye, Route, SquareDashed } from 'lucide-react';
 import type { Waypoint, WaypointEdge, FilterState, EdgeMarker, HandleId, Tour, WaypointType } from '@/app/lib/types';
@@ -276,11 +280,51 @@ const nodeTypes: NodeTypes = {
   waypointNode: WaypointNode as React.ComponentType<NodeProps>,
 };
 
+/**
+ * A double line (Dec 11, link-vocabulary; "becomes"): the usual path stroked
+ * three times as wide in the line colour, with a one-width stroke in the
+ * canvas colour on top, so two parallel strokes show at every link size. The
+ * label, markers, reconnect handles and click target are the ordinary edge's.
+ */
+function DoubleEdge(props: EdgeProps) {
+  const { sourceX, sourceY, targetX, targetY, sourcePosition, targetPosition, style, markerStart, markerEnd, label, labelStyle, labelBgPadding, interactionWidth, id } = props;
+  const [path, labelX, labelY] = getBezierPath({ sourceX, sourceY, targetX, targetY, sourcePosition, targetPosition });
+  const w = Number(style?.strokeWidth ?? 2);
+  return (
+    <>
+      <BaseEdge
+        id={id}
+        path={path}
+        labelX={labelX}
+        labelY={labelY}
+        label={label}
+        labelStyle={labelStyle}
+        labelBgPadding={labelBgPadding}
+        markerStart={markerStart}
+        markerEnd={markerEnd}
+        interactionWidth={interactionWidth}
+        style={{ ...style, strokeWidth: w * 3 }}
+      />
+      <path
+        className="ct-double-inner"
+        d={path}
+        fill="none"
+        stroke={CANVAS_COLOR ?? '#ffffff'}
+        strokeWidth={w}
+        style={{ pointerEvents: 'none' }}
+      />
+    </>
+  );
+}
+const edgeTypes: EdgeTypes = { 'ct-double': DoubleEdge };
+
 // React Flow's default edge stroke; the end symbols are filled with it.
 const EDGE_STROKE = '#b1b1b7';
 const ARROW_MARKER_ID = 'ct-marker-arrow';
 const DIAMOND_MARKER_ID = 'ct-marker-diamond';
 const CIRCLE_MARKER_ID = 'ct-marker-circle';
+const SOCKET_MARKER_ID = 'ct-marker-socket';
+const BAR_MARKER_ID = 'ct-marker-bar';
 // The same three in the bridge's amber, for the current stop's link to the next.
 const BRIDGE_MARKER_SUFFIX = '-bridge';
 
@@ -298,6 +342,10 @@ function markerFor(kind: EdgeMarker | undefined, bridge = false): Edge['markerEn
       return DIAMOND_MARKER_ID + suffix;
     case 'circle':
       return CIRCLE_MARKER_ID + suffix;
+    case 'socket':
+      return SOCKET_MARKER_ID + suffix;
+    case 'bar':
+      return BAR_MARKER_ID + suffix;
     default:
       return undefined;
   }
@@ -334,6 +382,15 @@ function EdgeMarkerDefs({ size }: { size: number }) {
       </marker>
       <marker id={CIRCLE_MARKER_ID + suffix} {...common} refX="21">
         <circle cx="12" cy="12" r="9" fill={color} />
+      </marker>
+      {/* Socket (runs on): an open half-circle, bulging out past the line's
+          end, drawn as a stroke. Bar (does not depend on): a short stroke
+          across the end. */}
+      <marker id={SOCKET_MARKER_ID + suffix} {...common} refX="19">
+        <path d="M10 3 A9 9 0 0 1 10 21" fill="none" stroke={color} strokeWidth="3" strokeLinecap="round" />
+      </marker>
+      <marker id={BAR_MARKER_ID + suffix} {...common} refX="20">
+        <path d="M20 3 L20 21" fill="none" stroke={color} strokeWidth="3.5" strokeLinecap="round" />
       </marker>
     </>
   );
@@ -1176,6 +1233,7 @@ function Graph({
           // Dimmed as a whole (the class is styled on the canvas wrapper
           // below), so the end symbols fade with the line.
           className: dimmed ? 'ct-dimmed' : isBridge ? 'ct-bridge' : isTrail ? 'ct-trail' : undefined,
+          type: e.lineStyle === 'double' ? 'ct-double' : undefined,
           markerStart: markerFor(e.startMarker, isBridge),
           markerEnd: markerFor(e.endMarker, isBridge),
           // Drawn above the dimmed links.
@@ -1185,7 +1243,10 @@ function Graph({
           style: {
             stroke: isBridge ? BRIDGE_COLOR : undefined,
             strokeWidth: stroke,
-            strokeDasharray: e.lineStyle === 'dashed' ? `${stroke * 4} ${stroke * 2.5}` : undefined,
+            strokeDasharray:
+              e.lineStyle === 'dashed' ? `${stroke * 4} ${stroke * 2.5}` :
+              e.lineStyle === 'dotted' ? `0 ${stroke * 3}` : undefined,
+            strokeLinecap: e.lineStyle === 'dotted' ? 'round' : undefined,
           },
         };
       });
@@ -1841,6 +1902,7 @@ function Graph({
           nodes={nodes}
           edges={rfEdges}
           nodeTypes={nodeTypes}
+          edgeTypes={edgeTypes}
           onNodesChange={onNodesChange}
           onEdgesChange={onEdgesChange}
           onConnect={handleConnect}
