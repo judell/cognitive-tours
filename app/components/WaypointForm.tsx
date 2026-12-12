@@ -4,7 +4,6 @@ import { useEffect, useState } from 'react';
 import { ChevronDown } from 'lucide-react';
 import type { Diagram, Waypoint, WaypointType } from '@/app/lib/types';
 import { WAYPOINT_TYPES } from '@/app/lib/types';
-import { MINIMAL_MAP } from '@/app/lib/project';
 
 /**
  * What the form saves (Dec 10, doors-and-tours-per-diagram): the waypoint's
@@ -21,36 +20,28 @@ export type WaypointFormData = Omit<Waypoint, 'id' | 'position' | 'diagramId' | 
 const NEW_DIAGRAM = '__new__';
 
 interface WaypointFormProps {
-  mode: 'create' | 'edit';
-  initialValues?: Partial<Omit<Waypoint, 'id' | 'position'>>;
   onSave: (data: WaypointFormData) => void;
   onCancel: () => void;
-  /** Clicking into Description clears a waypoint's red "new" halo (app/lib/seen.ts). */
-  onDescriptionFocus?: () => void;
   /** Every diagram of the site, for "Opens a diagram" (the waypoint's own is left out). */
   diagrams?: Diagram[];
-  /** The diagram the waypoint is (or will be) on: a door never opens its own diagram. */
+  /** The diagram the waypoint will be on: a door never opens its own diagram. */
   diagramId?: string;
 }
 
+/** The New waypoint form (an existing waypoint is edited on its card). */
 export default function WaypointForm({
-  mode,
-  initialValues,
   onSave,
   onCancel,
-  onDescriptionFocus,
   diagrams = [],
   diagramId,
 }: WaypointFormProps) {
-  const [label, setLabel] = useState(initialValues?.label ?? '');
-  const [type, setType] = useState<WaypointType | ''>(initialValues?.type ?? '');
-  const [description, setDescription] = useState(initialValues?.description ?? '');
-  const [notes, setNotes] = useState(initialValues?.notes ?? '');
-  const [filePath, setFilePath] = useState(initialValues?.filePath ?? '');
+  const [label, setLabel] = useState('');
+  const [type, setType] = useState<WaypointType | ''>('');
+  const [description, setDescription] = useState('');
   // "Opens a diagram": '' for none, a diagram's id, or NEW_DIAGRAM. The new
   // diagram's name follows the title until the user edits it (the operation
   // box and the diagram below it are usually the same thing).
-  const [opens, setOpens] = useState<string>(initialValues?.opensDiagramId ?? '');
+  const [opens, setOpens] = useState<string>('');
   const [opensListOpen, setOpensListOpen] = useState(false);
   const [newName, setNewName] = useState('');
   const [newNameEdited, setNewNameEdited] = useState(false);
@@ -66,8 +57,7 @@ export default function WaypointForm({
     return () => document.removeEventListener('keydown', handler);
   }, [onCancel]);
 
-  const ownDiagramId = initialValues?.diagramId ?? diagramId;
-  const otherDiagrams = diagrams.filter(d => d.id !== ownDiagramId);
+  const otherDiagrams = diagrams.filter(d => d.id !== diagramId);
   // The choices, as a select would list them: None, each other diagram, New diagram…
   const opensChoices: { value: string; name: string }[] = [
     { value: '', name: 'None' },
@@ -85,8 +75,6 @@ export default function WaypointForm({
       label: label.trim(),
       type: type as WaypointType,
       description: description.trim() || undefined,
-      notes: notes.trim() || undefined,
-      filePath: filePath.trim() || undefined,
       opensDiagramId: opensChoice.value && opensChoice.value !== NEW_DIAGRAM ? opensChoice.value : null,
       newDiagramName: opensChoice.value === NEW_DIAGRAM ? newDiagramName : undefined,
     });
@@ -96,7 +84,7 @@ export default function WaypointForm({
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/30">
       <div className="bg-white rounded-xl shadow-xl w-full max-w-md max-h-[90vh] flex flex-col overflow-hidden">
         <h2 className="text-base font-semibold px-6 pt-6 pb-4 shrink-0">
-          {mode === 'create' ? 'Add Waypoint' : 'Edit Waypoint'}
+          Add Waypoint
         </h2>
 
         <div className="flex flex-col gap-4 px-6 pb-4 overflow-y-auto">
@@ -132,33 +120,9 @@ export default function WaypointForm({
             rows={3}
             value={description}
             onChange={e => setDescription(e.target.value)}
-            onFocus={onDescriptionFocus}
             placeholder="What is this waypoint about?"
           />
         </div>
-
-        {!MINIMAL_MAP && (<>
-        <div className="flex flex-col gap-1.5">
-          <label className="text-sm font-medium">Notes <span className="text-gray-400 font-normal">(optional)</span></label>
-          <textarea
-            className="border border-gray-300 rounded px-3 py-1.5 text-sm resize-none"
-            rows={2}
-            value={notes}
-            onChange={e => setNotes(e.target.value)}
-            placeholder="Supplementary notes"
-          />
-        </div>
-
-        <div className="flex flex-col gap-1.5">
-          <label className="text-sm font-medium">Linked artifact <span className="text-gray-400 font-normal">(optional)</span></label>
-          <input
-            className="border border-gray-300 rounded px-3 py-1.5 text-sm font-mono"
-            value={filePath}
-            onChange={e => setFilePath(e.target.value)}
-            placeholder="e.g. src/components/MyComponent.tsx, or a full https:// link"
-          />
-        </div>
-        </>)}
 
         {/* A door (Dec 10): the diagram this waypoint opens. None, any other
             diagram of the site, or a new one named after the title; clearing

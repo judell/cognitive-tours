@@ -1,21 +1,8 @@
 import { test, expect } from '@playwright/test';
-import * as fs from 'fs';
-import { generateFullMapMarkdown, generateTourMarkdown } from '../app/lib/tour-markdown';
-import type { Tour, Waypoint } from '../app/lib/types';
-import { githubFileLink, isLinkPath, linkLabel, normalizeGitHubRepo } from '../app/lib/repo';
-import { vscodeLink } from '../app/lib/code-folder';
-import { parseSiteColor, parseSiteNotice, pickStartHereTourId } from '../app/lib/project';
-import { EDIT_PASSCODE_HEADER, editAllowed, requireEditPasscode } from '../app/lib/edit-passcode';
-import { START_HERE_SEEN_KEY } from '../app/components/StartHere';
+import { pickOpeningTourId } from '../app/lib/project';
 import { keepPositions } from './keep-positions';
 
 keepPositions(test);
-
-// The Start here walkthrough opens on a first visit; these tests are about
-// everything else, so mark it as seen (tests/start-here.spec.ts covers it).
-test.beforeEach(async ({ page }) => {
-  await page.addInitScript(key => localStorage.setItem(key, '1'), START_HERE_SEEN_KEY);
-});
 
 /**
  * A point on screen in map coordinates, from the map's current pan and zoom.
@@ -60,7 +47,7 @@ test.describe('create a waypoint', () => {
   test('create a waypoint', async ({ page }) => {
     waypointLabel = `Playwright Test Waypoint ${Date.now()}`;
     await page.goto('/');
-    await page.getByTestId('canvas-add-waypoint').click();
+    await page.getByTestId('create-waypoint').click();
     const form = page.locator('.fixed.inset-0.z-50');
     await form.getByPlaceholder('Short descriptive title').fill(waypointLabel);
     await form.locator('select').selectOption('Feature');
@@ -98,7 +85,7 @@ test.describe('create a waypoint', () => {
       nodeBoxes.every(b => !b || c.x < b.x - 240 || c.x > b.x + b.width + 240 || c.y < b.y - 110 || c.y > b.y + b.height + 110);
     let cursor = { x: pane.x + pane.width * 0.4, y: pane.y + pane.height * 0.6 };
     // From the lower left: other tests running alongside add waypoints
-    // mid-map and under the top-right controls.
+    // mid-map.
     search: for (let fy = 0.85; fy > 0.2; fy -= 0.05) {
       for (let fx = 0.1; fx < 0.85; fx += 0.05) {
         const c = { x: pane.x + pane.width * fx, y: pane.y + pane.height * fy };
@@ -107,9 +94,9 @@ test.describe('create a waypoint', () => {
     }
     await page.mouse.move(cursor.x, cursor.y);
     const expected = await toMap(page, cursor);
-    // Press the canvas's button from the keyboard, so the mouse never moves
-    // over the controls and the last position the map saw is the one above.
-    await page.getByTestId('canvas-add-waypoint').focus();
+    // Press the New waypoint icon from the keyboard, so the mouse never moves
+    // over the stack and the last position the map saw is the one above.
+    await page.getByTestId('create-waypoint').focus();
     await page.keyboard.press('Enter');
     const form = page.locator('.fixed.inset-0.z-50');
     await form.getByPlaceholder('Short descriptive title').fill(waypointLabel);
@@ -122,17 +109,16 @@ test.describe('create a waypoint', () => {
     expect(Math.abs(got.y - expected.y)).toBeLessThan(60);
   });
 
-  test('a waypoint you create glows and is centred, through a click, until its Description field is clicked', async ({ page }) => {
-    waypointLabel = `Playwright Glow Waypoint ${Date.now()}`;
+  test('a waypoint you create is centred', async ({ page }) => {
+    waypointLabel = `Playwright Centred Waypoint ${Date.now()}`;
     await page.goto('/');
-    await page.getByTestId('canvas-add-waypoint').click();
+    await page.getByTestId('create-waypoint').click();
     const form = page.locator('.fixed.inset-0.z-50');
     await form.getByPlaceholder('Short descriptive title').fill(waypointLabel);
     await form.locator('select').selectOption('Feature');
     await form.getByRole('button', { name: 'Save' }).click();
 
     const node = page.locator('.react-flow__node', { hasText: waypointLabel });
-    await expect(node.locator('[data-new]')).toHaveAttribute('data-new', 'true');
     // Centred: the map zooms to it (animated, so poll).
     const pane = (await page.locator('.react-flow__pane').boundingBox())!;
     const centreX = pane.x + pane.width / 2;
@@ -140,57 +126,29 @@ test.describe('create a waypoint', () => {
       const b = (await node.boundingBox())!;
       return Math.abs(b.x + b.width / 2 - centreX) + Math.abs(b.y + b.height / 2 - (pane.y + pane.height / 2));
     }, { timeout: 5000 }).toBeLessThan(40);
-
-    // A click (opening its dialog) and opening the form don't clear the glow;
-    // clicking into Description does, as for a skill's new waypoint.
-    await node.click();
-    await expect(page.getByTestId('waypoint-dialog')).toBeVisible();
-    await expect(node.locator('[data-new]')).toHaveAttribute('data-new', 'true');
-    await page.getByTestId('section-more').click();
-    await page.getByRole('button', { name: 'Edit', exact: true }).click();
-    const description = page.getByPlaceholder('What is this waypoint about?');
-    await expect(description).toBeVisible();
-    await expect(node.locator('[data-new]')).toHaveAttribute('data-new', 'true');
-    await description.click();
-    await page.keyboard.press('Escape');
-    await expect(description).toHaveCount(0);
-    await expect(node.locator('[data-new]')).toHaveCount(0);
   });
 
-  test('a waypoint you create with a description has no glow', async ({ page }) => {
-    waypointLabel = `Playwright Described Waypoint ${Date.now()}`;
-    await page.goto('/');
-    await page.getByTestId('canvas-add-waypoint').click();
-    const form = page.locator('.fixed.inset-0.z-50');
-    await form.getByPlaceholder('Short descriptive title').fill(waypointLabel);
-    await form.locator('select').selectOption('Feature');
-    await form.getByPlaceholder('What is this waypoint about?').fill('Already described.');
-    await form.getByRole('button', { name: 'Save' }).click();
-
-    const node = page.locator('.react-flow__node', { hasText: waypointLabel });
-    await expect(node).toBeVisible();
-    await expect(node.locator('[data-new]')).toHaveCount(0);
-  });
-
-  test('a new waypoint from the canvas button goes where you last clicked on the map', async ({ page, request }) => {
+  test('a new waypoint from the New waypoint icon goes where you last clicked on the map', async ({ page, request }) => {
     waypointLabel = `Playwright Click Waypoint ${Date.now()}`;
     await page.goto('/');
     const pane = (await page.locator('.react-flow__pane').boundingBox())!;
-    // An empty spot on the map, away from the top-right controls.
-    const click = await page.evaluate(({ x, y, w, h }) => {
-      for (let fy = 0.3; fy < 0.9; fy += 0.05) {
-        for (let fx = 0.1; fx < 0.6; fx += 0.05) {
-          const px = x + w * fx, py = y + h * fy;
-          if (document.elementFromPoint(px, py)?.classList.contains('react-flow__pane')) return { x: px, y: py };
-        }
+    // An empty spot on the map with room around it (next to a waypoint the
+    // app stacks the new one below it instead), away from the bottom-left stack.
+    const nodeBoxes = await Promise.all((await page.locator('.react-flow__node').all()).map(n => n.boundingBox()));
+    const clear = (c: { x: number; y: number }) =>
+      nodeBoxes.every(b => !b || c.x < b.x - 240 || c.x > b.x + b.width + 240 || c.y < b.y - 110 || c.y > b.y + b.height + 110);
+    let click: { x: number; y: number } | null = null;
+    found: for (let fy = 0.2; fy < 0.85; fy += 0.05) {
+      for (let fx = 0.25; fx < 0.9; fx += 0.05) {
+        const c = { x: pane.x + pane.width * fx, y: pane.y + pane.height * fy };
+        if (clear(c)) { click = c; break found; }
       }
-      return null;
-    }, { x: pane.x, y: pane.y, w: pane.width, h: pane.height });
+    }
     if (!click) throw new Error('no empty canvas point found');
     await page.mouse.click(click.x, click.y);
     const expected = await toMap(page, click);
-    // The canvas's own button, top right: the cursor ends up there, not at the click.
-    await page.getByTestId('canvas-add-waypoint').click();
+    // The New waypoint icon, bottom left: the cursor ends up there, not at the click.
+    await page.getByTestId('create-waypoint').click();
     const form = page.locator('.fixed.inset-0.z-50');
     await form.getByPlaceholder('Short descriptive title').fill(waypointLabel);
     await form.locator('select').selectOption('Feature');
@@ -212,10 +170,10 @@ test.describe('double-click a waypoint', () => {
     if (wp) await request.delete(`/api/waypoints/${wp.id}`);
   });
 
-  test('double-click on a waypoint without a door does nothing; Edit is under More', async ({ page }) => {
+  test('double-click on a waypoint without a door does nothing; a single click opens its card', async ({ page }) => {
     label = `Waypoint To Double-Click ${Date.now()}`;
     await page.goto('/');
-    await page.getByTestId('canvas-add-waypoint').click();
+    await page.getByTestId('create-waypoint').click();
     const form = page.locator('.fixed.inset-0.z-50');
     await form.getByPlaceholder('Short descriptive title').fill(label);
     await form.locator('select').selectOption('Feature');
@@ -248,14 +206,11 @@ test.describe('double-click a waypoint', () => {
     await expect(page.getByTestId('waypoint-dialog')).toHaveCount(0);
     expect(Math.abs(await scale() / before - 1)).toBeLessThan(0.5);
 
-    // Edit is under the card's More: a single click opens the card.
+    // A single click opens the card, which is the editor.
     await page.mouse.click(x, y);
     const dialog = page.getByTestId('waypoint-dialog');
     await expect(dialog.getByRole('heading', { name: label })).toBeVisible();
-    await dialog.getByTestId('section-more').click();
-    await dialog.getByRole('button', { name: 'Edit', exact: true }).click();
-    await expect(form).toBeVisible();
-    await expect(form.getByPlaceholder('Short descriptive title')).toHaveValue(label);
+    await expect(dialog.getByTestId('card-type')).toHaveValue('Feature');
   });
 });
 
@@ -268,59 +223,28 @@ test.describe('delete a waypoint', () => {
 
   test('delete a waypoint', async ({ page }) => {
     await page.goto('/');
-    await page.getByTestId('canvas-add-waypoint').click();
+    await page.getByTestId('create-waypoint').click();
     const form = page.locator('.fixed.inset-0.z-50');
     await form.getByPlaceholder('Short descriptive title').fill('Waypoint To Delete');
     await form.locator('select').selectOption('Feature');
     await form.getByRole('button', { name: 'Save' }).click();
-    await page.getByText('Waypoint To Delete').click();
-    await page.getByTestId('section-more').click();
-    await page.getByRole('button', { name: 'Delete' }).click();
+    await page.locator('.react-flow__node', { hasText: 'Waypoint To Delete' }).click();
+    await page.getByTestId('waypoint-dialog').getByRole('button', { name: 'Delete' }).click();
     // Gone from the map (the Undo toast still names it).
     await expect(page.locator('.react-flow__node', { hasText: 'Waypoint To Delete' })).toHaveCount(0);
   });
 });
 
-test('tour navigation increments step counter', async ({ page }) => {
+test('the app opens on the first tour; stepping increments the stop counter', async ({ page }) => {
   await page.goto('/');
-  await page.getByLabel('Tour:')
-    .selectOption({ label: 'New Developer Orientation' });
-  // Selecting a tour opens no stop; clicking the glowing stop 1 opens it (Dec 10).
+  // The root's first tour is selected on load, with no stop open; clicking
+  // the glowing stop 1 opens it (Dec 10).
+  await expect(page.getByTestId('tour-header')).toContainText('New Developer Orientation');
   await expect(page.getByText(/Stop 1 of/)).toHaveCount(0);
   await page.locator('[data-start-stop="true"]').click();
   await expect(page.getByText(/Stop 1 of/)).toBeVisible();
   await page.getByTestId('dialog-next').click();
   await expect(page.getByText(/Stop 2 of/)).toBeVisible();
-});
-
-test.describe('docent mode', () => {
-  test.afterEach(async ({ request }) => {
-    const { tours } = await (await request.get('/api/data')).json();
-    const tour = tours.find((t: { name: string }) => t.name === 'Docent Test Tour');
-    if (tour) await request.delete(`/api/tours/${tour.id}`);
-  });
-
-  test('docent mode shows amber narrative bar for stops with narrative', async ({ page }) => {
-    const narrative = 'Docent test narrative for Playwright.';
-    await page.goto('/');
-
-    // Create a tour with a narrative on the first stop
-    await page.getByRole('button', { name: '+ New Tour' }).click();
-    const modal = page.locator('.fixed.inset-0.z-50');
-    await modal.getByPlaceholder('Tour name').fill('Docent Test Tour');
-    await modal.locator('select').filter({ hasText: 'Add a waypoint' }).selectOption({ index: 1 });
-    await modal.getByPlaceholder('Narrative for this stop (optional)').fill(narrative);
-    await modal.getByRole('button', { name: 'Save' }).click();
-
-    // Activate the tour and open its first stop
-    await page.getByLabel('Tour:').selectOption({ label: 'Docent Test Tour' });
-    await page.locator('[data-start-stop="true"]').click();
-
-    // Amber narrative bar should be visible in the stop's dialog with its narrative
-    const bar = page.getByTestId('waypoint-dialog').getByTestId('docent-narrative-bar');
-    await expect(bar).toBeVisible();
-    await expect(bar).toContainText(narrative);
-  });
 });
 
 test('each graph node shows its type icon beside the type name', async ({ page }) => {
@@ -339,290 +263,6 @@ test('each graph node shows its type icon beside the type name', async ({ page }
   }
 });
 
-test.describe('tour editor bridges', () => {
-  test('each narrative box names the stop it leads to, and follows a reorder', async ({ page }) => {
-    await page.goto('/');
-    await page.getByRole('button', { name: '+ New Tour' }).click();
-    const modal = page.locator('.fixed.inset-0.z-50');
-    await modal.getByPlaceholder('Tour name').fill('Bridge Test Tour');
-    const picker = modal.locator('select').filter({ hasText: 'Add a waypoint' });
-    await picker.selectOption({ index: 1 });
-    await picker.selectOption({ index: 2 });
-
-    const stops = modal.getByTestId('tour-editor-stop');
-    await expect(stops).toHaveCount(2);
-    const label = async (i: number) =>
-      ((await stops.nth(i).locator('span.truncate').innerText()).replace(/^Stop \d+: /, '')).trim();
-    const first = await label(0);
-    const second = await label(1);
-    const headings = modal.getByTestId('tour-editor-bridge-heading');
-    await expect(headings.nth(0)).toHaveText(`→ to stop 2: ${second}`);
-    await expect(headings.nth(1)).toHaveText('Closing words (optional)');
-
-    // Moving stop 1 down swaps them; the heading under the new stop 1
-    // now leads to the old stop 1.
-    await stops.nth(0).getByRole('button', { name: '↓' }).click();
-    await expect(headings.nth(0)).toHaveText(`→ to stop 2: ${first}`);
-
-    // Nothing is saved: the editor is cancelled, and the changes discarded.
-    await modal.getByRole('button', { name: 'Cancel' }).click();
-    await modal.getByRole('alertdialog').getByRole('button', { name: 'Discard' }).click();
-    await expect(modal).toHaveCount(0);
-  });
-});
-
-test.describe('tour editor asks before losing work', () => {
-  const tourName = 'Safe Delete Test Tour';
-
-  test.afterEach(async ({ request }) => {
-    const { tours } = await (await request.get('/api/data')).json();
-    for (const t of tours.filter((t: { name: string }) => t.name === tourName)) {
-      await request.delete(`/api/tours/${t.id}`);
-    }
-  });
-
-  async function makeTour(request: import('@playwright/test').APIRequestContext) {
-    const { waypoints } = await (await request.get('/api/data')).json();
-    const id = `t-safe-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-    const res = await request.post('/api/tours', {
-      data: {
-        id,
-        name: tourName,
-        description: '',
-        stops: [
-          { waypointId: waypoints[0].id, narrative: 'First words' },
-          { waypointId: waypoints[1].id, narrative: 'Second words' },
-        ],
-      },
-    });
-    expect(res.ok()).toBeTruthy();
-    return id;
-  }
-
-  async function openEditor(page: import('@playwright/test').Page) {
-    await page.goto('/');
-    await page.getByLabel('Tour:').selectOption({ label: tourName });
-    await page.getByRole('button', { name: 'Edit tour' }).click();
-    const modal = page.locator('.fixed.inset-0.z-50');
-    await expect(modal.getByPlaceholder('Tour name')).toHaveValue(tourName);
-    return modal;
-  }
-
-  test('Delete tour asks first; Keep tour keeps it, Delete deletes it', async ({ page, request }) => {
-    const id = await makeTour(request);
-    const modal = await openEditor(page);
-
-    await modal.getByRole('button', { name: 'Delete tour' }).click();
-    const question = modal.getByRole('alertdialog');
-    await expect(question).toContainText(`Delete the tour “${tourName}” and its 2 stop narratives? This can't be undone.`);
-    await question.getByRole('button', { name: 'Keep tour' }).click();
-    await expect(question).toHaveCount(0);
-    await expect(modal.getByPlaceholder('Tour name')).toBeVisible();
-    let { tours } = await (await request.get('/api/data')).json();
-    expect(tours.some((t: { id: string }) => t.id === id)).toBe(true);
-
-    await modal.getByRole('button', { name: 'Delete tour' }).click();
-    await modal.getByRole('alertdialog').getByRole('button', { name: 'Delete', exact: true }).click();
-    await expect(modal).toHaveCount(0);
-    await expect.poll(async () => {
-      ({ tours } = await (await request.get('/api/data')).json());
-      return tours.some((t: { id: string }) => t.id === id);
-    }).toBe(false);
-  });
-
-  test('Cancel or Escape after a change asks; Keep editing keeps the text', async ({ page, request }) => {
-    await makeTour(request);
-    const modal = await openEditor(page);
-    const narrative = modal.getByTestId('tour-editor-stop').first().locator('textarea');
-    await narrative.fill('Changed words');
-
-    await modal.getByRole('button', { name: 'Cancel' }).click();
-    const question = modal.getByRole('alertdialog');
-    await expect(question).toContainText('Discard your changes?');
-    await question.getByRole('button', { name: 'Keep editing' }).click();
-    await expect(narrative).toHaveValue('Changed words');
-
-    // Escape asks too, Escape again means keep editing, and the tour stays active.
-    await page.keyboard.press('Escape');
-    await expect(question).toBeVisible();
-    await page.keyboard.press('Escape');
-    await expect(question).toHaveCount(0);
-    await expect(narrative).toHaveValue('Changed words');
-
-    await page.keyboard.press('Escape');
-    await question.getByRole('button', { name: 'Discard' }).click();
-    await expect(modal).toHaveCount(0);
-    await expect(page.getByLabel('Tour:')).toHaveValue(/.+/);
-    const { tours } = await (await request.get('/api/data')).json();
-    const tour = tours.find((t: { name: string }) => t.name === tourName);
-    expect(tour.stops[0].narrative).toBe('First words');
-  });
-
-  test('Cancel with no changes closes without asking', async ({ page, request }) => {
-    await makeTour(request);
-    const modal = await openEditor(page);
-    await modal.getByRole('button', { name: 'Cancel' }).click();
-    await expect(modal).toHaveCount(0);
-  });
-});
-
-test.describe('tour author and updated date', () => {
-  test.afterEach(async ({ request }) => {
-    const { tours } = await (await request.get('/api/data')).json();
-    const tour = tours.find((t: { name: string }) => t.name === 'Author Test Tour');
-    if (tour) await request.delete(`/api/tours/${tour.id}`);
-  });
-
-  test('markdown view shows the tour author and updated date after reload', async ({ page, request }) => {
-    await page.goto('/');
-
-    await page.getByRole('button', { name: '+ New Tour' }).click();
-    const modal = page.locator('.fixed.inset-0.z-50');
-    await modal.getByPlaceholder('Tour name').fill('Author Test Tour');
-    await modal.getByLabel('Author').fill('Playwright Author');
-    await modal.getByRole('button', { name: 'Save' }).click();
-
-    // The server stores the author and sets the timestamps.
-    await expect(async () => {
-      const { tours } = await (await request.get('/api/data')).json();
-      const saved = tours.find((t: { name: string }) => t.name === 'Author Test Tour');
-      expect(saved?.author).toBe('Playwright Author');
-      expect(saved?.updatedAt).toBeTruthy();
-    }).toPass();
-
-    // Reload so the byline comes from the database, not optimistic state.
-    await page.reload();
-    await page.getByLabel('Tour:').selectOption({ label: 'Author Test Tour' });
-    await page.getByRole('button', { name: 'Markdown View' }).click();
-
-    const byline = page.getByTestId('tour-byline');
-    await expect(byline).toContainText('By Playwright Author');
-    await expect(byline).toContainText('Updated');
-  });
-});
-
-test.describe('add waypoint during a tour', () => {
-  const tourName = 'Collapsed Panel Tour';
-  const waypointLabel = 'Added From Canvas';
-
-  test.afterEach(async ({ request }) => {
-    const { tours, waypoints } = await (await request.get('/api/data')).json();
-    const tour = tours.find((t: { name: string }) => t.name === tourName);
-    if (tour) await request.delete(`/api/tours/${tour.id}`);
-    const wp = waypoints.find((w: { label: string }) => w.label === waypointLabel);
-    if (wp) await request.delete(`/api/waypoints/${wp.id}`);
-  });
-
-  test('canvas Add Waypoint stays reachable after selecting a tour', async ({ page }) => {
-    await page.goto('/');
-
-    await page.getByRole('button', { name: '+ New Tour' }).click();
-    const modal = page.locator('.fixed.inset-0.z-50');
-    await modal.getByPlaceholder('Tour name').fill(tourName);
-    await modal.locator('select').filter({ hasText: 'Add a waypoint' }).selectOption({ index: 1 });
-    await modal.getByRole('button', { name: 'Save' }).click();
-
-    // Selecting a tour opens nothing over the map; a stop's card has Edit
-    // and Delete under More, and adding a waypoint is the map's job.
-    await page.getByLabel('Tour:').selectOption({ label: tourName });
-    await expect(page.getByTestId('waypoint-dialog')).toHaveCount(0);
-    await page.locator('[data-start-stop="true"]').click();
-    const dialog = page.getByTestId('waypoint-dialog');
-    await dialog.getByTestId('section-more').click();
-    await expect(dialog.getByRole('button', { name: 'Edit', exact: true })).toBeVisible();
-    await expect(dialog.getByRole('button', { name: '+ Add Waypoint' })).toHaveCount(0);
-    await page.keyboard.press('Escape');
-    await expect(dialog).toHaveCount(0);
-
-    await page.getByTestId('canvas-add-waypoint').click();
-    const form = page.locator('.fixed.inset-0.z-50');
-    await form.getByPlaceholder('Short descriptive title').fill(waypointLabel);
-    await form.locator('select').selectOption('Feature');
-    await form.getByRole('button', { name: 'Save' }).click();
-    await expect(page.getByText(waypointLabel)).toBeAttached();
-  });
-});
-
-test('filter panel closes when clicking the graph canvas', async ({ page }) => {
-  await page.goto('/');
-  await page.getByRole('button', { name: /^Filter/ }).click();
-  const selectAll = page.getByRole('button', { name: 'Select all' });
-  await expect(selectAll).toBeVisible();
-
-  // Blank canvas, away from nodes and the top-right overlay.
-  const pane = page.locator('.react-flow__pane');
-  const box = await pane.boundingBox();
-  if (!box) throw new Error('graph pane not found');
-  // Find a point on the empty pane itself (not a node, edge or control).
-  const point = await page.evaluate(({ x, y, w, h }) => {
-    for (let fy = 0.1; fy < 0.9; fy += 0.1) {
-      for (let fx = 0.1; fx < 0.9; fx += 0.1) {
-        const px = x + w * fx, py = y + h * fy;
-        if (document.elementFromPoint(px, py)?.classList.contains('react-flow__pane')) return { px, py };
-      }
-    }
-    return null;
-  }, { x: box.x, y: box.y, w: box.width, h: box.height });
-  if (!point) throw new Error('no empty canvas point found');
-  await page.mouse.click(point.px, point.py);
-
-  await expect(selectAll).not.toBeVisible();
-});
-
-// The "tour stop focus" tests (Oct 20's follow-the-stop camera) went with
-// the follow view on Dec 10; the whole-tour camera is covered by
-// tests/tour-overview.spec.ts.
-
-test.describe('tour live indicators', () => {
-  const tourName = 'Live Indicator Tour';
-
-  test.afterEach(async ({ request }) => {
-    const { tours } = await (await request.get('/api/data')).json();
-    const tour = tours.find((t: { name: string }) => t.name === tourName);
-    if (tour) await request.delete(`/api/tours/${tour.id}`);
-  });
-
-  test('green selector during a tour; the selector\'s None ends it (no Exit tour pill since Dec 10)', async ({ page }) => {
-    await page.goto('/');
-    await page.getByRole('button', { name: '+ New Tour' }).click();
-    const modal = page.locator('.fixed.inset-0.z-50');
-    await modal.getByPlaceholder('Tour name').fill(tourName);
-    await modal.locator('select').filter({ hasText: 'Add a waypoint' }).selectOption({ index: 1 });
-    await modal.getByRole('button', { name: 'Save' }).click();
-
-    const selector = page.getByLabel('Tour:');
-    const start = page.locator('[data-start-stop="true"]');
-
-    await selector.selectOption({ label: tourName });
-    await expect(selector).toHaveClass(/border-green-600/);
-    await expect(start).toBeVisible();
-    await expect(page.getByRole('button', { name: 'Exit tour' })).toHaveCount(0);
-    await expect(page.getByTestId('topbar-exit-tour')).toHaveCount(0);
-
-    // Escape never ends a tour.
-    await page.keyboard.press('Escape');
-    await expect(selector).toHaveValue(/./);
-    await expect(start).toBeVisible();
-
-    await selector.selectOption({ value: '' });
-    await expect(selector).toHaveValue('');
-    await expect(selector).not.toHaveClass(/border-green-600/);
-    await expect(start).toHaveCount(0);
-
-    // From markdown view too.
-    await selector.selectOption({ label: tourName });
-    await page.getByRole('button', { name: 'Markdown View' }).click();
-    await selector.selectOption({ value: '' });
-    await expect(selector).toHaveValue('');
-  });
-});
-
-// The Tours menu (tour-icon, Dec 10): a Route icon under the New waypoint
-// icon in the bottom-left stack opens a menu of this diagram's tours (select
-// one, None, New tour with a name box, Delete tour while one is active), and
-// the card's More section defines a tour's stops with Add to tour / Remove
-// from tour. A second way to the same state as the header's selector, + New
-// Tour and Edit tour; the only way on a minimal map, where those are hidden.
 test.describe('the Tours menu', () => {
   const rand = () => Math.random().toString(36).slice(2, 8);
   const made: { waypoints: string[]; tours: string[] } = { waypoints: [], tours: [] };
@@ -661,22 +301,13 @@ test.describe('the Tours menu', () => {
 
   const node = (page: import('@playwright/test').Page, label: string) => page.locator('.react-flow__node', { hasText: label }).first();
 
-  /** Bring a waypoint into view with the search box, then click it: its card opens. */
+  /** Click a waypoint (the whole diagram is in view): its card opens. */
   async function open(page: import('@playwright/test').Page, label: string) {
-    await page.getByPlaceholder('Search…').fill(label);
-    await expect(page.locator('[data-current-match="true"]')).toContainText(label);
     await mapSettled(page);
     await node(page, label).click();
     const dialog = page.getByTestId('waypoint-dialog');
     await expect(dialog.getByRole('heading', { name: label })).toBeVisible();
     return dialog;
-  }
-
-  /** The card's More section, opened if it isn't (its state is remembered per browser). */
-  async function more(dialog: import('@playwright/test').Locator) {
-    const toggle = dialog.getByTestId('section-more');
-    if ((await toggle.getAttribute('aria-expanded')) !== 'true') await toggle.click();
-    await expect(toggle).toHaveAttribute('aria-expanded', 'true');
   }
 
   test('the Tours icon sits under New waypoint; its menu lists this diagram\'s tours and selects one; Escape and a click away close it', async ({ page, request }) => {
@@ -695,21 +326,20 @@ test.describe('the Tours menu', () => {
     expect(Math.abs(iconBox.x - createBox.x)).toBeLessThan(8);
     expect(Math.abs(iconBox.x - aaBox.x)).toBeLessThan(8);
 
-    // The menu lists the root's tours, alphabetically, after None; no Delete tour with none active.
+    // The app opens on the root's first tour. The menu lists the tours after
+    // None, with the active one checked; ours among them.
+    await expect(page.getByTestId('tour-header')).toContainText('New Developer Orientation');
     await icon.click();
     const menu = page.getByTestId('tour-menu-popover');
     await expect(menu).toBeVisible();
     await expect(menu).toHaveRole('menu');
     const items = menu.getByTestId('tour-menu-item');
     await expect(items.first()).toHaveText('None (show this diagram)');
-    await expect(items.first()).toHaveAttribute('aria-checked', 'true');
-    // The same tours as the header's selector, in the same order (the two read
-    // one state, so this holds whatever other suites make meanwhile); ours among them.
+    await expect(items.first()).toHaveAttribute('aria-checked', 'false');
+    await expect(menu.locator('[data-tour-id="t01"]')).toHaveAttribute('aria-checked', 'true');
     const listed = (await items.allTextContents()).slice(1);
-    const inSelector = await page.locator('#tour-select option[value]:not([value=""]):not([disabled])').allTextContents();
-    expect(listed).toEqual(inSelector);
     expect(listed).toContain(tour.name);
-    await expect(menu.getByTestId('tour-menu-delete')).toHaveCount(0);
+    await expect(menu.getByTestId('tour-menu-delete')).toBeVisible();
     await expect(menu.getByTestId('tour-menu-new')).toBeVisible();
 
     // Selecting one: the menu closes, the tour is on with no stop open and stop 1 glowing.
@@ -718,7 +348,6 @@ test.describe('the Tours menu', () => {
     await expect(page.getByTestId('tour-header')).toContainText(tour.name);
     await expect(page.getByTestId('waypoint-dialog')).toHaveCount(0);
     await expect(page.locator('[data-start-stop="true"]')).toBeVisible();
-    await expect(page.getByLabel('Tour:')).toHaveValue(tour.id);
 
     // The active one is checked; Delete tour is offered; Escape closes the menu and never the tour.
     await icon.click();
@@ -742,7 +371,9 @@ test.describe('the Tours menu', () => {
     await items.first().click();
     await expect(menu).toHaveCount(0);
     await expect(page.getByTestId('stop-badge')).toHaveCount(0);
-    await expect(page.getByLabel('Tour:')).toHaveValue('');
+    await icon.click();
+    await expect(items.first()).toHaveAttribute('aria-checked', 'true');
+    await expect(menu.getByTestId('tour-menu-delete')).toHaveCount(0);
   });
 
   test('New tour with a name creates and selects an empty tour; Add to tour numbers stops in the clicked order; Remove from tour drops one', async ({ page, request }) => {
@@ -786,11 +417,10 @@ test.describe('the Tours menu', () => {
       }
       return t && { diagram: t.diagramId ?? 'd-map', stops: t.stops.length };
     }).toEqual({ diagram: 'd-map', stops: 0 });
-    await expect(page.getByLabel('Tour:')).toHaveValue(tourId);
+    expect(tourId).not.toBe('');
 
     // Add B first, then A: stops in the order clicked.
     let dialog = await open(page, labelB);
-    await more(dialog);
     await expect(dialog.getByTestId('remove-from-tour')).toHaveCount(0);
     await dialog.getByTestId('add-to-tour').click();
     await expect(dialog.getByTestId('dialog-stop-count')).toHaveText('Stop 1 of 1');
@@ -800,7 +430,6 @@ test.describe('the Tours menu', () => {
     await expect(page.locator('[data-start-stop]')).toHaveCount(0);
 
     dialog = await open(page, labelA);
-    await more(dialog);
     await dialog.getByTestId('add-to-tour').click();
     await expect(dialog.getByTestId('dialog-stop-count')).toHaveText('Stop 2 of 2');
     await expect(node(page, labelA).getByTestId('stop-badge')).toHaveText('2');
@@ -816,7 +445,6 @@ test.describe('the Tours menu', () => {
     await dialog.getByTestId('dialog-prev').click();
     await expect(dialog.getByTestId('dialog-stop-count')).toHaveText('Stop 1 of 2');
     await expect(dialog.getByRole('heading', { name: labelB })).toBeVisible();
-    await more(dialog);
     await dialog.getByTestId('remove-from-tour').click();
     await expect(page.getByRole('alertdialog')).toHaveCount(0);
     await expect(dialog.getByRole('heading', { name: labelB })).toBeVisible();
@@ -849,8 +477,6 @@ test.describe('the Tours menu', () => {
     // A narrated stop: Remove asks; Keep keeps it; Remove removes it.
     const dialog = await open(page, `Menu Told A ${suffix}`);
     await expect(dialog.getByTestId('dialog-stop-count')).toHaveText('Stop 1 of 2');
-    const toggle = dialog.getByTestId('section-more');
-    if ((await toggle.getAttribute('aria-expanded')) !== 'true') await toggle.click();
     await dialog.getByTestId('remove-from-tour').click();
     const removeQuestion = page.getByTestId('remove-stop-question');
     await expect(removeQuestion).toHaveText(/Remove this stop and its narrative\?/);
@@ -885,7 +511,6 @@ test.describe('the Tours menu', () => {
     await question.getByRole('button', { name: 'Delete', exact: true }).click();
     await expect(question).toHaveCount(0);
     await expect(page.getByTestId('stop-badge')).toHaveCount(0);
-    await expect(page.getByLabel('Tour:')).toHaveValue('');
     await expect.poll(async () => {
       ({ tours } = (await (await request.get('/api/data')).json()) as { tours: { id: string }[] });
       return tours.some(t => t.id === tour.id);
@@ -896,444 +521,16 @@ test.describe('the Tours menu', () => {
   });
 });
 
-test.describe('project name', () => {
-  test('no notice and a black header when the site settings are unset', async ({ page }) => {
-    await page.goto('/');
-    await expect(page.getByRole('heading', { name: 'Cognitive Tours' })).toBeVisible();
-    await expect(page.getByTestId('site-notice')).toHaveCount(0);
-    await expect(page.getByTestId('app-header')).toHaveClass(/bg-black/);
-  });
-
-  test('site notice and colour settings are cleaned up or ignored', () => {
-    expect(parseSiteNotice(undefined)).toBeNull();
-    expect(parseSiteNotice('   ')).toBeNull();
-    expect(parseSiteNotice('  Demo site:\n  edits may be lost. ')).toBe('Demo site: edits may be lost.');
-    expect(parseSiteNotice('x'.repeat(400))).toHaveLength(300);
-
-    expect(parseSiteColor('#7f1d1d')).toBe('#7f1d1d');
-    expect(parseSiteColor(' #abc ')).toBe('#abc');
-    for (const bad of [undefined, '', 'red', '7f1d1d', '#12345', 'url(x)', '#7f1d1d; color: red']) {
-      expect(parseSiteColor(bad), String(bad)).toBeNull();
-    }
-    // NEXT_PUBLIC_CANVAS_COLOR goes through the same parser (CANVAS_COLOR).
-    expect(parseSiteColor('#fce7f3')).toBe('#fce7f3');
-  });
-
-  test('no project pill when NEXT_PUBLIC_PROJECT_NAME is unset', async ({ page }) => {
-    await page.goto('/');
-    await expect(page.getByRole('heading', { name: 'Cognitive Tours' })).toBeVisible();
-    await expect(page.getByTestId('project-name')).toHaveCount(0);
-    await expect(page).toHaveTitle('Cognitive Tours');
-  });
-
-  test('exports carry the project name only when one is given', () => {
-    const wp: Waypoint = { id: 'w1', label: 'A waypoint', type: 'Feature', position: { x: 0, y: 0 } };
-    const tour: Tour = { id: 't1', name: 'A tour', description: '', stops: [{ waypointId: 'w1' }] };
-
-    expect(generateTourMarkdown(tour, [wp], { projectName: 'Acme' })).toContain('*Project: Acme*');
-    expect(generateTourMarkdown(tour, [wp])).not.toContain('Project:');
-
-    expect(generateFullMapMarkdown([wp], { projectName: 'Acme' })).toMatch(/^# Full Map: Acme$/m);
-    expect(generateFullMapMarkdown([wp])).toMatch(/^# Full Map$/m);
-  });
-});
-
-// One black row above the map (Dec 9) holds the title, tagline, the tour bar's
-// controls and the header's buttons as pills, wrapping like words in a sentence.
-test.describe('one-row header', () => {
-  type Item = { name: string; box: { x: number; y: number; width: number; height: number } };
-  const FULL_MAP = ['+ New Tour', 'Filter', 'Export full map ↓', 'Download backup ↓', 'Intro'];
-  const IN_TOUR = ['+ New Tour', 'Filter', 'Edit tour', 'Markdown View', 'Export tour ↓', 'Intro'];
-
-  /** Everything in the row, in reading order, with its bounding box. */
-  async function rowItems(page: import('@playwright/test').Page, buttons: string[]): Promise<Item[]> {
-    const items: Item[] = [
-      { name: 'Cognitive Tours', box: (await page.getByRole('heading', { name: 'Cognitive Tours' }).boundingBox())! },
-      { name: 'Tour:', box: (await page.locator('#tour-select').boundingBox())! },
-    ];
-    for (const name of buttons) {
-      items.push({ name, box: (await page.getByRole('button', { name, exact: true }).boundingBox())! });
-    }
-    return items;
-  }
-
-  const centre = (i: Item) => i.box.y + i.box.height / 2;
-
-  /** The items are on one line (centres within a few px) and in reading order. */
-  function expectOneLine(items: Item[]) {
-    const centres = items.map(centre);
-    expect(Math.max(...centres) - Math.min(...centres), items.map(i => `${i.name}@${centre(i)}`).join(', ')).toBeLessThan(4);
-    for (let i = 1; i < items.length; i++) {
-      expect(items[i].box.x, `${items[i].name} after ${items[i - 1].name}`).toBeGreaterThan(items[i - 1].box.x + items[i - 1].box.width - 1);
-    }
-  }
-
-  test('at 1280 px it is one row under 70 px, in the full map and in a tour', async ({ page }) => {
-    await page.setViewportSize({ width: 1280, height: 800 });
-    await page.goto('/');
-    await page.locator('.react-flow__node').first().waitFor();
-    const header = page.getByTestId('app-header');
-
-    expectOneLine(await rowItems(page, FULL_MAP));
-    expect((await header.boundingBox())!.height).toBeLessThan(70);
-    // The map starts right under the row.
-    expect((await page.locator('[data-start-here="map"]').boundingBox())!.y).toBeLessThan(70);
-    await expect(page.getByText('Understanding as a Deliverable')).toBeVisible();
-
-    await page.getByLabel('Tour:').selectOption({ index: 1 });
-    await expect(page.getByTestId('tour-header')).toBeVisible();
-    expectOneLine(await rowItems(page, IN_TOUR));
-    expect((await header.boundingBox())!.height).toBeLessThan(70);
-  });
-
-  test('at 800 px it wraps item by item, like words, and every control still works', async ({ page }) => {
-    await page.setViewportSize({ width: 800, height: 600 });
-    await page.goto('/');
-    await page.locator('.react-flow__node').first().waitFor();
-    const header = (await page.getByTestId('app-header').boundingBox())!;
-
-    for (const name of FULL_MAP) {
-      const button = page.getByRole('button', { name, exact: true });
-      await expect(button).toBeVisible();
-      await expect(button).toBeEnabled();
-    }
-    await expect(page.locator('#tour-select')).toBeVisible();
-
-    const items = await rowItems(page, FULL_MAP);
-    const firstLine = items.filter(i => Math.abs(centre(i) - centre(items[0])) < 4);
-    const secondLine = items.filter(i => centre(i) - centre(items[0]) >= 4);
-    expect(secondLine.length, 'the row wraps at 800 px').toBeGreaterThan(0);
-    expectOneLine(firstLine);
-    expectOneLine(secondLine);
-    // No block was pushed down: the item that starts the second line is the
-    // first one that would not have fit on the first, and it starts at the
-    // left edge, under the title.
-    const last1 = firstLine[firstLine.length - 1];
-    const first2 = secondLine[0];
-    expect(items.indexOf(first2)).toBe(items.indexOf(last1) + 1);
-    expect(last1.box.x + last1.box.width + first2.box.width, `${first2.name} would not have fit after ${last1.name}`)
-      .toBeGreaterThan(header.x + header.width - 12);
-    expect(Math.abs(first2.box.x - items[0].box.x), `${first2.name} starts at the left`).toBeLessThan(2);
-    expect(first2.box.y).toBeGreaterThan(last1.box.y + 10);
-
-    // Clickable where they landed: Filter's panel pops below the row.
-    const filter = page.getByRole('button', { name: 'Filter', exact: true });
-    await filter.click();
-    const selectAll = page.getByRole('button', { name: 'Select all' });
-    await expect(selectAll).toBeVisible();
-    expect((await selectAll.boundingBox())!.y).toBeGreaterThan((await filter.boundingBox())!.y + 20);
-  });
-});
-
-test.describe('code folder setting', () => {
-  const label = 'Code Folder Waypoint';
-
-  test.afterEach(async ({ request }) => {
-    const { waypoints } = await (await request.get('/api/data')).json();
-    const wp = waypoints.find((w: { label: string }) => w.label === label);
-    if (wp) await request.delete(`/api/waypoints/${wp.id}`);
-  });
-
-  test('Open in VS Code uses the folder set in this browser, and remembers it', async ({ page }) => {
-    await page.goto('/');
-    await page.getByTestId('canvas-add-waypoint').click();
-    const form = page.locator('.fixed.inset-0.z-50');
-    await form.getByPlaceholder('Short descriptive title').fill(label);
-    await form.locator('select').selectOption('Code Component');
-    await form.getByPlaceholder(/MyComponent\.tsx/).fill('app/page.tsx');
-    await form.getByRole('button', { name: 'Save' }).click();
-    await page.getByText(label).click();
-    // File links live under More; opening it once is remembered across the reload below.
-    await page.getByTestId('section-more').click();
-
-    // No folder yet: no broken link, just the prompt to set one.
-    await expect(page.getByRole('link', { name: 'Open in VS Code' })).toHaveCount(0);
-    await page.getByRole('button', { name: 'Set your code folder to open in VS Code' }).click();
-    await page.getByLabel('Your code folder').fill('/tmp/repo/');
-    await page.getByRole('button', { name: 'Save' }).click();
-
-    const link = page.getByRole('link', { name: 'Open in VS Code' });
-    await expect(link).toHaveAttribute('href', 'vscode://file/tmp/repo/app/page.tsx');
-
-    await page.reload();
-    await page.getByText(label).click();
-    await expect(page.getByRole('link', { name: 'Open in VS Code' })).toHaveAttribute('href', 'vscode://file/tmp/repo/app/page.tsx');
-  });
-});
-
-test.describe('GitHub repo links', () => {
-  const label = 'Repo Link Waypoint';
-  const acme = 'https://github.com/acme-startup/acme';
-
-  test.afterEach(async ({ request }) => {
-    const { waypoints } = await (await request.get('/api/data')).json();
-    const wp = waypoints.find((w: { label: string }) => w.label === label);
-    if (wp) await request.delete(`/api/waypoints/${wp.id}`);
-  });
-
-  test('normalizes the repo addresses people paste', () => {
-    for (const input of [
-      acme, `${acme}/`, `${acme}.git`, `${acme}/tree/main/app`, 'github.com/acme-startup/acme',
-      'git@github.com:acme-startup/acme.git',
-    ]) {
-      expect(normalizeGitHubRepo(input), input).toBe(acme);
-    }
-    for (const bad of ['https://gitlab.com/x/y', 'acme', 'https://github.com/acme-startup', '']) {
-      expect(normalizeGitHubRepo(bad), bad).toBeNull();
-    }
-  });
-
-  test('exports link file paths to GitHub only when a repo is known', () => {
-    const wp: Waypoint = { id: 'w1', label: 'A', type: 'Code Component', filePath: 'app/page.tsx', position: { x: 0, y: 0 } };
-    expect(generateFullMapMarkdown([wp], { repoUrl: acme })).toContain(`[\`app/page.tsx\`](${acme}/blob/HEAD/app/page.tsx)`);
-    expect(generateFullMapMarkdown([wp])).toContain('`app/page.tsx`');
-    expect(generateFullMapMarkdown([wp])).not.toContain('github.com');
-  });
-
-  test('a student sets the repo once and gets View on GitHub', async ({ page }) => {
-    await page.goto('/');
-    await page.getByTestId('canvas-add-waypoint').click();
-    const form = page.locator('.fixed.inset-0.z-50');
-    await form.getByPlaceholder('Short descriptive title').fill(label);
-    await form.locator('select').selectOption('Code Component');
-    await form.getByPlaceholder(/MyComponent\.tsx/).fill('app/page.tsx');
-    await form.getByRole('button', { name: 'Save' }).click();
-    await page.getByText(label).click();
-    // File links live under More; opening it once is remembered across the reload below.
-    await page.getByTestId('section-more').click();
-
-    await expect(page.getByRole('link', { name: 'View on GitHub' })).toHaveCount(0);
-    await page.getByRole('button', { name: "Set your team's GitHub repo" }).click();
-    const input = page.getByLabel("Your team's GitHub repo");
-
-    await input.fill('acme');
-    await page.getByRole('button', { name: 'Save' }).click();
-    await expect(page.getByText("That doesn't look like a GitHub repo link.")).toBeVisible();
-
-    await input.fill(`${acme}.git`);
-    await page.getByRole('button', { name: 'Save' }).click();
-    const link = page.getByRole('link', { name: 'View on GitHub' });
-    await expect(link).toHaveAttribute('href', `${acme}/blob/HEAD/app/page.tsx`);
-
-    await page.reload();
-    await page.getByText(label).click();
-    await expect(page.getByRole('link', { name: 'View on GitHub' })).toHaveAttribute('href', `${acme}/blob/HEAD/app/page.tsx`);
-
-    // Removing the personal setting falls back to the site's (none in tests).
-    await page.getByRole('button', { name: 'change repo' }).click();
-    await page.getByRole('button', { name: 'Remove my repo setting' }).click();
-    await expect(page.getByRole('link', { name: 'View on GitHub' })).toHaveCount(0);
-    await expect(page.getByRole('button', { name: "Set your team's GitHub repo" })).toBeVisible();
-  });
-});
-
-test.describe('full links as file paths', () => {
-  const notes = 'https://github.com/acme-startup/customer-notes/blob/main/acme.md';
-  const doc = 'https://docs.example.com/interviews/acme';
-  const labels = ['GitHub Link Waypoint', 'Doc Link Waypoint'];
-
-  test.afterEach(async ({ request }) => {
-    const { waypoints } = await (await request.get('/api/data')).json();
-    for (const wp of waypoints.filter((w: { label: string }) => labels.includes(w.label))) {
-      await request.delete(`/api/waypoints/${wp.id}`);
-    }
-  });
-
-  test('link paths are used as-is, everywhere', () => {
-    expect(isLinkPath(notes)).toBe(true);
-    expect(isLinkPath('src/app.tsx')).toBe(false);
-    expect(githubFileLink(null, notes)).toBe(notes);
-    expect(githubFileLink('https://github.com/acme-startup/acme', notes)).toBe(notes);
-    expect(vscodeLink('/Users/you/repo', notes)).toBeNull();
-    expect(linkLabel(notes)).toBe('View on GitHub');
-    expect(linkLabel(doc)).toBe('Open link');
-    const wp: Waypoint = { id: 'w1', label: 'A', type: 'User Need', filePath: notes, position: { x: 0, y: 0 } };
-    expect(generateFullMapMarkdown([wp])).toContain(`[\`${notes}\`](${notes})`);
-  });
-
-  test('a waypoint linked to another repo or a doc needs no setup', async ({ page }) => {
-    await page.goto('/');
-    for (const [label, link] of [[labels[0], notes], [labels[1], doc]]) {
-      await page.getByTestId('canvas-add-waypoint').click();
-      const form = page.locator('.fixed.inset-0.z-50');
-      await form.getByPlaceholder('Short descriptive title').fill(label);
-      await form.locator('select').selectOption('User Need');
-      await form.getByPlaceholder(/MyComponent\.tsx/).fill(link);
-      await form.getByRole('button', { name: 'Save' }).click();
-      // The map pans to the new waypoint; the next one is placed once it's still.
-      await mapSettled(page);
-    }
-
-    await page.getByText(labels[0]).click();
-    // File links live under More; opening it once is remembered for the next card.
-    await page.getByTestId('section-more').click();
-    await expect(page.getByRole('link', { name: 'View on GitHub' })).toHaveAttribute('href', notes);
-    await expect(page.getByRole('button', { name: "Set your team's GitHub repo" })).toHaveCount(0);
-    await expect(page.getByRole('button', { name: 'Set your code folder to open in VS Code' })).toHaveCount(0);
-
-    // Close this waypoint's dialog before clicking the next one.
-    await page.keyboard.press('Escape');
-    await expect(page.getByTestId('waypoint-dialog')).toHaveCount(0);
-    await page.getByText(labels[1]).click();
-    await expect(page.getByRole('link', { name: 'Open link' })).toHaveAttribute('href', doc);
-  });
-});
-
-test.describe('download backup', () => {
-  test('downloads this site\'s map as restorable JSON', async ({ page }) => {
-    await page.goto('/');
-    const [download] = await Promise.all([
-      page.waitForEvent('download'),
-      page.getByRole('button', { name: 'Download backup ↓' }).click(),
-    ]);
-    expect(download.suggestedFilename()).toMatch(/backup-\d{4}-\d{2}-\d{2}\.json$/);
-    const backup = JSON.parse(fs.readFileSync(await download.path(), 'utf8'));
-    expect(Array.isArray(backup.waypoints)).toBe(true);
-    expect(Array.isArray(backup.edges)).toBe(true);
-    expect(Array.isArray(backup.tours)).toBe(true);
-  });
-});
-
-test.describe('markdown view opens at the current stop', () => {
-  const tourName = 'Markdown Jump Tour';
-
-  test.afterEach(async ({ request }) => {
-    const { tours } = await (await request.get('/api/data')).json();
-    const tour = tours.find((t: { name: string }) => t.name === tourName);
-    if (tour) await request.delete(`/api/tours/${tour.id}`);
-  });
-
-  test('switching to Markdown View jumps to the stop you are on', async ({ page }) => {
-    await page.goto('/');
-    await page.getByRole('button', { name: '+ New Tour' }).click();
-    const modal = page.locator('.fixed.inset-0.z-50');
-    await modal.getByPlaceholder('Tour name').fill(tourName);
-    const picker = modal.locator('select').filter({ hasText: 'Add a waypoint' });
-    // Enough stops that the last one starts well below the fold.
-    for (let i = 1; i <= 10; i++) await picker.selectOption({ index: i });
-    await modal.getByRole('button', { name: 'Save' }).click();
-
-    await page.getByLabel('Tour:').selectOption({ label: tourName });
-    await page.locator('[data-start-stop="true"]').click();
-    for (let i = 0; i < 9; i++) await page.getByTestId('dialog-next').click();
-    await expect(page.getByTestId('dialog-stop-count')).toHaveText('Stop 10 of 10');
-    // The dialog is over the header: close it (the stop you were on is kept).
-    await page.keyboard.press('Escape');
-    await page.getByRole('button', { name: 'Markdown View' }).click();
-
-    await expect(page.locator('#stop-9')).toBeInViewport();
-    await expect(page.locator('#stop-0')).not.toBeInViewport();
-  });
-});
-
-test.describe('search highlights instead of hiding', () => {
-  const word = `Zebrafish${Date.now()}`;
-  const labels = [`${word} Alpha`, `${word} Beta`, `Unrelated ${Date.now()}`];
-
-  test.afterEach(async ({ request }) => {
-    for (const [i] of labels.entries()) await request.delete(`/api/waypoints/w-search-${i}`);
-  });
-
-  test('matches are spotlighted one at a time and nothing is hidden', async ({ page, request }) => {
-    for (const [i, label] of labels.entries()) {
-      await request.post('/api/waypoints', {
-        data: { id: `w-search-${i}`, label, type: 'Feature', position: { x: 2000 + i * 250, y: 2000 } },
-      });
-    }
-    await page.goto('/');
-    const nodes = page.locator('.react-flow__node');
-    await expect(nodes.filter({ hasText: labels[2] })).toHaveCount(1);
-    const before = await nodes.count();
-
-    const search = page.getByPlaceholder('Search…');
-    await search.fill(word);
-    await expect(nodes).toHaveCount(before);
-    await expect(page.getByTestId('search-counter')).toHaveText(/1 of 2/);
-    await expect(page.locator('[data-current-match]')).toHaveText(new RegExp(labels[0]));
-    await expect(page.locator('.react-flow__node.selected')).toHaveText(new RegExp(labels[0]));
-
-    await search.press('Enter');
-    await expect(page.getByTestId('search-counter')).toHaveText(/2 of 2/);
-    await expect(page.locator('[data-current-match]')).toHaveText(new RegExp(labels[1]));
-    await expect(page.locator('.react-flow__node.selected')).toHaveText(new RegExp(labels[1]));
-
-    await search.press('Shift+Enter');
-    await expect(page.getByTestId('search-counter')).toHaveText(/1 of 2/);
-
-    await search.press('Escape');
-    await expect(search).toHaveValue('');
-    await expect(page.getByTestId('search-counter')).toHaveCount(0);
-    await expect(page.locator('[data-current-match]')).toHaveCount(0);
-    await expect(nodes.filter({ hasText: labels[2] })).not.toHaveAttribute('style', /opacity/);
-
-    // Clicking empty canvas ends the search too.
-    await search.fill(word);
-    await expect(page.locator('[data-current-match]')).toHaveCount(1);
-    await page.locator('.react-flow__pane').click({ position: { x: 20, y: 20 } });
-    await expect(search).toHaveValue('');
-    await expect(page.getByTestId('search-counter')).toHaveCount(0);
-    await expect(page.locator('[data-current-match]')).toHaveCount(0);
-
-    // So does clicking a waypoint, which stays selected.
-    await search.fill(word);
-    await expect(page.locator('[data-current-match]')).toHaveCount(1);
-    await nodes.filter({ hasText: labels[1] }).click();
-    await expect(search).toHaveValue('');
-    await expect(page.locator('[data-current-match]')).toHaveCount(0);
-    await expect(page.locator('.react-flow__node.selected')).toHaveText(new RegExp(labels[1]));
-
-    // So does the Exit search button.
-    await search.fill(word);
-    await expect(page.locator('[data-current-match]')).toHaveCount(1);
-    await page.getByRole('button', { name: 'Exit search' }).click();
-    await expect(search).toHaveValue('');
-    await expect(page.getByTestId('search-counter')).toHaveCount(0);
-    await expect(page.locator('[data-current-match]')).toHaveCount(0);
-  });
-});
-
-test.describe('edit passcode', () => {
-  const saved = process.env.EDIT_PASSCODE;
-  test.afterEach(() => {
-    if (saved === undefined) delete process.env.EDIT_PASSCODE;
-    else process.env.EDIT_PASSCODE = saved;
-  });
-
-  test('without a passcode set, every edit is allowed', () => {
-    expect(editAllowed(undefined, null)).toBe(true);
-    expect(editAllowed('  ', null)).toBe(true);
-    delete process.env.EDIT_PASSCODE;
-    expect(requireEditPasscode(new Request('http://x/api/waypoints', { method: 'POST' }))).toBeNull();
-  });
-
-  test('with one set, only the right passcode is allowed', async () => {
-    expect(editAllowed('owl-river', null)).toBe(false);
-    expect(editAllowed('owl-river', 'owl-rive')).toBe(false);
-    expect(editAllowed('owl-river', 'Owl-River')).toBe(false);
-    expect(editAllowed('owl-river', ' owl-river ')).toBe(true);
-
-    process.env.EDIT_PASSCODE = 'owl-river';
-    const refused = requireEditPasscode(new Request('http://x/api/waypoints', { method: 'POST' }));
-    expect(refused?.status).toBe(401);
-    expect(await refused?.json()).toEqual({ error: 'This map needs a passcode to edit' });
-    const allowed = requireEditPasscode(
-      new Request('http://x/api/waypoints', { method: 'POST', headers: { [EDIT_PASSCODE_HEADER]: 'owl-river' } }),
-    );
-    expect(allowed).toBeNull();
-  });
-});
-
-test.describe('Start here tour setting', () => {
+test('the app opens on the first tour of the diagram it lands on, else none', () => {
   const tours = [
-    { id: 't-arch', name: 'Architecture' },
-    { id: 't-story', name: 'A Research Story Behind Cognitive Tours' },
+    { id: 't-a', diagramId: 'd-map' },
+    { id: 't-b', diagramId: 'd-child' },
+    { id: 't-c' },
   ];
-  test('opens the named tour, else the first, else none', () => {
-    expect(pickStartHereTourId(tours, 'A Research Story Behind Cognitive Tours')).toBe('t-story');
-    expect(pickStartHereTourId(tours, 'Renamed or deleted')).toBe('t-arch');
-    expect(pickStartHereTourId(tours, null)).toBe('t-arch');
-    expect(pickStartHereTourId([], 'A Research Story Behind Cognitive Tours')).toBeNull();
-  });
+  expect(pickOpeningTourId(tours, 'd-map')).toBe('t-a');
+  expect(pickOpeningTourId(tours, 'd-child')).toBe('t-b');
+  expect(pickOpeningTourId([{ id: 't-c' }], 'd-map')).toBe('t-c');
+  expect(pickOpeningTourId(tours, 'd-other')).toBeNull();
 });
 
 test.describe('zooming out on a large map', () => {

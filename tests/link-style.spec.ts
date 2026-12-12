@@ -1,5 +1,4 @@
 import { test, expect, type Page, type APIRequestContext } from '@playwright/test';
-import { START_HERE_SEEN_KEY } from '../app/components/StartHere';
 import { keepPositions } from './keep-positions';
 
 keepPositions(test);
@@ -7,10 +6,6 @@ keepPositions(test);
 // End symbols and line style (link-ends-and-style): chosen in the link panel,
 // saved at once, drawn as SVG markers and a dash pattern on the link's path.
 // A link with nothing set draws as every link always did.
-
-test.beforeEach(async ({ page }) => {
-  await page.addInitScript(key => localStorage.setItem(key, '1'), START_HERE_SEEN_KEY);
-});
 
 const rand = () => Math.random().toString(36).slice(2, 8);
 
@@ -298,13 +293,14 @@ test('links are 2px with 18px symbols at the default size, and both grow when zo
 });
 
 // A dimmed link keeps its label, faded with the line (Dec 11, dimmed-link-labels).
-test('a link dimmed by a search keeps its label in the DOM', async ({ page, request }) => {
+test('a link dimmed by a tour keeps its label in the DOM', async ({ page, request }) => {
   const aLabel = `Dim From ${rand()}`;
   const [a, b] = await addWaypoints(request, [aLabel, `Dim To ${rand()}`]);
   const edgeId = await addEdge(request, a, b, { label: 'faded words' });
 
+  // The app opens on the root's first tour; neither end is one of its stops.
   await page.goto('/');
-  await page.getByPlaceholder(/Search/).fill(aLabel);
+  await expect(page.locator('#tour-header-name')).toHaveCount(1);
   const group = page.getByTestId(`rf__edge-${edgeId}`);
   await expect(group).toHaveClass(/ct-dimmed/);
   await expect(group).toContainText('faded words');

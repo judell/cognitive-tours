@@ -1,11 +1,8 @@
-import { requireEditPasscode } from '@/app/lib/edit-passcode';
 import { now, updateMap } from '@/app/lib/map-store';
 import type { Diagram } from '@/app/lib/types';
 
 /** A new diagram (Dec 10): `{ id?, name }`. The id is made up when left out. */
 export async function POST(request: Request) {
-  const denied = requireEditPasscode(request);
-  if (denied) return denied;
   try {
     const body = (await request.json()) as Partial<Diagram>;
     const name = typeof body.name === 'string' ? body.name.trim() : '';

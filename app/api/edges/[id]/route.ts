@@ -1,4 +1,3 @@
-import { requireEditPasscode } from '@/app/lib/edit-passcode';
 import { updateMap } from '@/app/lib/map-store';
 import { applyEdgeFields, edgeStyleData, endsOf, handlesDiagramData, linkAcrossDiagrams } from '@/app/lib/db-mappers';
 import type { WaypointEdge } from '@/app/lib/types';
@@ -13,8 +12,6 @@ export async function PUT(
   request: Request,
   { params }: { params: Promise<{ id: string }> },
 ) {
-  const denied = requireEditPasscode(request);
-  if (denied) return denied;
   const { id } = await params;
   try {
     const body = (await request.json()) as Partial<WaypointEdge>;
@@ -55,11 +52,9 @@ export async function PUT(
 }
 
 export async function DELETE(
-  request: Request,
+  _request: Request,
   { params }: { params: Promise<{ id: string }> },
 ) {
-  const denied = requireEditPasscode(request);
-  if (denied) return denied;
   const { id } = await params;
   try {
     return await updateMap(map => {

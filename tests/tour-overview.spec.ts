@@ -1,9 +1,9 @@
 import { test, expect, type APIRequestContext, type Page } from '@playwright/test';
-import { START_HERE_SEEN_KEY } from '../app/components/StartHere';
 import { keepPositions } from './keep-positions';
+import { pickTour, expectTourActive } from './tours-menu';
 
-// The whole-tour view (tour-overview-mode): selecting a tour fits its stops
-// once and the map then holds still; a step pans only if the new stop is
+// The whole-tour view (tour-overview-mode): selecting a tour fits the
+// diagram (its stops among it) once and the map then holds still; a step pans only if the new stop is
 // out of view. Emphasis moves along the path: visited stops at full
 // strength, the walked links a heavier trail, the current → next link the
 // bridge in amber. Where consecutive stops have no link nothing is drawn
@@ -15,10 +15,6 @@ import { keepPositions } from './keep-positions';
 // longer faded.
 
 keepPositions(test);
-
-test.beforeEach(async ({ page }) => {
-  await page.addInitScript(key => localStorage.setItem(key, '1'), START_HERE_SEEN_KEY);
-});
 
 const rand = () => Math.random().toString(36).slice(2, 8);
 const made: { waypoints: string[]; edges: string[]; tours: string[] } = { waypoints: [], edges: [], tours: [] };
@@ -117,7 +113,7 @@ test('the whole tour stays in frame as you step; the path is drawn as trail and 
   const name = await addTour(request, [a, b, c]);
 
   await page.goto('/');
-  await page.getByLabel('Tour:').selectOption({ label: name });
+  await pickTour(page, name);
   // Selecting the tour fits every stop into view; no stop is open yet.
   await settled(page);
   for (const label of labels) expect(await inView(page, label), `${label} in view`).toBe(true);
@@ -174,7 +170,7 @@ test('before any stop is open, links between stops show at middle strength with 
   const name = await addTour(request, [a, b, c]);
 
   await page.goto('/');
-  await page.getByLabel('Tour:').selectOption({ label: name });
+  await pickTour(page, name);
   await settled(page);
   for (const id of [ab, ac]) expect(await edgeClass(page, id)).toContain('ct-tour-link');
   await expect(page.getByTestId(`rf__edge-${ab}`)).toContainText('tourlink one');
@@ -191,7 +187,7 @@ test('a step pans only when the stop is out of view, and only as far as needed; 
   const name = await addTour(request, [a, b]);
 
   await page.goto('/');
-  await page.getByLabel('Tour:').selectOption({ label: name });
+  await pickTour(page, name);
   await settled(page);
   expect(await inView(page, labels[0])).toBe(true);
   expect(await inView(page, labels[1])).toBe(true);
@@ -226,7 +222,7 @@ test('a browser that once chose the follow view gets the whole tour like any oth
   // The Dec 9 preference key is no longer read.
   await page.addInitScript(() => localStorage.setItem('cognitiveTours.tourView', 'follow'));
   await page.goto('/');
-  await page.getByLabel('Tour:').selectOption({ label: name });
+  await pickTour(page, name);
   await expect(page.locator('[data-start-stop="true"]')).toBeVisible();
   await expect(page.getByRole('button', { name: 'Whole tour' })).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Follow the stop' })).toHaveCount(0);
@@ -237,62 +233,21 @@ test('a browser that once chose the follow view gets the whole tour like any oth
   await expect(page.locator('.react-flow__node', { hasText: labels[2] })).not.toHaveAttribute('style', /opacity/);
 });
 
-test('the tour header is one line: the name, and an eye that opens the description in a dialog', async ({ page, request }) => {
+test('the tour header is one line, the name only: no description eye, no canvas search or add button', async ({ page, request }) => {
   const ids = await addWaypoints(request, [`Ov H1 ${rand()}`, `Ov H2 ${rand()}`]);
   const description = `Why this tour exists ${rand()}.`;
   const name = await addTour(request, ids, description);
 
   await page.goto('/');
-  await page.getByLabel('Tour:').selectOption({ label: name });
+  await pickTour(page, name);
   const header = page.getByTestId('tour-header');
   await expect(header).toContainText(name);
   await expect(header).not.toContainText(description);
-  await expect(header).not.toContainText('Tour Description');
-  const headerBox = (await header.boundingBox())!;
-  expect(headerBox.height).toBeLessThan(48);
-
-  const eye = header.getByRole('button', { name: 'About this tour' });
-  await eye.click();
-  const dialog = page.getByRole('dialog', { name });
-  await expect(dialog).toBeVisible();
-  await expect(dialog).toContainText('Tour description');
-  await expect(dialog).toContainText(description);
-
-  // Escape closes the dialog and nothing else: the tour is still selected.
-  await page.keyboard.press('Escape');
-  await expect(dialog).toHaveCount(0);
-  await expect(page.locator('#tour-select')).not.toHaveValue('');
-  await expect(page.locator('[data-start-stop="true"]')).toBeVisible();
-
-  // Close, and a click on the backdrop, close it too.
-  await eye.click();
-  await dialog.getByRole('button', { name: 'Close' }).click();
-  await expect(dialog).toHaveCount(0);
-  await eye.click();
-  await page.mouse.click(5, headerBox.y + headerBox.height + 200);
-  await expect(dialog).toHaveCount(0);
-  await expect(page.locator('[data-start-stop="true"]')).toBeVisible();
-});
-
-test('a tour with no description has no eye', async ({ page, request }) => {
-  const ids = await addWaypoints(request, [`Ov N1 ${rand()}`, `Ov N2 ${rand()}`]);
-  const name = await addTour(request, ids);
-  await page.goto('/');
-  await page.getByLabel('Tour:').selectOption({ label: name });
-  await expect(page.getByTestId('tour-header')).toContainText(name);
+  expect((await header.boundingBox())!.height).toBeLessThan(48);
   await expect(page.getByTestId('tour-description-button')).toHaveCount(0);
-});
-
-test('with the minimal-map setting off, the eye and the canvas controls are present', async ({ page, request }) => {
-  // NEXT_PUBLIC_MINIMAL_MAP (Dec 10) strips these; the suite runs with it unset.
-  const ids = await addWaypoints(request, [`Ov M1 ${rand()}`, `Ov M2 ${rand()}`]);
-  const name = await addTour(request, ids, `Described ${rand()}.`);
-  await page.goto('/');
-  await page.getByLabel('Tour:').selectOption({ label: name });
-  await expect(page.getByTestId('tour-description-button')).toBeVisible();
-  await expect(page.getByTestId('canvas-add-waypoint')).toBeVisible();
-  await expect(page.getByPlaceholder('Search…')).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Intro', exact: true })).toBeVisible();
+  await expect(page.getByTestId('canvas-add-waypoint')).toHaveCount(0);
+  await expect(page.getByPlaceholder('Search…')).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Intro', exact: true })).toHaveCount(0);
   await expect(page.locator('[data-start-stop="true"]')).toBeVisible();
 });
 
@@ -302,7 +257,7 @@ test('a tour is renamed in place from its title line (tour-title-in-place)', asy
   const renamed = `Renamed tour ${rand()}`;
 
   await page.goto('/');
-  await page.getByLabel('Tour:').selectOption({ label: name });
+  await pickTour(page, name);
   const header = page.getByTestId('tour-header');
   await expect(header).toContainText(name);
 
@@ -315,7 +270,7 @@ test('a tour is renamed in place from its title line (tour-title-in-place)', asy
   await page.keyboard.press('Escape');
   await expect(input).toHaveCount(0);
   await expect(header).toContainText(name);
-  await expect(page.locator('#tour-select')).not.toHaveValue('');
+  await expectTourActive(page);
 
   // A blank name disables Save, and Enter does nothing.
   await header.getByRole('heading', { name }).click();
@@ -336,14 +291,13 @@ test('a tour is renamed in place from its title line (tour-title-in-place)', asy
   await input.press('Enter');
   await expect(input).toHaveCount(0);
   await expect(header).toContainText(renamed);
-  await expect(page.locator('#tour-select')).not.toHaveValue('');
-  await expect(page.locator('#tour-select option', { hasText: renamed })).toHaveCount(1);
+  await expectTourActive(page);
 
   await page.getByTestId('tour-menu').click();
   await expect(page.getByTestId('tour-menu-item').filter({ hasText: renamed })).toHaveCount(1);
   await page.keyboard.press('Escape');
 
   await page.reload();
-  await page.getByLabel('Tour:').selectOption({ label: renamed });
+  await pickTour(page, renamed);
   await expect(page.getByTestId('tour-header')).toContainText(renamed);
 });

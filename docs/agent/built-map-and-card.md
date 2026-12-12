@@ -4,11 +4,11 @@ The canvas, waypoint types, the waypoint card and in-place editing, halos, make-
 
 - Three-panel layout: graph (left), waypoint detail (right), tour bar (top)
 - 8 waypoint types with colour coding
-- filePath field on waypoints with clipboard copy and VS Code link
+- **filePath field on waypoints with clipboard copy and VS Code link** — Removed Dec 11 (`minimal-only`); restore from 1c3da9e.
 - Create, edit, delete waypoints and tours
-- Filter/hide waypoints by type - toggle panel with active badge ✅
+- **Filter/hide waypoints by type** — Removed Dec 11 (`minimal-only`); restore from 1c3da9e.
 - Optional waypoint description — missing description currently shows an error; should fail gracefully (show nothing) ✅
-- Search/filter bar on graph — graph is getting dense; need a way to find nodes quickly by name so added this, also has a filter by type! ✅
+- **Search/filter bar on graph** — Removed Dec 11 (`minimal-only`); restore from 1c3da9e.
 - Full map mode added — a view of the entire graph (not scoped to a single 
   tour), using existing type filters; button labels reworked to help the 
   UI tell a clearer story of graph vs. tour vs. full map ✅
@@ -21,29 +21,13 @@ The canvas, waypoint types, the waypoint card and in-place editing, halos, make-
   likely needed (tour switch). ✅
 - Fixed a bug where the waypoint panel wrongly stayed hidden when 
   returning to full map ✅
-- Search box moved to a compact top-right overlay on the canvas ✅
+- **Search box moved to a compact top-right overlay on the canvas** — Removed Dec 11 (`minimal-only`); restore from 1c3da9e.
 - Simplified empty-panel onboarding text ✅
 - New waypoint type: Deprecated (black background, white text) ✅
-- Select all / Select none buttons added to the waypoint type filter panel — 
-  makes it fast to isolate a single type (e.g. clear all, then check just 
-  "Feature" to see the feature map) instead of toggling 7 checkboxes 
-  individually. ✅
-  - Filter panel closes on click-away — any click outside the panel now 
-  dismisses it, including on the graph canvas, nodes and edges (Oct 20; 
-  reverses the earlier "fine as-is" call after testing as a student). 
-  The canvas case had silently failed because React Flow's pan/zoom stops 
-  `mousedown` bubbling; the listener in TourBar.tsx now uses a 
-  capture-phase `pointerdown`. Covered by a Playwright test ✅
-  - Layer filter presets — Intent Layer, Technical Layer, and Other buttons 
-  added to the waypoint type filter panel, alongside Select all/Select 
-  none. Intent Layer: Goal, User Need, Feature, ADR, Test, AI Instruction. 
-  Technical Layer: ADR, Code Component, Test, Risk. Other: Open Question, 
-  Deprecated. ADR and Test are intentionally dual-layer. Resolves the 
-  open question of whether waypoint types map to Triple Debt layers by 
-  subject or function ✅
-- Filter panel resets on tour load — waypoint type filters clear back to 
-  default when switching to a new tour, rather than carrying over a 
-  filter state that may not make sense for the newly selected tour ✅
+- **Select all / Select none buttons added to the waypoint type filter** — Removed Dec 11 (`minimal-only`); restore from 1c3da9e.
+  - **Filter panel closes on click-away** — Removed Dec 11 (`minimal-only`); restore from 1c3da9e.
+  - **Layer filter presets** — Removed Dec 11 (`minimal-only`); restore from 1c3da9e.
+- **Filter panel resets on tour load** — Removed Dec 11 (`minimal-only`); restore from 1c3da9e.
 - Waypoint panel consistency pass (Session 14) — Edit/Delete/Add Waypoint 
   buttons moved to a pinned row at the top (was bottom); title font size 
   increased to match Tour Controls; "Select a tour to begin understanding, 
@@ -95,34 +79,7 @@ The canvas, waypoint types, the waypoint card and in-place editing, halos, make-
   type filter (so it doubles as a legend), and the type chips in Edit 
   tour and markdown view. Icons are `aria-hidden`; exports stay plain 
   text. Covered by a Playwright test ✅
-- **A red halo on what's new to you** (Nov 7; `app/lib/seen.ts`). 
-  Waypoints and tour stops added since this browser last looked (by a 
-  suggest skill, or a teammate on a shared site) get a red ring and 
-  glow: a waypoint on the graph until you click into its **Description** 
-  field (double-click it to open the form; since Nov 10, a plain click 
-  or selecting it no longer counts, so the halo reminds you it still 
-  needs your words) or it has a description; a stop in **Edit tour**, with a 
-  "new" label, until you click into its narrative box or it has a 
-  narrative. The browser remembers what it has seen in localStorage 
-  (`cognitiveTours.seen`), per site; on a browser's first visit 
-  everything there counts as seen, so nothing lights up, and what you 
-  make yourself in the app is never new to you. No schema change, not 
-  in exports or markdown view. Asked for while trying the 0.2.0 suggest 
-  skills ("the new waypoints can be hidden"); chosen over a dashed 
-  border on every empty waypoint, which would mark old ones too. 
-  Covered by `tests/new-halo.spec.ts` ✅ 
-  **What you just made glows too** (Nov 8): a waypoint you create in the 
-  app gets the same red ring, under the same rule since Nov 10: until 
-  you click into its Description field or it has a description (one 
-  created with a description doesn't glow; a click no longer clears it). 
-  This page view only, never added to the seen list. The map centres on 
-  it (zoom 1.0–1.5). On load, the map zooms to fit the new waypoints a 
-  skill or teammate added. Covered by `tests/basic.spec.ts` and 
-  `tests/new-halo.spec.ts` ✅ 
-  **A lighter ring** (Dec 11, `frame-box-as-stop`; Jon: "make the adr 
-  border less red"): the halo is `ring-2 ring-offset-2 ring-red-400 
-  shadow-md shadow-red-400/40`, half the weight of the first 
-  `ring-4 ring-red-500`, still told apart from a tour's amber rings.
+- **A red halo on what's new to you** — Removed Dec 11 (`minimal-only`); restore from 1c3da9e.
 
 - **The map makes room for new waypoints** (Nov 7; `app/lib/make-room.ts`), 
   like pushing sticky notes aside: layout *adjustment*, not automatic 
@@ -262,17 +219,7 @@ The canvas, waypoint types, the waypoint card and in-place editing, halos, make-
   and `tests/floating-panel.spec.ts` became `tests/waypoint-dialog.spec.ts`. 
   See "A tour is read by clicking".)
 
-- **"New to you only" in the filter panel** (Nov 10; `TourBar.tsx`). 
-  A checkbox at the top of the panel, "New to you only (N)", shows 
-  only the waypoints with a red halo (new to this browser and not yet 
-  described, or just created by you) and hides the rest, the way type 
-  filters do; edges between two shown waypoints stay. It combines with 
-  the type checkboxes, counts toward the Filter button's badge, is 
-  greyed out when N is 0, unticks itself when the last halo clears, 
-  and resets when a tour is loaded. Asked for after a suggest-waypoint 
-  batch was hard to find on a 60+ waypoint map; chosen over dimming 
-  the rest (that's what search does). Covered by 
-  `tests/new-halo.spec.ts` ✅
+- **"New to you only" in the filter panel** — Removed Dec 11 (`minimal-only`); restore from 1c3da9e.
 
 - **The map refreshes when you come back to the tab** (Nov 11; 
   `CognitiveToursApp.tsx`, `app/lib/seen.ts`). On `visibilitychange` 

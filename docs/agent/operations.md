@@ -2,7 +2,7 @@
 
 Local development, the settings that still apply, credential rotation and publishing the presentations.
 
-**Upstream's operations are not ours** (Dec 11). This repo is a separate implementation (see the top of `CLAUDE.md`). Backups of every site, restores, the Turso migration loop, the team sites and `SITE_NAMES`, the `main`/`stable` release, the demo resets and the edit passcode belonged to [margaretstorey/cognitive-tours](https://github.com/margaretstorey/cognitive-tours)'s deployment on Vercel and Turso. This repo deploys nowhere but GitHub Pages, so none of that runs here; the procedures live in upstream's copy of this file. The code behind them (the nightly backup and reset routes, the site backup and restore scripts, Turso and Prisma) was removed on Dec 11 (`remove-prisma`); only `app/lib/edit-passcode.ts` remains, unused unless `EDIT_PASSCODE` is set.
+**Upstream's operations are not ours** (Dec 11). This repo is a separate implementation (see the top of `CLAUDE.md`). Backups of every site, restores, the Turso migration loop, the team sites and `SITE_NAMES`, the `main`/`stable` release, the demo resets and the edit passcode belonged to [margaretstorey/cognitive-tours](https://github.com/margaretstorey/cognitive-tours)'s deployment on Vercel and Turso. This repo deploys nowhere but GitHub Pages, so none of that runs here; the procedures live in upstream's copy of this file. The code behind them (the nightly backup and reset routes, the site backup and restore scripts, Turso and Prisma) was removed on Dec 11 (`remove-prisma`), and the edit passcode with the rest of the full-mode app (`minimal-only`).
 
 ## Local development
 
@@ -17,25 +17,19 @@ A subproject's map is JSON in git, `maps/<name>/`, one file per diagram (`<diagr
 - **To hand off:** commit `maps/<name>/` and push. `git status` shows what you haven't shared.
 - **To pick up:** pull. The app reads the folder on every request, so reload the page.
 - **A merge conflict in `maps/`** is resolved by hand, record by record: each line is one waypoint, link, appearance or tour.
-- **A new subproject** is a new name: `map:dev -- <name>` on a folder that doesn't exist starts an empty map (it sets `SEED_ON_EMPTY=false`).
-- **Plain `npm run dev`** uses `maps/local/`, a gitignored scratch map seeded with the self-documentation map.
+- **A new subproject** is a new name: `map:dev -- <name>` on a folder that doesn't exist starts an empty map (just the root diagram, `d-map`).
+- **Plain `npm run dev`** uses `maps/local/`, a gitignored scratch map; it starts empty too (nothing is seeded since Dec 11, `minimal-only`).
 - **Bringing in a map** from an `/api/data` dump (an upstream site, a backup): `npm run map:import -- <name> <url | backup.json>`, then review with `git diff`.
 - **The presentation snapshot** reads whichever app is on port 3000, so run `map:dev -- <name>` before `snapshot:presentation`.
 - **Tests** run against `tests/fixtures/map/`, copied fresh into `tests/.map/` as the test server starts; in a scratch copy, `PORT=3021 npx playwright test` (any port but the dev server's).
 - **Update "Last updated" date** at the top of `CLAUDE.md` each session.
 
-## Settings that still apply locally
+## Settings
 
-All `NEXT_PUBLIC_*` settings are baked in at build time, so restart the dev server (or rebuild) after changing one. They're read in `app/lib/project.ts`. Jon's Bram Studio instance sets `NEXT_PUBLIC_MINIMAL_MAP` and `NEXT_PUBLIC_OPEN_ON_TOUR` in its local `.env`.
+The app has one mode since Dec 11 (`minimal-only`): what upstream called the minimal map, opening on the first tour of the diagram it lands on. The per-site settings went with the full mode (`PROJECT_NAME`, `REPO_URL`, `SITE_NOTICE`, `SITE_COLOR`, `CANVAS_COLOR`, `START_HERE_TOUR`, `OPEN_ON_TOUR`, `MINIMAL_MAP`, `SEED_ON_EMPTY`, `EDIT_PASSCODE`); restore from 1c3da9e if one is wanted again. What is left:
 
-- `NEXT_PUBLIC_PROJECT_NAME`: a "Project:" pill in the header, the tab title, and exports and their filenames.
-- `NEXT_PUBLIC_REPO_URL`: gives every file link a "View on GitHub" and links the Project label to the repo; unset, a reader can set it for their own browser from the waypoint panel.
-- `NEXT_PUBLIC_SITE_NOTICE`, `NEXT_PUBLIC_SITE_COLOR`: a line under the header title, and the header's background (hex; keep it dark, the text is white).
-- `NEXT_PUBLIC_CANVAS_COLOR`: the map canvas's background (hex; keep it light).
-- `NEXT_PUBLIC_START_HERE_TOUR`: the tour the Intro walkthrough opens (else the map's first tour; `pickStartHereTourId`).
-- `NEXT_PUBLIC_OPEN_ON_TOUR=true`: open on that tour (the one on the diagram the page lands on) instead of with no tour selected. See "A site can open on a tour" in `built-sites-and-chrome.md`.
-- `NEXT_PUBLIC_MINIMAL_MAP=true`: strip the chrome so the diagram has the screen; meant together with `OPEN_ON_TOUR`. See "A minimal map" in `built-sites-and-chrome.md`.
-- `SEED_ON_EMPTY=false` (server-only): an empty database starts as an empty map instead of the self-documentation seed.
+- `NEXT_PUBLIC_PRESENTATION=true`: the view-only GitHub Pages build (below). Baked in at build time; read in `app/lib/project.ts`.
+- `MAP_DIR` (server-only): the map folder the API reads and writes; `map:dev` sets it to `maps/<name>`.
 
 ## Credentials
 
@@ -63,7 +57,7 @@ in it is what the world can read.
   npx next build` into `out/`. A new folder is a new presentation; 
   delete a folder to take one down.
 - **Try it locally first:** in a scratch copy (not the repo, whose 
-  `.next` the dev server uses), `npx prisma generate`, 
+  `.next` the dev server uses), 
   `NEXT_PUBLIC_PRESENTATION=true npx next build`, then serve a folder 
   holding `cognitive-tours -> out` (e.g. `python3 -m http.server 3014`) 
   and open `http://localhost:3014/cognitive-tours/`.

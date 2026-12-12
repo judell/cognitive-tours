@@ -1,8 +1,6 @@
 import type { Metadata } from "next";
-import { Analytics } from "@vercel/analytics/next";
 import { Geist, Geist_Mono } from "next/font/google";
 import "./globals.css";
-import { PROJECT_NAME } from "./lib/project";
 
 const geistSans = Geist({
   variable: "--font-geist-sans",
@@ -15,7 +13,7 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
-  title: PROJECT_NAME ? `${PROJECT_NAME} · Cognitive Tours` : "Cognitive Tours",
+  title: "Cognitive Tours",
   description: "Navigate code, intent, and understanding together",
 };
 
@@ -31,7 +29,6 @@ export default function RootLayout({
     >
       <body className="min-h-full flex flex-col">
         {children}
-        <Analytics />
       </body>
     </html>
   );

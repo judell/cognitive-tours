@@ -1,10 +1,7 @@
-import { requireEditPasscode } from '@/app/lib/edit-passcode';
 import { updateMap } from '@/app/lib/map-store';
 import { MAP_DIAGRAM_ID, type Waypoint } from '@/app/lib/types';
 
 export async function POST(request: Request) {
-  const denied = requireEditPasscode(request);
-  if (denied) return denied;
   try {
     const body = (await request.json()) as Waypoint;
     if (!body.id || !body.label || !body.type || !body.position) {

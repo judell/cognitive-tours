@@ -1,6 +1,6 @@
 import { test, expect, type APIRequestContext, type Page } from '@playwright/test';
-import { START_HERE_SEEN_KEY } from '../app/components/StartHere';
 import { keepPositions } from './keep-positions';
+import { pickTour, expectTourActive } from './tours-menu';
 
 // A tour is read by clicking (tour-read-by-click, Dec 10): selecting a tour
 // opens no stop; the map stays whole and legible, the stops are numbered and
@@ -8,15 +8,10 @@ import { keepPositions } from './keep-positions';
 // waypoint opens its dialog; for a stop the dialog has Stop N of M, Prev and
 // Next. Closing it leaves the tour active and marks the stop you left off.
 // Since the same day the dialog is a compact card docked in the map area's
-// bottom-right corner with no backdrop: the narrative first, then Description,
-// Notes and More as expanders whose open state this browser remembers
-// (localStorage cognitiveTours.cardSections); a click on empty canvas closes it.
+// bottom-right corner with no backdrop, the Description always open; a click
+// on empty canvas closes it. A stop's narrative is not shown on the card.
 
 keepPositions(test);
-
-test.beforeEach(async ({ page }) => {
-  await page.addInitScript(key => localStorage.setItem(key, '1'), START_HERE_SEEN_KEY);
-});
 
 const rand = () => Math.random().toString(36).slice(2, 8);
 const made: { waypoints: string[]; edges: string[]; tours: string[] } = { waypoints: [], edges: [], tours: [] };
@@ -104,7 +99,7 @@ test('selecting a tour opens no stop; the map stays whole, stops are numbered, s
   ]);
 
   await page.goto('/');
-  await page.getByLabel('Tour:').selectOption({ label: name });
+  await pickTour(page, name);
   const dialog = page.getByTestId('waypoint-dialog');
   const start = page.locator('[data-start-stop="true"]');
 
@@ -143,14 +138,12 @@ test('selecting a tour opens no stop; the map stays whole, stops are numbered, s
   await expect(page.getByTestId('dialog-next')).toHaveAttribute('title', labels[1]);
   await expect(page.getByTestId('dialog-next')).toHaveAccessibleName('Next');
   await expect(page.getByTestId('dialog-prev')).toHaveAccessibleName('Prev');
-  await expect(dialog.getByTestId('docent-narrative-bar')).toHaveText('Words for the first stop.');
-  // With a narrative to show, Description starts closed; nothing is stored yet.
-  await expect(dialog.getByTestId('section-description')).toHaveAttribute('aria-expanded', 'false');
-  await expect(dialog.getByTestId('waypoint-description')).toHaveCount(0);
-  expect(await page.evaluate(() => localStorage.getItem('cognitiveTours.cardSections'))).toBeNull();
+  // The narrative is not on the card; the Description is.
+  await expect(dialog).not.toContainText('Words for the first stop.');
+  await expect(dialog.getByTestId('waypoint-description')).toHaveText(`About ${labels[0]}.`);
   // A compact card docked in the map area's bottom-right corner, no backdrop.
   await expect(page.getByTestId('waypoint-dialog-backdrop')).toHaveCount(0);
-  const map = (await page.locator('[data-start-here="map"]').boundingBox())!;
+  const map = (await page.locator('[data-testid="map-area"]').boundingBox())!;
   const card = (await dialog.boundingBox())!;
   expect(card.width).toBeLessThanOrEqual(380);
   expect(card.x).toBeGreaterThan(map.x + map.width / 2);
@@ -166,9 +159,6 @@ test('selecting a tour opens no stop; the map stays whole, stops are numbered, s
   await page.getByTestId('dialog-next').click();
   await expect(page.getByTestId('dialog-stop-count')).toHaveText('Stop 2 of 3');
   await expect(page.getByRole('dialog', { name: labels[1] })).toBeVisible();
-  await expect(dialog.getByTestId('docent-narrative-bar')).toHaveCount(0);
-  // No narrative: Description is open by default.
-  await expect(dialog.getByTestId('section-description')).toHaveAttribute('aria-expanded', 'true');
   await expect(dialog.getByTestId('waypoint-description')).toHaveText(`About ${labels[1]}.`);
   await expect(page.getByTestId('dialog-prev')).toHaveAttribute('title', labels[0]);
   await expect(page.getByTestId('dialog-next')).toHaveAttribute('title', labels[2]);
@@ -180,7 +170,7 @@ test('selecting a tour opens no stop; the map stays whole, stops are numbered, s
   // marked as where you left off, the trail to it is drawn, the arrow is gone.
   await page.keyboard.press('Escape');
   await expect(dialog).toHaveCount(0);
-  await expect(page.locator('#tour-select')).not.toHaveValue('');
+  await expectTourActive(page);
   await expect(page.getByTestId('tour-header')).toContainText(name);
   await expect(page.locator('[data-current-stop="true"]')).toHaveCount(0);
   const left = node(page, labels[1]).locator('[data-last-read="true"]');
@@ -200,30 +190,19 @@ test('selecting a tour opens no stop; the map stays whole, stops are numbered, s
   await expect(page.getByTestId('dialog-stop-count')).toHaveText('Stop 3 of 3');
   await expect(page.getByTestId('dialog-next')).toBeDisabled();
   await expect(page.getByTestId('dialog-prev')).toHaveAttribute('title', labels[1]);
-  await expect(dialog.getByTestId('docent-narrative-bar')).toHaveText('Closing words.');
   await expect(page.locator('[data-current-stop="true"]')).toContainText(labels[2]);
-  // Opening Description is remembered for this browser.
-  await expect(dialog.getByTestId('section-description')).toHaveAttribute('aria-expanded', 'false');
-  await dialog.getByTestId('section-description').click();
   await expect(dialog.getByTestId('waypoint-description')).toHaveText(`About ${labels[2]}.`);
-  expect(await page.evaluate(() => localStorage.getItem('cognitiveTours.cardSections'))).toBe('{"description":true}');
   // Close moves the mark to stop 3.
   await dialog.getByRole('button', { name: 'Close' }).click();
   await expect(dialog).toHaveCount(0);
   await expect(node(page, labels[2]).locator('[data-last-read="true"]')).toHaveCount(1);
   await expect(node(page, labels[1]).locator('[data-last-read]')).toHaveCount(0);
 
-  // Stop 1 again: the stored choice overrides the narrative default; closing
-  // Description is stored too and carries across Next.
+  // Stop 1 again, then Next.
   await node(page, labels[0]).click();
   await expect(page.getByTestId('dialog-stop-count')).toHaveText('Stop 1 of 3');
-  await expect(dialog.getByTestId('docent-narrative-bar')).toHaveText('Words for the first stop.');
-  await expect(dialog.getByTestId('section-description')).toHaveAttribute('aria-expanded', 'true');
-  await dialog.getByTestId('section-description').click();
-  await expect(dialog.getByTestId('waypoint-description')).toHaveCount(0);
   await page.getByTestId('dialog-next').click();
   await expect(page.getByTestId('dialog-stop-count')).toHaveText('Stop 2 of 3');
-  await expect(dialog.getByTestId('section-description')).toHaveAttribute('aria-expanded', 'false');
   // A click on empty canvas closes the card (there is no backdrop): stop 2 is where you left off.
   await page.locator('.react-flow__pane').click({ position: { x: 20, y: 20 } });
   await expect(dialog).toHaveCount(0);
@@ -236,29 +215,14 @@ test('selecting a tour opens no stop; the map stays whole, stops are numbered, s
   await expect(page.getByRole('dialog', { name: labels[3] })).toBeVisible();
   await expect(page.getByTestId('dialog-stop-count')).toHaveCount(0);
   await expect(page.getByTestId('dialog-next')).toHaveCount(0);
-  await expect(page.locator('#tour-select')).not.toHaveValue('');
+  await expectTourActive(page);
   // Empty canvas closes it too; the mark stays on stop 2.
   await page.locator('.react-flow__pane').click({ position: { x: 20, y: 20 } });
   await expect(dialog).toHaveCount(0);
   await expect(node(page, labels[1]).locator('[data-last-read="true"]')).toHaveCount(1);
 
-  // The section choice survives a reload.
-  await page.reload();
-  await page.getByLabel('Tour:').selectOption({ label: name });
-  await settled(page);
-  await node(page, labels[1]).click();
-  await expect(page.getByTestId('dialog-stop-count')).toHaveText('Stop 2 of 3');
-  await expect(dialog.getByTestId('section-description')).toHaveAttribute('aria-expanded', 'false');
-  expect(await page.evaluate(() => localStorage.getItem('cognitiveTours.cardSections'))).toBe('{"description":false}');
-  await page.keyboard.press('Escape');
-  await expect(dialog).toHaveCount(0);
-
-  // The selector's None ends the tour: no badges, no header. (Since
-  // doors-and-tours-per-diagram it reads "show this diagram": the selector
-  // lists the diagram's tours, and None shows the diagram without one.)
-  await expect(page.locator('#tour-select option').first()).toHaveText('None (show this diagram)');
-  await page.getByLabel('Tour:').selectOption({ value: '' });
-  await expect(page.locator('#tour-select')).toHaveValue('');
+  // The Tours menu's None ends the tour: no badges, no header.
+  await pickTour(page, null);
   // The tour's name leaves the row above the map (the row itself stays when
   // the site has other diagrams: it holds the breadcrumb).
   await expect(page.locator('#tour-header-name')).toHaveCount(0);
@@ -273,14 +237,14 @@ test('switching tours forgets where you left off and glows stop 1 again', async 
   const second = await addTour(request, [{ waypointId: b }, { waypointId: a }]);
 
   await page.goto('/');
-  await page.getByLabel('Tour:').selectOption({ label: first });
+  await pickTour(page, first);
   await page.locator('[data-start-stop="true"]').click();
   await expect(page.getByTestId('dialog-stop-count')).toHaveText('Stop 1 of 2');
   await page.keyboard.press('Escape');
   await expect(node(page, labels[0]).locator('[data-last-read="true"]')).toHaveCount(1);
 
   // The second tour starts afresh: its stop 1 is the other waypoint.
-  await page.getByLabel('Tour:').selectOption({ label: second });
+  await pickTour(page, second);
   await expect(page.locator('[data-last-read]')).toHaveCount(0);
   await expect(node(page, labels[1]).locator('[data-tour-stop]')).toHaveAttribute('data-tour-stop', '1');
   const start = page.locator('[data-start-stop="true"]');
@@ -290,40 +254,12 @@ test('switching tours forgets where you left off and glows stop 1 again', async 
   await expect(page.getByTestId('dialog-stop-count')).toHaveText('Stop 1 of 2');
 });
 
-test('the Intro\'s "Step through a tour" rings the glowing first stop', async ({ page, request }) => {
-  const ids = await addWaypoints(request, [`Dlg I1 ${rand()}`, `Dlg I2 ${rand()}`]);
-  await addTour(request, [{ waypointId: ids[0] }, { waypointId: ids[1] }]);
-  await page.goto('/');
-  await page.getByRole('button', { name: 'Intro', exact: true }).click();
-  const card = page.getByRole('dialog', { name: 'Intro', exact: true });
-  await card.getByRole('button', { name: 'Next' }).click();
-  await card.getByRole('button', { name: 'Next' }).click();
-  await expect(card).toContainText('Step through a tour');
-  await expect(card).toContainText('The first stop glows');
-  const start = page.locator('[data-start-stop="true"]');
-  await expect(start).toBeVisible();
-  // The highlight ring sits around the glowing first stop (its box plus 4 px each way).
-  await expect.poll(async () => {
-    const ring = (await page.getByTestId('start-here-highlight').boundingBox())!;
-    const box = (await start.boundingBox())!;
-    return Math.abs(ring.x + 4 - box.x) < 3 && Math.abs(ring.y + 4 - box.y) < 3;
-  }).toBe(true);
-  // Since strip-plugin-skills (Dec 11) this is the Intro's last step.
-  await card.getByRole('button', { name: 'Done' }).click();
-  await expect(card).toHaveCount(0);
-  // The tour it selected (the map's first, or the site's Start here tour) is
-  // still there to read, and no stop has been opened for the reader.
-  await expect(start).toBeVisible();
-  await expect(page.locator('#tour-select')).not.toHaveValue('');
-  await expect(page.getByTestId('waypoint-dialog')).toHaveCount(0);
-});
-
 test('the glow on stop 1 goes once any stop is opened, and the usual marks remain', async ({ page, request }) => {
   const labels = [`TD G1 ${rand()}`, `TD G2 ${rand()}`];
   const ids = await addWaypoints(request, labels);
   const name = await addTour(request, [{ waypointId: ids[0] }, { waypointId: ids[1] }]);
   await page.goto('/');
-  await page.getByLabel('Tour:').selectOption({ label: name });
+  await pickTour(page, name);
   const start = page.locator('[data-start-stop="true"]');
   await expect(start).toHaveAttribute('data-tour-stop', '1');
   await expect(start).toHaveClass(/ct-start-pulse/);
@@ -361,7 +297,7 @@ test('Prev, Next and Add to tour leave one waypoint selected: no selection bar; 
   const name = await addTour(request, [{ waypointId: a }, { waypointId: b }, { waypointId: c }]);
 
   await page.goto('/');
-  await page.getByLabel('Tour:').selectOption({ label: name });
+  await pickTour(page, name);
   await settled(page);
   const dialog = page.getByTestId('waypoint-dialog');
   const bar = page.getByTestId('selection-bar');
@@ -390,12 +326,10 @@ test('Prev, Next and Add to tour leave one waypoint selected: no selection bar; 
   await expect(selected).toHaveCount(1);
   await expect(selected).toContainText(labels[1]);
 
-  // Add to tour on a waypoint outside the tour (its card, More → Add to
-  // tour): it becomes stop 4 and the open waypoint; no bar either.
+  // Add to tour on a waypoint outside the tour (its card's Add to tour): it
+  // becomes stop 4 and the open waypoint; no bar either.
   await node(page, labels[3]).click();
   await expect(page.getByRole('dialog', { name: labels[3] })).toBeVisible();
-  const more = dialog.getByTestId('section-more');
-  if ((await more.getAttribute('aria-expanded')) !== 'true') await more.click();
   await dialog.getByTestId('add-to-tour').click();
   await expect(page.getByTestId('dialog-stop-count')).toHaveText('Stop 4 of 4');
   await expect(bar).toHaveCount(0);
@@ -414,5 +348,5 @@ test('Prev, Next and Add to tour leave one waypoint selected: no selection bar; 
   await bar.getByRole('button', { name: 'Clear' }).click();
   await expect(bar).toHaveCount(0);
   await expect(page.getByTestId('dialog-stop-count')).toHaveText('Stop 3 of 4');
-  await expect(page.locator('#tour-select')).not.toHaveValue('');
+  await expectTourActive(page);
 });

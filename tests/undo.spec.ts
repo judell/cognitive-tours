@@ -1,15 +1,10 @@
 import { test, expect, type APIRequestContext } from '@playwright/test';
-import { START_HERE_SEEN_KEY } from '../app/components/StartHere';
 import { keepPositions } from './keep-positions';
 
 keepPositions(test);
 
 // Undo for deletes (CognitiveToursApp.tsx): the Undo toast and Ctrl/⌘-Z put
 // back what a waypoint or link delete removed.
-
-test.beforeEach(async ({ page }) => {
-  await page.addInitScript(key => localStorage.setItem(key, '1'), START_HERE_SEEN_KEY);
-});
 
 const rand = () => Math.random().toString(36).slice(2, 8);
 
@@ -79,9 +74,8 @@ test.describe('undo deletes', () => {
 
     await page.goto('/');
     await page.locator('.react-flow__node', { hasText: label }).click();
-    // Delete sits under the card's More expander (Dec 10).
-    await page.getByTestId('section-more').click();
-    await page.getByRole('button', { name: 'Delete', exact: true }).click();
+    // Delete is top-level on the card.
+    await page.getByTestId('waypoint-dialog').getByRole('button', { name: 'Delete', exact: true }).click();
     await expect(page.locator('.react-flow__node', { hasText: label })).toHaveCount(0);
 
     const toast = page.getByTestId('undo-toast');
@@ -95,7 +89,8 @@ test.describe('undo deletes', () => {
       const data = await getData(request);
       const tour = data.tours.find(t => t.id === tourId);
       return (
-        data.waypoints.some(w => w.id === deleted) &&
+        // Notes, which the app no longer shows, come back with it.
+        (data.waypoints.find(w => w.id === deleted) as { notes?: string } | undefined)?.notes === 'Some notes.' &&
         data.edges.some(e => e.id === edgeId && e.label === edgeLabel) &&
         tour?.stops.map(s => s.waypointId).join(',') === stops.map(s => s.waypointId).join(',') &&
         tour?.stops[1].narrative === 'The narrative that must come back.'
@@ -105,8 +100,6 @@ test.describe('undo deletes', () => {
     await page.reload();
     const node = page.locator('.react-flow__node', { hasText: label });
     await expect(node).toBeVisible();
-    // Restored, not new: no red halo.
-    await expect(node.locator('[data-new]')).toHaveCount(0);
     await expect(page.getByTestId(`rf__edge-${edgeId}`)).toHaveCount(1);
   });
 

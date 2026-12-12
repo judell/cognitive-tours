@@ -1,11 +1,8 @@
-import { requireEditPasscode } from '@/app/lib/edit-passcode';
 import { updateMap } from '@/app/lib/map-store';
 import { applyEdgeFields, edgeStyleData, endsOf, handlesDiagramData, linkAcrossDiagrams } from '@/app/lib/db-mappers';
 import type { WaypointEdge } from '@/app/lib/types';
 
 export async function POST(request: Request) {
-  const denied = requireEditPasscode(request);
-  if (denied) return denied;
   try {
     const body = (await request.json()) as WaypointEdge;
     if (!body.id || !body.source || !body.target) {

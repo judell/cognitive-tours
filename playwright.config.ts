@@ -18,13 +18,8 @@ export default defineConfig({
     url: `http://localhost:${port}`,
     reuseExistingServer: false,
     timeout: 120 * 1000,
-    // The full app, whatever the local .env sets: Next doesn't read .env over
-    // a variable that is already set, even to ''.
     env: {
       MAP_DIR: 'tests/.map',
-      SEED_ON_EMPTY: 'false',
-      NEXT_PUBLIC_MINIMAL_MAP: '',
-      NEXT_PUBLIC_OPEN_ON_TOUR: '',
     },
   },
 });

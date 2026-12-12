@@ -1,6 +1,6 @@
 import { test, expect, type Page, type APIRequestContext } from '@playwright/test';
-import { START_HERE_SEEN_KEY } from '../app/components/StartHere';
 import { keepPositions } from './keep-positions';
+import { pickTour, expectTourActive } from './tours-menu';
 
 keepPositions(test);
 
@@ -8,10 +8,6 @@ keepPositions(test);
 // with the label editable in place, Reverse and Delete (with undo).
 // Double-click opens it too (it used to delete). Since Dec 10 it is the body
 // of the waypoint dialog (WaypointDialog.tsx), not a right-hand panel.
-
-test.beforeEach(async ({ page }) => {
-  await page.addInitScript(key => localStorage.setItem(key, '1'), START_HERE_SEEN_KEY);
-});
 
 const rand = () => Math.random().toString(36).slice(2, 8);
 
@@ -186,7 +182,7 @@ test.describe('link panel', () => {
     made.tours.push(tourId);
 
     await page.goto('/');
-    await page.getByLabel('Tour:').selectOption({ label: tourName });
+    await pickTour(page, tourName);
     const start = page.locator('[data-start-stop="true"]');
     await expect(start).toBeVisible();
 
@@ -194,13 +190,13 @@ test.describe('link panel', () => {
     const panel = page.getByTestId('link-detail');
     await expect(panel.getByTestId('link-label')).toHaveText('aside');
     // The tour is still selected; the link dialog has no stepping row.
-    await expect(page.getByLabel('Tour:')).not.toHaveValue('');
+    await expectTourActive(page);
     await expect(page.getByTestId('dialog-stop-count')).toHaveCount(0);
 
     // Escape closes the dialog, never the tour; nothing was opened, so stop 1 still glows.
     await page.keyboard.press('Escape');
     await expect(panel).toHaveCount(0);
-    await expect(page.getByLabel('Tour:')).not.toHaveValue('');
+    await expectTourActive(page);
     await expect(start).toBeVisible();
     await start.click();
     await expect(page.getByTestId('dialog-stop-count')).toHaveText('Stop 1 of 2');

@@ -1,8 +1,8 @@
 import { test, expect, type APIRequestContext, type Page } from '@playwright/test';
-import { readFile } from 'node:fs/promises';
-import { START_HERE_SEEN_KEY } from '../app/components/StartHere';
 import { diagramIdFromSearch, diagramPathTo, diagramSearch } from '../app/lib/project';
 import { keepPositions } from './keep-positions';
+import { pickTour, expectTourActive } from './tours-menu';
+import { zoomTo } from './zoom-to';
 
 // Diagram navigation (diagram-navigation, Dec 10): a site is a tree of
 // diagrams and the app shows one at a time. A door (a waypoint whose
@@ -20,15 +20,11 @@ import { keepPositions } from './keep-positions';
 // waypoint form's "Opens a diagram" makes a door, to an existing diagram or a
 // new one named after the waypoint; the breadcrumb's current diagram renames
 // in place and has a menu with Delete diagram (refused while it holds
-// anything); the Tour: selector lists the current diagram's tours only and a
-// tour never changes diagram. (Continue in <diagram>, from a door that is a
+// anything); a tour belongs to a diagram (and since Dec 11 may run across
+// diagrams), picked from the Tours menu. (Continue in <diagram>, from a door that is a
 // stop, went with the door row on Dec 10.)
 
 keepPositions(test);
-
-test.beforeEach(async ({ page }) => {
-  await page.addInitScript(key => localStorage.setItem(key, '1'), START_HERE_SEEN_KEY);
-});
 
 const rand = () => Math.random().toString(36).slice(2, 8);
 const made: { waypoints: string[]; diagrams: string[]; tours: string[]; edges: string[] } = {
@@ -123,11 +119,9 @@ async function mapSettled(page: Page) {
   }
 }
 
-/** Bring a waypoint into view with the search box, then click it: its card opens. */
+/** Zoom in on a waypoint, then click it: its card opens. */
 async function open(page: Page, label: string) {
-  await page.getByPlaceholder('Search…').fill(label);
-  await expect(page.locator('[data-current-match="true"]')).toContainText(label);
-  await mapSettled(page);
+  await zoomTo(page, label);
   await node(page, label).click();
   const dialog = page.getByTestId('waypoint-dialog');
   await expect(dialog.getByRole('heading', { name: label })).toBeVisible();
@@ -222,7 +216,8 @@ test('the soft glyphs: a click on a door\'s down glyph descends with no card; a 
   const { diagramName, doorLabel, insideLabel } = await makeChild(request);
   await page.goto('/');
   await expect(page.locator('.react-flow').first()).toBeVisible();
-  await mapSettled(page);
+  // Centred, so nothing on the map's edge (the bottom-left stack) covers it.
+  await zoomTo(page, doorLabel);
 
   const down = node(page, doorLabel).getByTestId('door-marker');
   await expect(down).toHaveCount(1);
@@ -360,13 +355,13 @@ test('an unknown diagram id falls back to the root and leaves the URL', async ({
   await expect.poll(() => diagramInUrl(page)).toBeNull();
 });
 
-test('+ Add Waypoint creates on the diagram shown, and Export full map is titled with its name', async ({ page, request }) => {
+test('New waypoint creates on the diagram shown', async ({ page, request }) => {
   const { diagramId, diagramName, insideLabel } = await makeChild(request);
   await page.goto(`/?d=${diagramId}`);
   await expect(node(page, insideLabel)).toBeVisible();
 
   const label = `Made here ${rand()}`;
-  await page.getByTestId('canvas-add-waypoint').click();
+  await page.getByTestId('create-waypoint').click();
   const form = page.locator('.fixed.inset-0.z-50');
   await form.getByPlaceholder('Short descriptive title').fill(label);
   await form.locator('select').selectOption('Feature');
@@ -388,21 +383,6 @@ test('+ Add Waypoint creates on the diagram shown, and Export full map is titled
     if (w && !made.waypoints.includes(w.id)) made.waypoints.push(w.id);
     return w?.diagramId;
   }).toBe(diagramId);
-  // What you just made glows (the red halo), here as anywhere.
-  await expect(node(page, label).locator('[data-new="true"]')).toHaveCount(1);
-
-  // Export full map on a child exports that diagram, headed with its name.
-  const exportButton = page.getByRole('button', { name: 'Export full map ↓' });
-  await expect(exportButton).toHaveAttribute('title', `Export the diagram "${diagramName}" as markdown`);
-  const [download] = await Promise.all([page.waitForEvent('download'), exportButton.click()]);
-  const text = await readFile(await download.path(), 'utf8');
-  expect(text.split('\n')[0]).toContain(`# ${diagramName}`);
-  expect(text).toContain(insideLabel);
-  expect(text).toContain(label);
-  // Nothing from the root.
-  const { waypoints } = await data(request);
-  const rootLabel = waypoints.find(w => (w.diagramId ?? 'd-map') === 'd-map')?.label;
-  if (rootLabel) expect(text).not.toContain(`### ${rootLabel}`);
 });
 
 test('the form makes a door and a new diagram named after it; a double-click opens it', async ({ page, request }) => {
@@ -410,7 +390,7 @@ test('the form makes a door and a new diagram named after it; a double-click ope
   await expect(page.locator('.react-flow').first()).toBeVisible();
 
   const label = `Door form ${rand()}`;
-  await page.getByTestId('canvas-add-waypoint').click();
+  await page.getByTestId('create-waypoint').click();
   const form = page.locator('.fixed.inset-0.z-50');
   await form.getByPlaceholder('Short descriptive title').fill(label);
   await form.locator('select').selectOption('Operation');
@@ -452,18 +432,16 @@ test('the form makes a door and a new diagram named after it; a double-click ope
   await expect(page.getByTestId('breadcrumb-current')).toHaveText(label);
   await expect.poll(() => diagramInUrl(page)).toBe(ids.diagram);
 
-  // Up by the breadcrumb, then edit the door from its card (a double-click
-  // would descend): "Opens a diagram" shows the diagram; None clears the door, the diagram stays.
+  // Up by the breadcrumb, then change the door on its card (a double-click
+  // would descend): the Opens line shows the diagram; None clears the door, the diagram stays.
   await page.getByTestId('breadcrumb-item').click();
   await expect(node(page, label)).toBeVisible();
   const doorCard = await open(page, label);
-  await doorCard.getByTestId('section-more').click();
-  await doorCard.getByRole('button', { name: 'Edit', exact: true }).click();
-  await expect(form.getByPlaceholder('Short descriptive title')).toHaveValue(label);
-  await expect(form.getByTestId('opens-diagram-value')).toHaveText(label);
-  await form.getByTestId('opens-diagram-select').click();
-  await form.getByRole('listbox').getByRole('option', { name: 'None' }).click();
-  await form.getByRole('button', { name: 'Save' }).click();
+  const opens = doorCard.getByTestId('card-opens-diagram');
+  await expect(opens).toHaveText(`Opens: ${label}`);
+  await opens.click();
+  await doorCard.getByTestId('card-opens-list').getByRole('option', { name: 'None' }).click();
+  await expect(opens).toHaveText('Opens: none');
   await expect(node(page, label).getByTestId('door-marker')).toHaveCount(0);
   await expect.poll(async () => {
     const { diagrams, waypoints } = await data(request);
@@ -546,60 +524,6 @@ test('Delete diagram is refused while the diagram holds anything, and once empty
   // with the child gone this may be a one-diagram site again, with no breadcrumb row.)
 });
 
-test('the Tour: selector lists every tour under its diagram; selecting one of the diagram shown stays; leaving the diagram keeps it', async ({ page, request }) => {
-  const { diagramId, diagramName, doorLabel, insideId, insideLabel } = await makeChild(request);
-  const childTour = await makeTour(request, diagramId, [{ waypointId: insideId }]);
-  const select = page.locator('#tour-select');
-
-  await page.goto('/');
-  await expect(page.locator('.react-flow').first()).toBeVisible();
-  // On the root: every tour of the site, the child's too, under an optgroup named for its diagram; no "elsewhere" line.
-  await expect(select.locator('option').first()).toHaveText('None (show this diagram)');
-  await expect(select.locator(`optgroup[data-diagram-id="${diagramId}"]`)).toHaveAttribute('label', diagramName);
-  await expect(select.locator(`optgroup[data-diagram-id="${diagramId}"] option`)).toHaveText([childTour.name]);
-  await expect(select.getByTestId('tours-elsewhere')).toHaveCount(0);
-
-  // On the child (down by a double-click on the door): the same list.
-  await doubleClick(page, doorLabel);
-  await expect(node(page, insideLabel)).toBeVisible();
-  await expect(select.locator(`optgroup[data-diagram-id="${diagramId}"] option`)).toHaveText([childTour.name]);
-
-  // Selecting it stays on the child.
-  await select.selectOption({ label: childTour.name });
-  await expect(page.getByTestId('tour-header')).toContainText(childTour.name);
-  await expect(node(page, insideLabel)).toBeVisible();
-  expect(diagramInUrl(page)).toBe(diagramId);
-  await expect(node(page, insideLabel).locator('[data-tour-stop]')).toHaveAttribute('data-tour-stop', '1');
-
-  // The markdown view and the export title the tour with its diagram's name.
-  await page.getByRole('button', { name: 'Markdown View' }).click();
-  await expect(page.locator('[data-start-here="map"] h1')).toHaveText(`${diagramName}: ${childTour.name}`);
-  await page.getByRole('button', { name: 'Graph View' }).click();
-  const [download] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: 'Export tour ↓' }).click()]);
-  const text = await readFile(await download.path(), 'utf8');
-  expect(text.split('\n')[0]).toBe(`# ${diagramName}: ${childTour.name}`);
-
-  // + New Tour here: the stop picker offers only this diagram's waypoints,
-  // the door that opens it first (Dec 11, frame-box-as-stop).
-  await page.getByRole('button', { name: '+ New Tour' }).click();
-  const editor = page.locator('.fixed.inset-0.z-50');
-  await expect(editor.locator('select option')).toHaveText(['Add a waypoint…', `${doorLabel} (opens this diagram)`, insideLabel]);
-  await editor.getByRole('button', { name: 'Cancel' }).click();
-  await expect(editor).toHaveCount(0);
-
-  // Going up (the breadcrumb's ancestor link) keeps the tour (Dec 11,
-  // tour-across-diagrams): the root's selector lists it, selected, and its
-  // title stays; its one stop isn't on the root, so no badge. None ends it.
-  await page.getByTestId('breadcrumb-item').click();
-  await expect(node(page, doorLabel)).toBeVisible();
-  await expect(select).toHaveValue(childTour.id);
-  await expect(page.locator('#tour-header-name')).toHaveText(childTour.name);
-  await expect(page.getByTestId('stop-badge')).toHaveCount(0);
-  await select.selectOption('');
-  await expect(page.locator('#tour-header-name')).toHaveCount(0);
-  await expect(select.locator(`option[value="${childTour.id}"]`)).toHaveCount(1);
-});
-
 test('the Tours menu lists every tour under its diagram; selecting one of another diagram goes there with the tour active', async ({ page, request }) => {
   const { diagramId, diagramName, doorLabel, insideId, insideLabel } = await makeChild(request);
   const childTour = await makeTour(request, diagramId, [{ waypointId: insideId }]);
@@ -609,16 +533,12 @@ test('the Tours menu lists every tour under its diagram; selecting one of anothe
 
   await page.goto('/');
   await expect(page.locator('.react-flow').first()).toBeVisible();
-  // On the root: the child's tour is listed too, under a heading naming its diagram,
-  // and the whole list reads as the header's selector does.
+  // On the root: the child's tour is listed too, under a heading naming its diagram.
   await icon.click();
   await expect(menu).toBeVisible();
   await expect(menu.locator(`[data-tour-id="${childTour.id}"]`)).toHaveCount(1);
   await expect(menu.locator(`[data-testid="tour-menu-group"][data-diagram-id="${diagramId}"]`)).toHaveText(diagramName);
   await expect(menu.getByTestId('tour-menu-group').first()).toBeVisible();
-  expect((await items.allTextContents()).slice(1)).toEqual(
-    await page.locator('#tour-select option[value]:not([value=""]):not([disabled])').allTextContents(),
-  );
   await page.keyboard.press('Escape');
   await expect(menu).toHaveCount(0);
 
@@ -635,12 +555,11 @@ test('the Tours menu lists every tour under its diagram; selecting one of anothe
   await expect(node(page, insideLabel).getByTestId('stop-badge')).toHaveText('1');
 });
 
-test('selecting a tour of another diagram, from the Tours menu or the selector, goes to its diagram with the tour active', async ({ page, request }) => {
+test('selecting a tour of another diagram from the Tours menu goes to its diagram with the tour active', async ({ page, request }) => {
   const { diagramId, doorId, doorLabel, insideLabel } = await makeChild(request);
   const rootTour = await makeTour(request, 'd-map', [{ waypointId: doorId }]);
   const icon = page.getByTestId('tour-menu');
   const menu = page.getByTestId('tour-menu-popover');
-  const select = page.locator('#tour-select');
 
   // From the Tours menu: down on the child, the root's tour is listed under its heading.
   await page.goto(`/?d=${diagramId}`);
@@ -652,7 +571,6 @@ test('selecting a tour of another diagram, from the Tours menu or the selector, 
   await expect.poll(() => diagramInUrl(page)).toBeNull();
   await expect(node(page, doorLabel)).toBeVisible();
   await expect(page.locator('#tour-header-name')).toHaveText(rootTour.name);
-  await expect(select).toHaveValue(rootTour.id);
   await expect(page.locator('[data-start-stop="true"]')).toBeVisible();
   await expect(page.getByTestId('waypoint-dialog')).toHaveCount(0);
 
@@ -661,10 +579,10 @@ test('selecting a tour of another diagram, from the Tours menu or the selector, 
   await expect.poll(() => diagramInUrl(page)).toBe(diagramId);
   await expect(node(page, insideLabel)).toBeVisible();
 
-  // From the header's selector: the same.
-  await select.selectOption('');
+  // None, then the root's tour again from the child: the same.
+  await pickTour(page, null);
   await expect(page.locator('#tour-header-name')).toHaveCount(0);
-  await select.selectOption(rootTour.id);
+  await pickTour(page, rootTour.name);
   await expect.poll(() => diagramInUrl(page)).toBeNull();
   await expect(node(page, doorLabel)).toBeVisible();
   await expect(page.locator('#tour-header-name')).toHaveText(rootTour.name);
@@ -726,8 +644,6 @@ test('a tour runs across diagrams: Next goes down to the next stop and Prev back
   await mapSettled(page);
   await node(page, extraLabel).click();
   await expect(dialog.getByRole('heading', { name: extraLabel })).toBeVisible();
-  const more = dialog.getByTestId('section-more');
-  if ((await more.getAttribute('aria-expanded')) !== 'true') await more.click();
   await dialog.getByTestId('add-to-tour').click();
   await expect(stopCount).toHaveText('Stop 3 of 3');
   await expect(node(page, extraLabel).getByTestId('stop-badge')).toHaveText('3');
@@ -755,11 +671,9 @@ test('a tour runs across diagrams: Next goes down to the next stop and Prev back
 // rules 2 and 3). The door that opens a diagram is drawn in it as its frame,
 // the same waypoint, centred above the diagram's waypoints, with its links to
 // them; a double-click on it goes up. A link with one end on another diagram
-// is not drawn on that diagram (no stub, no chip). Neither the
-// frame nor the other waypoint is in Export full map,
-// and a drag on the frame saves nothing. Since Dec 11 (frame-box-as-stop) the
-// door is a member of the diagram it opens: the stop picker lists it first,
-// its card offers Add to tour (it goes in as stop 1), and its links to the
+// is not drawn on that diagram (no stub, no chip). A drag on the frame
+// saves nothing. Since Dec 11 (frame-box-as-stop) the door is a member of
+// the diagram it opens: its card offers Add to tour (it goes in as stop 1), and its links to the
 // diagram's waypoints can be reattached and reversed.
 
 /**
@@ -805,7 +719,7 @@ async function makeFramedChild(request: APIRequestContext) {
   return { ...child, firstId, firstLabel, secondId, secondLabel, rootsideId, rootsideLabel, toDoorId, crossId };
 }
 
-test('the child shows its door as the frame box with the link to it, and a link that leaves it is not drawn; a double-click goes up; the picker lists the door first, the other waypoint not at all; neither is in the export; a drag on the frame saves nothing', async ({ page, request }) => {
+test('the child shows its door as the frame box with the link to it, and a link that leaves it is not drawn; a double-click goes up; a drag on the frame saves nothing', async ({ page, request }) => {
   const { diagramId, diagramName, doorId, doorLabel, firstLabel, secondLabel, rootsideLabel, toDoorId, crossId } =
     await makeFramedChild(request);
 
@@ -844,32 +758,6 @@ test('the child shows its door as the frame box with the link to it, and a link 
   await expect(page.getByTestId('external-chip')).toHaveCount(0);
   // The root waypoint itself is not on this diagram.
   await expect(page.locator('.react-flow__node', { hasText: rootsideLabel })).toHaveCount(0);
-
-  // The stop picker (+ New Tour) offers the door first, as the diagram's own
-  // (Dec 11), then this diagram's two waypoints; never the other diagram's waypoint...
-  await page.getByRole('button', { name: '+ New Tour' }).click();
-  const editor = page.locator('.fixed.inset-0.z-50');
-  await expect(editor.locator('select option')).toHaveText([
-    'Add a waypoint…',
-    `${doorLabel} (opens this diagram)`,
-    firstLabel,
-    secondLabel,
-  ]);
-  // ...and a stop row names the door as such.
-  await editor.locator('select').selectOption(doorId);
-  await expect(editor.getByTestId('tour-editor-stop')).toHaveCount(1);
-  await expect(editor.getByTestId('tour-editor-door')).toContainText('(opens this diagram)');
-  await editor.getByRole('button', { name: 'Cancel' }).click();
-  await page.getByRole('button', { name: 'Discard' }).click();
-  await expect(editor).toHaveCount(0);
-  // ...nor in Export full map.
-  const exportButton = page.getByRole('button', { name: 'Export full map ↓' });
-  const [download] = await Promise.all([page.waitForEvent('download'), exportButton.click()]);
-  const text = await readFile(await download.path(), 'utf8');
-  expect(text).toContain(firstLabel);
-  expect(text).toContain(secondLabel);
-  expect(text).not.toContain(doorLabel);
-  expect(text).not.toContain(rootsideLabel);
 
   // A drag on the frame box moves nothing and saves nothing.
   await mapSettled(page);
@@ -922,8 +810,6 @@ test('the frame box takes Add to tour and goes in as stop 1, with the bridge fro
   const dialog = page.getByTestId('waypoint-dialog');
   await expect(dialog.getByRole('heading', { name: doorLabel })).toBeVisible();
   await expect(dialog.getByTestId('dialog-stop-count')).toHaveCount(0);
-  const more = dialog.getByTestId('section-more');
-  if ((await more.getAttribute('aria-expanded')) !== 'true') await more.click();
   await expect(dialog.getByTestId('remove-from-tour')).toHaveCount(0);
   await dialog.getByTestId('add-to-tour').click();
   await expect(dialog.getByTestId('dialog-stop-count')).toHaveText('Stop 1 of 2');
@@ -946,7 +832,6 @@ test('the frame box takes Add to tour and goes in as stop 1, with the bridge fro
   await mapSettled(page);
   await node(page, secondLabel).click();
   await expect(dialog.getByRole('heading', { name: secondLabel })).toBeVisible();
-  if ((await more.getAttribute('aria-expanded')) !== 'true') await more.click();
   await dialog.getByTestId('add-to-tour').click();
   await expect(dialog.getByTestId('dialog-stop-count')).toHaveText('Stop 2 of 2');
   await expect(node(page, secondLabel).getByTestId('stop-badge')).toHaveText('2');
@@ -1114,12 +999,11 @@ test('New diagram in the Diagrams menu makes the diagram and its door and lands 
   await expect(page.getByTestId('create-waypoint')).toBeVisible();
   await expect(page.getByTestId('waypoint-dialog')).toHaveCount(0);
 
-  // Back goes up to the root with the new door selected, glowing red until it has a description.
+  // Back goes up to the root with the new door selected.
   await page.goBack();
   await expect.poll(() => diagramInUrl(page)).toBeNull();
   await expect(node(page, name)).toBeVisible();
   await expect(page.locator('.react-flow__node.selected')).toContainText(name);
-  await expect(node(page, name).locator('[data-new]')).toHaveAttribute('data-new', 'true');
   await expect(page.getByTestId('breadcrumb-current')).toHaveText('Map');
   await expect(page.getByTestId('frame-box')).toHaveCount(0);
 });
@@ -1162,18 +1046,15 @@ test('New diagram in the Diagrams menu: Escape and a blank name cancel the box a
   await page.mouse.click(pane.x + pane.width / 2, pane.y + 40);
   await expect(popover).toHaveCount(0);
 
-  // During a tour, Escape cancels the box, then closes the menu, and the tour stays.
-  const select = page.getByLabel('Tour:');
-  const tourIds = await select.locator('option[value]:not([value=""]):not([disabled])').evaluateAll(els => els.map(e => (e as HTMLOptionElement).value));
-  expect(tourIds.length).toBeGreaterThan(0);
-  await select.selectOption(tourIds[0]);
-  await expect(select).toHaveValue(tourIds[0]);
+  // During a tour (the app opens on the root's first), Escape cancels the
+  // box, then closes the menu, and the tour stays.
+  await expectTourActive(page, 'New Developer Orientation');
   await openNewDiagram(page);
   await page.keyboard.press('Escape');
   await expect(nameBox).toHaveCount(0);
   await page.keyboard.press('Escape');
   await expect(popover).toHaveCount(0);
-  await expect(select).toHaveValue(tourIds[0]);
+  await expectTourActive(page, 'New Developer Orientation');
 
   // Nothing blank was made (other suites make diagrams of their own meanwhile, so no count).
   const { diagrams, waypoints } = await data(request);
@@ -1261,11 +1142,9 @@ test('the Diagrams icon sits between New waypoint and Tours; its menu lists the 
 test('the Diagrams menu: Escape and a click away close it without ending an active tour', async ({ page }) => {
   await page.goto('/');
   await expect(page.locator('.react-flow').first()).toBeVisible();
-  const select = page.getByLabel('Tour:');
-  const tourIds = await select.locator('option[value]:not([value=""]):not([disabled])').evaluateAll(els => els.map(e => (e as HTMLOptionElement).value));
-  expect(tourIds.length).toBeGreaterThan(0);
-  await select.selectOption(tourIds[0]);
-  await expect(select).toHaveValue(tourIds[0]);
+  // The app opens on the root's first tour.
+  const tourName = 'New Developer Orientation';
+  await expectTourActive(page, tourName);
 
   const icon = page.getByTestId('diagram-menu-icon');
   const menu = page.getByTestId('diagrams-menu-popover');
@@ -1274,14 +1153,14 @@ test('the Diagrams menu: Escape and a click away close it without ending an acti
   await expect(icon).toHaveAttribute('aria-expanded', 'true');
   await page.keyboard.press('Escape');
   await expect(menu).toHaveCount(0);
-  await expect(select).toHaveValue(tourIds[0]);
+  await expectTourActive(page, tourName);
 
   await icon.click();
   await expect(menu).toBeVisible();
   const pane = (await page.locator('.react-flow__pane').boundingBox())!;
   await page.mouse.click(pane.x + pane.width / 2, pane.y + 40);
   await expect(menu).toHaveCount(0);
-  await expect(select).toHaveValue(tourIds[0]);
+  await expectTourActive(page, tourName);
 
   // With a stop's card open, one Escape closes the menu and leaves the card.
   await page.locator('[data-start-stop="true"]').click();
@@ -1292,7 +1171,7 @@ test('the Diagrams menu: Escape and a click away close it without ending an acti
   await page.keyboard.press('Escape');
   await expect(menu).toHaveCount(0);
   await expect(card).toBeVisible();
-  await expect(select).toHaveValue(tourIds[0]);
+  await expectTourActive(page, tourName);
 });
 
 // Make a diagram from a selection (Dec 11, diagrams-menu Part B): the
@@ -1522,12 +1401,6 @@ async function makeAppearance(request: APIRequestContext) {
   return { home, away, visitorId, visitorLabel, localId, localLabel, edgeId };
 }
 
-/** Open the card's More section unless it is open already (its state is remembered). */
-async function openMore(dialog: import('@playwright/test').Locator) {
-  const more = dialog.getByTestId('section-more');
-  if ((await more.getAttribute('aria-expanded')) !== 'true') await more.click();
-}
-
 test('a waypoint shown on a second diagram draws there with its link as a line, no chip; a drag there saves the appearance, not home; a title edit shows at home; Also on goes home with it selected', async ({ page, request }) => {
   const { home, away, visitorId, visitorLabel, localLabel, edgeId } = await makeAppearance(request);
 
@@ -1576,7 +1449,6 @@ test('Remove from this diagram keeps the waypoint at home; Show on another diagr
 
   await page.goto(`/?d=${away.diagramId}`);
   let dialog = await open(page, visitorLabel);
-  await openMore(dialog);
   // On an appearance, Delete is Remove from this diagram.
   await expect(dialog.getByRole('button', { name: 'Delete', exact: true })).toHaveCount(0);
   await dialog.getByTestId('remove-appearance').click();
@@ -1592,7 +1464,6 @@ test('Remove from this diagram keeps the waypoint at home; Show on another diagr
   // adds the appearance and stays put.
   await page.goto(`/?d=${home.diagramId}`);
   dialog = await open(page, visitorLabel);
-  await openMore(dialog);
   await expect(dialog.getByTestId('remove-appearance')).toHaveCount(0);
   await dialog.getByTestId('show-on-diagram').click();
   const list = dialog.getByTestId('show-on-diagram-list');
@@ -1612,7 +1483,6 @@ test('deleting a waypoint at home removes its appearance; undo puts back the way
 
   await page.goto(`/?d=${home.diagramId}`);
   const dialog = await open(page, visitorLabel);
-  await openMore(dialog);
   await dialog.getByRole('button', { name: 'Delete', exact: true }).click();
   await expect(page.locator('.react-flow__node', { hasText: visitorLabel })).toHaveCount(0);
   await expect

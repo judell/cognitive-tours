@@ -7,11 +7,6 @@ import { test, expect } from '@playwright/test';
 test.use({ colorScheme: 'dark' });
 
 test('stays light in a dark-mode browser', async ({ page }) => {
-  await page.addInitScript(() => {
-    try {
-      window.localStorage.setItem('cognitive-tours:start-here-seen', '1');
-    } catch {}
-  });
   await page.goto('/');
   const colours = await page.evaluate(() => {
     const s = getComputedStyle(document.body);

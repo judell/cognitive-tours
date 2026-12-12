@@ -1,20 +1,15 @@
 import { test, expect, type APIRequestContext, type Page } from '@playwright/test';
-import { START_HERE_SEEN_KEY } from '../app/components/StartHere';
 import { keepPositions } from './keep-positions';
+import { zoomTo } from './zoom-to';
 
-// The waypoint card on the full map (WaypointDialog.tsx; Dec 10, in place of
-// the right-hand panel, and since the same day a compact card docked in the
-// map area's bottom-right corner with no backdrop, not a centred modal):
-// clicking a waypoint opens it over the map, which never resizes; a click on
-// empty canvas, Close and Escape close it; Description, Notes and More are
-// expanders whose open state the browser remembers; Edit and Delete live under
-// More; a link opens About this link in the same shell.
+// The waypoint card (WaypointDialog.tsx; Dec 10, a compact card docked in the
+// map area's bottom-right corner with no backdrop): clicking a waypoint opens
+// it over the map, which never resizes; a click on empty canvas, Close and
+// Escape close it; the card is the editor (type, title, Description), with
+// its buttons top-level (no Notes, More or Edit since Dec 11, minimal-only);
+// a link opens About this link in the same shell.
 
 keepPositions(test);
-
-test.beforeEach(async ({ page }) => {
-  await page.addInitScript(key => localStorage.setItem(key, '1'), START_HERE_SEEN_KEY);
-});
 
 const rand = () => Math.random().toString(36).slice(2, 8);
 const made: { waypoints: string[]; edges: string[] } = { waypoints: [], edges: [] };
@@ -43,26 +38,9 @@ async function addWaypoint(request: APIRequestContext, fields: { description?: s
   return { id, label };
 }
 
-/** Wait until the camera has stopped moving (a click during a pan reads as a drag, not a click). */
-async function mapSettled(page: Page) {
-  const style = () => page.locator('.react-flow__viewport').getAttribute('style');
-  let last = await style();
-  for (let i = 0; i < 20; i++) {
-    await page.waitForTimeout(150);
-    const now = await style();
-    if (now === last) return;
-    last = now;
-  }
-}
-
-/** Bring the waypoint into view with the search box, then click it: its card opens. */
+/** Zoom in on the waypoint, then click it: its card opens. */
 async function open(page: Page, label: string) {
-  const search = page.getByPlaceholder('Search…');
-  await search.fill(label);
-  await expect(page.locator('[data-current-match="true"]')).toContainText(label);
-  // The search spotlights without opening a card.
-  await expect(page.getByTestId('waypoint-dialog')).toHaveCount(0);
-  await mapSettled(page);
+  await zoomTo(page, label);
   await page.locator('.react-flow__node', { hasText: label }).first().click();
   const dialog = page.getByTestId('waypoint-dialog');
   await expect(dialog.getByRole('heading', { name: label })).toBeVisible();
@@ -85,15 +63,15 @@ test('clicking a waypoint opens a card in the map\'s bottom-right over an unchan
 
   const dialog = await open(page, label);
   await expect(page.getByRole('dialog', { name: label })).toBeVisible();
-  await expect(dialog.getByText('Feature', { exact: true })).toBeVisible();
+  await expect(dialog.getByTestId('card-type')).toHaveValue('Feature');
   await expect(dialog.getByTestId('dialog-stop-count')).toHaveCount(0);
-  // No narrative to show: Description is open by default.
-  await expect(dialog.getByTestId('section-description')).toHaveAttribute('aria-expanded', 'true');
+  // Description is always open.
+  await expect(dialog.getByTestId('section-description')).toBeVisible();
   await expect(dialog.getByTestId('waypoint-description')).toHaveText('A dialog test waypoint.');
   expect(await canvasWidth(page)).toBe(before);
   // A compact card in the map area's bottom-right corner, no wider than 380, no backdrop.
   await expect(page.getByTestId('waypoint-dialog-backdrop')).toHaveCount(0);
-  const map = (await page.locator('[data-start-here="map"]').boundingBox())!;
+  const map = (await page.locator('[data-testid="map-area"]').boundingBox())!;
   const box = (await dialog.boundingBox())!;
   expect(box.width).toBeLessThanOrEqual(380);
   expect(box.x).toBeGreaterThan(map.x + map.width / 2);
@@ -129,56 +107,25 @@ test('clicking a waypoint opens a card in the map\'s bottom-right over an unchan
   await page.waitForTimeout(400);
   await expect(title).toHaveCount(0);
   await expect(dialog).toHaveCount(0);
-  // Edit lives under the card's More.
-  await page.locator('.react-flow__node', { hasText: label }).first().click();
-  await expect(dialog).toBeVisible();
-  await dialog.getByTestId('section-more').click();
-  await dialog.getByRole('button', { name: 'Edit', exact: true }).click();
-  await expect(title).toHaveValue(label);
-  await page.keyboard.press('Escape');
-  await expect(title).toHaveCount(0);
 });
 
-test('Notes and More are folded until opened and stay open across a reload; More holds Edit and Delete', async ({ page, request }) => {
-  const { label } = await addWaypoint(request, { notes: 'A long working aside.' });
+test('the card is the editor: no Notes, More or Edit; the type changes in place; Delete is top-level and undoable', async ({ page, request }) => {
+  const { id, label } = await addWaypoint(request, { notes: 'A long working aside.' });
   await page.goto('/');
-  let dialog = await open(page, label);
+  const dialog = await open(page, label);
 
-  // Notes: closed, then open.
-  const notesSection = dialog.getByTestId('section-notes');
-  await expect(notesSection).toHaveAttribute('aria-expanded', 'false');
-  await expect(dialog.getByTestId('waypoint-notes')).toHaveCount(0);
-  await notesSection.click();
-  await expect(dialog.getByTestId('waypoint-notes')).toHaveText('A long working aside.');
-
-  // More: closed, and Edit and Delete are inside it.
-  const moreSection = dialog.getByTestId('section-more');
-  await expect(moreSection).toHaveAttribute('aria-expanded', 'false');
+  await expect(dialog.getByTestId('section-notes')).toHaveCount(0);
+  await expect(dialog.getByTestId('section-more')).toHaveCount(0);
+  await expect(dialog).not.toContainText('A long working aside.');
   await expect(dialog.getByRole('button', { name: 'Edit', exact: true })).toHaveCount(0);
-  await expect(dialog.getByRole('button', { name: 'Delete', exact: true })).toHaveCount(0);
-  await moreSection.click();
-  await expect(dialog.getByRole('button', { name: 'Edit', exact: true })).toBeVisible();
-  await expect(dialog.getByRole('button', { name: 'Delete', exact: true })).toBeVisible();
-  expect(await page.evaluate(() => JSON.parse(localStorage.getItem('cognitiveTours.cardSections') ?? 'null'))).toEqual({
-    notes: true,
-    more: true,
-  });
 
-  // Edit: the form opens on top; Escape closes the form, not the card.
-  await dialog.getByRole('button', { name: 'Edit', exact: true }).click();
-  const title = page.getByPlaceholder('Short descriptive title');
-  await expect(title).toHaveValue(label);
-  await page.keyboard.press('Escape');
-  await expect(title).toHaveCount(0);
-  await expect(dialog).toBeVisible();
-
-  // After a reload the browser remembers both sections open; Description's default is untouched.
-  await page.reload();
-  dialog = await open(page, label);
-  await expect(dialog.getByTestId('section-notes')).toHaveAttribute('aria-expanded', 'true');
-  await expect(dialog.getByTestId('section-more')).toHaveAttribute('aria-expanded', 'true');
-  await expect(dialog.getByTestId('section-description')).toHaveAttribute('aria-expanded', 'true');
-  await expect(dialog.getByTestId('waypoint-notes')).toHaveText('A long working aside.');
+  // The type select saves at once.
+  await dialog.getByTestId('card-type').selectOption('Risk');
+  await expect.poll(async () => {
+    const { waypoints } = await (await request.get('/api/data')).json();
+    const w = waypoints.find((x: { id: string }) => x.id === id);
+    return w && { type: w.type, notes: w.notes };
+  }).toEqual({ type: 'Risk', notes: 'A long working aside.' });
 
   // Delete: the waypoint goes, the card with it, Undo is offered.
   await dialog.getByRole('button', { name: 'Delete', exact: true }).click();

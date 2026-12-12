@@ -1,4 +1,3 @@
-import { requireEditPasscode } from '@/app/lib/edit-passcode';
 import { updateMap } from '@/app/lib/map-store';
 import { MAP_DIAGRAM_ID, type Diagram } from '@/app/lib/types';
 
@@ -7,8 +6,6 @@ export async function PUT(
   request: Request,
   { params }: { params: Promise<{ id: string }> },
 ) {
-  const denied = requireEditPasscode(request);
-  if (denied) return denied;
   const { id } = await params;
   try {
     const body = (await request.json()) as Partial<Diagram>;
@@ -33,11 +30,9 @@ export async function PUT(
  * every appearance on it goes (Dec 11): those waypoints stay at home.
  */
 export async function DELETE(
-  request: Request,
+  _request: Request,
   { params }: { params: Promise<{ id: string }> },
 ) {
-  const denied = requireEditPasscode(request);
-  if (denied) return denied;
   const { id } = await params;
   try {
     if (id === MAP_DIAGRAM_ID) {

@@ -1,4 +1,3 @@
-import { requireEditPasscode } from '@/app/lib/edit-passcode';
 import { updateMap } from '@/app/lib/map-store';
 import { positionOf } from '@/app/lib/db-mappers';
 import { MAP_DIAGRAM_ID, type Appearance } from '@/app/lib/types';
@@ -10,8 +9,6 @@ import { MAP_DIAGRAM_ID, type Appearance } from '@/app/lib/types';
  * or a diagram it already appears on.
  */
 export async function POST(request: Request) {
-  const denied = requireEditPasscode(request);
-  if (denied) return denied;
   try {
     const body = (await request.json()) as Partial<Appearance>;
     const position = positionOf(body.position);

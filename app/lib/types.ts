@@ -38,8 +38,6 @@ export const WAYPOINT_TYPES: WaypointType[] = [
   'Group',
 ];
 
-export type FilterState = Record<WaypointType, boolean>;
-
 /** The id of the diagram every site has: the one map everything was on before Dec 10. */
 export const MAP_DIAGRAM_ID = 'd-map';
 

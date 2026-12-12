@@ -4,15 +4,14 @@ How a tour is read and stepped (the dialog, docent narratives, the camera), the 
 
 - Tours with Next/Prev navigation and tour focus mode 
 - Edge dimming fixed — both endpoints must be outside the active tour for an edge/label to dim ✅
-- tours/ folder established for markdown tour exports ✅
-- Docent mode — per-step narrative on tour stops, displayed in amber bar below tour bar ✅
-- Markdown view for tours (toggle from tour bar) + dated snapshot export to tours/ folder (well manually) ✅
-- VS Code links in markdown view — filePath should render as a clickable vscode://file/... link in TourMarkdownView, matching the behaviour in the detail panel ✅
-- Alphabetical ordering in tour waypoint picker — make it easier to find waypoints when adding stops to a tour ✅
-- Playwright test for docent mode amber bar ✅
+- **tours/ folder established for markdown tour exports** — Removed Dec 11 (`minimal-only`); restore from 1c3da9e.
+- **Docent mode** — Removed Dec 11 (`minimal-only`); restore from 1c3da9e.
+- **Markdown view for tours** — Removed Dec 11 (`minimal-only`); restore from 1c3da9e.
+- **VS Code links in markdown view** — Removed Dec 11 (`minimal-only`); restore from 1c3da9e.
+- **Alphabetical ordering in tour waypoint picker** — Removed Dec 11 (`minimal-only`); restore from 1c3da9e.
+- **Playwright test for docent mode amber bar** — Removed Dec 11 (`minimal-only`); restore from 1c3da9e.
 - End-to-end docent feature tour ("Building Docent Mode — From Need to Test") ✅
-- Graph view is now the default (not markdown); persists across tour 
-  switches, resets to graph view when returning to full map ✅
+- **Graph view is now the default** — Removed Dec 11 (`minimal-only`); restore from 1c3da9e.
 - Tour zoom/fit — selecting a tour zooms/pans to fit just that tour's 
   nodes near the top of the screen; returning to full map re-fits to show 
   everything (fixed a min-zoom clamping bug that was clipping nodes) ✅
@@ -37,29 +36,10 @@ How a tour is read and stepped (the dialog, docent narratives, the camera), the 
   title row stays, below it, during a tour. Since Dec 9 it is one line, 
   the name and an eye icon that opens the description in a dialog; see 
   "The whole tour stays in frame".)
-- "Next up" narrative (renamed from "Where to next") moved into TourBar as 
-  a second row, graph-view only ✅
-- Markdown view field labels added: "What this is:", "Notes:", "Tour 
-  Description:", "Where to next:"/"Next up:"  ✅
-  - Stop numbers and waypoint type badges added to markdown view/export — 
-  the Edit Tour view now shows each stop's position number (updates live 
-  on reorder), and TourMarkdownView/tour-markdown.ts now render each 
-  stop's waypoint type alongside label/description, matching what the 
-  graph's detail panel already showed ✅
-  - Export full map — new "Export full map" button (top-right, full map view 
-  only) exports all waypoints as markdown, grouped by type and alphabetical 
-  within each group, with waypoint IDs for reference. No narratives or 
-  stop numbers, since full map isn't a sequence. Existing tour export 
-  button relabeled "Export tour" for clarity. Reuses/extends 
-  tour-markdown.ts rather than duplicating export logic. Could serve as a 
-  manual backup alongside /api/data, though not yet relied on for that. ✅
-   Tour Controls panel (Phase 1 & 2, Session 14) — new right-hand panel, 
-  active only in tour mode (hidden in full map and markdown view), 
-  collapsible independently from the waypoint panel. Prev/Next buttons, 
-  step indicator, and next-stop commentary moved out of TourBar into this 
-  panel. Tour selector, filter, New Tour, Edit tour, Export buttons remain 
-  in TourBar. Exit-tour still via Escape or selecting a new tour from the 
-  dropdown — no dedicated exit button added. ✅
+- **"Next up" narrative** — Removed Dec 11 (`minimal-only`); restore from 1c3da9e.
+- **Markdown view field labels added** — Removed Dec 11 (`minimal-only`); restore from 1c3da9e.
+  - **Stop numbers and waypoint type badges added to markdown view/export** — Removed Dec 11 (`minimal-only`); restore from 1c3da9e.
+  - **Export full map** — Removed Dec 11 (`minimal-only`); restore from 1c3da9e.
   - Tour Controls panel completed (Session 14) — linked artifact block added 
   (matches Waypoint panel behavior); description truncates to ~10 lines 
   with "More" (only shown when content actually overflows), notes shown 
@@ -74,21 +54,13 @@ How a tour is read and stepped (the dialog, docent narratives, the camera), the 
   node) rather than desyncing Tour Controls. A "Resume tour" button in the 
   Waypoint panel returns to the exact stop left off. Exit tour still fully 
   ends the tour during suspension. ✅
-- Markdown view next-stop commentary recolored red → amber, matching 
-  graph view. ✅
+- **Markdown view next-stop commentary recolored** — Removed Dec 11 (`minimal-only`); restore from 1c3da9e.
 - Tour Controls text one more size larger (Nov 3), for projecting and 
   the demo video: every size in the panel stepped up together (stop 
   title text-lg, body and buttons text-base, small print text-sm), 
   after the Oct 21 step. Panel width unchanged; the Prev/Next/Exit row 
   still fits on one line ✅
-- Tour editor shows where each bridge leads (Nov 5; TourBar.tsx). Each 
-  stop's narrative box is headed "→ to stop N+1: <label>" (the last 
-  stop's reads "Closing words (optional)") and updates on reorder; a 
-  "Show description" toggle on each stop shows the waypoint's 
-  description, read-only, while you write. Each stop has its type's 
-  colour as a chip and a left border; markdown view shows the same 
-  chip (exports stay plain text). Narrative data is unchanged. Covered 
-  by a Playwright test ✅
+- **Tour editor shows where each bridge leads** — Removed Dec 11 (`minimal-only`); restore from 1c3da9e.
 - **The whole tour stays in frame; emphasis moves** (Dec 9; 
   `WaypointGraph.tsx`, `CognitiveToursApp.tsx`). Until now the camera 
   followed the stop (Oct 20) and the Dec 7 bubble put it a fifth above 
@@ -307,16 +279,7 @@ How a tour is read and stepped (the dialog, docent narratives, the camera), the 
   updated; tests that reach Edit, Delete or a file link open **More** 
   first (`tests/undo.spec.ts` still needs that one line) ✅
 
-- **Edit tour asks before losing work** (Dec 7; `TourBar.tsx`). 
-  **Delete tour** asks first ("Delete the tour "X" and its N stop 
-  narratives? This can't be undone.", Keep tour / Delete), since a 
-  tour delete can't be undone. **Cancel or Escape** with unsaved 
-  changes (name, description, author, stops, order or narratives) asks 
-  "Discard your changes?" (Keep editing / Discard); with no changes it 
-  closes at once. Escape on the question means keep editing, and never 
-  leaves an active tour. Asked for so students on the shared team sites 
-  can't lose a tour with one click; split out of the Worklist's 
-  `edit-tour-experience`. Covered by `tests/basic.spec.ts` ✅
+- **Edit tour asks before losing work** — Removed Dec 11 (`minimal-only`); restore from 1c3da9e.
 
 - **The current stop speaks in a speech bubble on the map, and one 
   panel says what it is** (Dec 7; `StopBubble` in `WaypointGraph.tsx`, 

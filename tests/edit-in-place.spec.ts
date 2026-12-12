@@ -1,12 +1,9 @@
 import { test, expect, type APIRequestContext } from '@playwright/test';
-import { START_HERE_SEEN_KEY } from '../app/components/StartHere';
 import { keepPositions } from './keep-positions';
+import { pickTour, expectTourActive } from './tours-menu';
+import { zoomTo } from './zoom-to';
 
 keepPositions(test);
-
-test.beforeEach(async ({ page }) => {
-  await page.addInitScript(key => localStorage.setItem(key, '1'), START_HERE_SEEN_KEY);
-});
 
 const created: string[] = [];
 const tours: string[] = [];
@@ -16,7 +13,7 @@ test.afterEach(async ({ request }) => {
   for (const id of created.splice(0)) await request.delete(`/api/waypoints/${id}`);
 });
 
-async function addWaypoint(request: APIRequestContext, fields: { description?: string; notes?: string }) {
+async function addWaypoint(request: APIRequestContext, fields: { description?: string; notes?: string; filePath?: string }) {
   const id = `w-inplace-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
   const label = `In Place ${id.slice(-6)}`;
   const res = await request.post('/api/waypoints', {
@@ -27,23 +24,9 @@ async function addWaypoint(request: APIRequestContext, fields: { description?: s
   return { id, label };
 }
 
-/** Wait until the camera has stopped moving (a click during a pan reads as a drag). */
-async function mapSettled(page: import('@playwright/test').Page) {
-  const style = () => page.locator('.react-flow__viewport').getAttribute('style');
-  let last = await style();
-  for (let i = 0; i < 20; i++) {
-    await page.waitForTimeout(150);
-    const now = await style();
-    if (now === last) return;
-    last = now;
-  }
-}
-
-/** Bring the waypoint into view with the search box, then click it: its dialog opens. */
+/** Zoom in on the waypoint, then click it: its dialog opens. */
 async function show(page: import('@playwright/test').Page, label: string) {
-  await page.getByPlaceholder('Search…').fill(label);
-  await expect(page.locator('[data-current-match="true"]')).toContainText(label);
-  await mapSettled(page);
+  await zoomTo(page, label);
   await page.locator('.react-flow__node', { hasText: label }).first().click();
   const panel = page.getByTestId('waypoint-dialog');
   await expect(panel.getByRole('heading', { name: label })).toBeVisible();
@@ -122,27 +105,28 @@ test('the title box wraps and grows; a newline becomes a space', async ({ page, 
   }).toBe('a b');
 });
 
-test('Escape cancels an edit; Ctrl-Enter saves notes; an empty waypoint offers Add', async ({ page, request }) => {
-  const { id, label } = await addWaypoint(request, { description: 'Kept.' });
+test('Escape cancels an edit; Ctrl-Enter saves; notes and a file path in the data are kept, never shown', async ({ page, request }) => {
+  const { id, label } = await addWaypoint(request, { description: 'Kept.', notes: 'A note.', filePath: 'src/a.ts' });
   await page.goto('/');
   const panel = await show(page, label);
+  // Neither is on the card (Dec 11, minimal-only).
+  await expect(panel).not.toContainText('A note.');
+  await expect(panel).not.toContainText('src/a.ts');
 
   await panel.getByTestId('waypoint-description').click();
   await panel.getByRole('textbox', { name: 'Description' }).fill('Not kept');
   await page.keyboard.press('Escape');
   await expect(panel.getByTestId('waypoint-description')).toHaveText('Kept.');
 
-  // Notes is an expander, closed until opened.
-  await expect(panel.getByTestId('waypoint-notes')).toHaveCount(0);
-  await panel.getByTestId('section-notes').click();
-  await panel.getByRole('button', { name: '+ Add notes' }).click();
-  await panel.getByRole('textbox', { name: 'Notes' }).fill('A note.');
+  await panel.getByTestId('waypoint-description').click();
+  await panel.getByRole('textbox', { name: 'Description' }).fill('Saved with Ctrl-Enter.');
   await page.keyboard.press('Control+Enter');
-  await expect(panel.getByTestId('waypoint-notes')).toBeVisible();
+  await expect(panel.getByTestId('waypoint-description')).toHaveText('Saved with Ctrl-Enter.');
   await expect.poll(async () => {
     const { waypoints } = await (await request.get('/api/data')).json();
-    return waypoints.find((w: { id: string }) => w.id === id)?.notes;
-  }).toBe('A note.');
+    const w = waypoints.find((x: { id: string }) => x.id === id);
+    return w && { description: w.description, notes: w.notes, filePath: w.filePath };
+  }).toEqual({ description: 'Saved with Ctrl-Enter.', notes: 'A note.', filePath: 'src/a.ts' });
 });
 
 test('leaving a stop with unsaved words asks; Keep editing stays, Escape never leaves the tour', async ({ page, request }) => {
@@ -156,7 +140,7 @@ test('leaving a stop with unsaved words asks; Keep editing stays, Escape never l
   tours.push(tourId);
 
   await page.goto('/');
-  await page.getByLabel('Tour:').selectOption({ label: tourName });
+  await pickTour(page, tourName);
   await page.locator('[data-start-stop="true"]').click();
   const panel = page.getByTestId('waypoint-dialog');
   await expect(panel.getByTestId('dialog-stop-count')).toHaveText('Stop 1 of 2');
@@ -174,7 +158,7 @@ test('leaving a stop with unsaved words asks; Keep editing stays, Escape never l
   await panel.getByRole('textbox', { name: 'Description' }).press('Escape');
   await expect(panel.getByTestId('waypoint-description')).toHaveText('First stop.');
   await expect(panel).toBeVisible();
-  await expect(page.getByLabel('Tour:')).not.toHaveValue('');
+  await expectTourActive(page, tourName);
 
   // Closing the dialog with unsaved words asks too; Keep editing keeps it open.
   await panel.getByTestId('waypoint-description').click();

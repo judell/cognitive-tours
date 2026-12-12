@@ -33,7 +33,7 @@
 - [From Technical Debt to Cognitive and Intent Debt](https://queue.acm.org/doi/10.1145/3807966) (Storey, ACM Queue, 2026), the research foundation.
 - [*Cognitive Tours: Making Understanding a Deliverable in AI-Assisted Development*](https://arxiv.org/abs/2611.08456) (arXiv, 2026), a longer version of the ICSE 2027 demo paper, which is under review.
 - [An early demo video](https://www.youtube.com/watch?v=I2S5Ee3bzi8) (4 min, Oct 23, 2026); newer walkthroughs coming soon.
-- **Earlier work, 20 years ago:** [*Shared waypoints and social tagging to support collaboration in software development*](https://doi.org/10.1145/1180875.1180906) (Storey, Cheng, Bull and Rigby, CSCW 2006), which introduced waypoints in TagSEA, and [*Presentations by programmers for programmers*](https://doi.org/10.1109/ICSE.2007.67) (Cheng, Desmond and Storey, ICSE 2007), which introduced tours of code ([PDF](docs/papers/tours-2006.pdf)).
+- **Earlier work, 20 years ago:** [*Shared waypoints and social tagging to support collaboration in software development*](https://doi.org/10.1145/1180875.1180906) (Storey, Cheng, Bull and Rigby, CSCW 2006), which introduced waypoints in TagSEA, and [*Presentations by programmers for programmers*](https://doi.org/10.1109/ICSE.2007.67) (Cheng, Desmond and Storey, ICSE 2007), which introduced tours of code.
 
 ---
 
@@ -44,23 +44,20 @@ waypoint is a meaningful place in your project: a user need, a design
 decision, a risk, a key component, a test, or an open question. You then 
 connect waypoints into guided tours that tell the story of your codebase.
 
-Upstream's app is self-documenting: the waypoints and tours on its live 
-demo describe Cognitive Tours itself.
+A map is a tree of **diagrams**: a waypoint can be a door that opens the
+diagram below it, a breadcrumb leads back up, and a waypoint can appear on
+more than one diagram. Click a waypoint and its **card** opens: the card is
+the editor (type, title, a Markdown description, which diagram it opens).
+Links carry a label, end symbols and a line style.
 
-Tours support **docent mode** — per-step narrative written by the tour author 
-that guides the reader between waypoints, like a museum audio guide. Tours can 
-also be toggled to a **markdown view** and exported as dated snapshots to the 
-`tours/` folder. The graph panel has a **search/filter bar** to find nodes 
-quickly as the map grows.
+A **tour** is an ordered path through waypoints, across diagrams if need
+be. The app opens on the first tour; stop 1 glows, and Prev and Next on the
+card step through it. Stops are added and removed from the card.
 
-New waypoints, whether a skill added them, a teammate did, or you just made 
-one, wear a **red halo** until you click into their description, so nothing 
-slips in unnoticed; the filter panel's **New to you only** shows just those. 
-Come back to the tab after running a skill and the map **reloads by itself**, 
-so what it added appears, with its halo. 
-When something new lands on top of others, the map **makes room** by nudging 
-only the waypoints in the way, so the layout you know stays put. Deleting a 
-waypoint or a link can be **undone** (Undo, or Ctrl/⌘-Z).
+Come back to the tab after a `git pull` and the map **reloads by itself**.
+A waypoint you add makes room by nudging only the waypoints in its way, so
+the layout you know stays put. Deleting a waypoint or a link can be
+**undone** (Undo, or Ctrl/⌘-Z).
 
 ---
 
@@ -105,7 +102,7 @@ else's, pull and reload.
 ## Architecture
 
 - **Next.js 16 + TypeScript + Tailwind + React Flow**
-- **Three-panel layout:** graph (left), waypoint detail (right), tour bar (top)
+- **One map:** the diagram fills the window; a card over its corner shows the selected waypoint or link
 - **Persistence:** JSON files in `maps/<name>/`, read and written by the API routes (`app/lib/map-store.ts`)
 - **State:** single root component `CognitiveToursApp.tsx` owns all app state
 
@@ -128,12 +125,9 @@ implementation via Claude Code. If you are contributing as a developer,
 start Claude Code from the repo root and it will read CLAUDE.md 
 automatically.
 
-**Note for collaborators:** Before making significant changes, visit 
-/api/data and save the JSON as a backup. Deleting a waypoint or a link can 
-be undone; nothing else can.
-
-The constitution (8 principles) lives at `.specify/memory/constitution.md`. 
-Read it before adding any feature.
+**Note for collaborators:** the map is in git, so `git diff maps/` shows
+every edit and `git checkout maps/` undoes it. In the app, deleting a
+waypoint or a link can be undone; nothing else can.
 
 ## License
 

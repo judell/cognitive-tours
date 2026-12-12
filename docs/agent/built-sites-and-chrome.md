@@ -5,14 +5,14 @@ The stack and deployment, the header, per-site settings (open on tour, minimal m
 - Next.js 16 + TypeScript + Tailwind + React Flow (@xyflow/react 12)
 - SQLite + Prisma persistence — data survives page refresh
 - 30+ seeded waypoints and 4 tours (self-documenting — the app documents itself)
-- Spec Kit installed with constitution at .specify/memory/constitution.md
+- Spec Kit installed with constitution at .specify/memory/constitution.md (Spec Kit deleted Dec 11, `minimal-only`; restore from 1c3da9e)
 - Deployed to Vercel with Turso persistent SQLite (survives deploys, shared across users) ✅
 - Root component renamed CognitiveToursApp, repo renamed to cognitive-tours ✅
 - Page title fixed (was showing default "Create Next App") ✅
 - Git repository reconnected in Vercel project settings — see Known Issues ✅
 - README written and reflects current project state ✅
 - Constitution updated to Cognitive Tours (v1.3.0) ✅  
-- ADR 003 (Use Turso) written at docs/adr/003-use-turso.md ✅
+- ADR 003 (Use Turso) written at docs/adr/003-use-turso.md ✅ (ADRs 002–008 deleted Dec 11, `minimal-only`; restore from 1c3da9e)
 - Playwright test isolation fixed (June 30) — Root cause was db.ts and prisma.config.ts both defaulting to Turso whenever TURSO_DATABASE_URL was present in the environment, regardless of NODE_ENV, meaning local dev and test runs were silently writing to production. Fixed both files to key off NODE_ENV === 'production' explicitly. Added .env.test and a Playwright webServer config pointing to an isolated prisma/test.db. Added afterEach teardown hooks so tests clean up what they create. Confirmed across multiple runs: test.db stays stable in size, dev.db and Turso are both untouched by test runs. ✅ 
 - UI polish pass (Sessions 11-12) — app title/tagline added above tour bar; 
   tour control bar contrast improved; markdown/graph view toggle relabeled 
@@ -20,11 +20,8 @@ The stack and deployment, the header, per-site settings (open on tour, minimal m
   content added; modal scrolling fixed (tour edit + waypoint edit); 
   markdown view active-stop highlighting and Prev/Next scroll-to-heading; 
   escape key exits tour (yields to modal/input focus first) ✅
-- "+ New Tour" ungrouped from the tour dropdown; toolbar button order 
-  tidied (Edit tour → New Tour → Markdown View, Export moved far right) ✅
-- Bigger/bolder app title and tagline on black header ✅ (Since Dec 9 the 
-  header and tour bar are one row: the title is text-lg, the tagline 
-  text-sm beside it; see "One row above the map".)
+- **"+ New Tour" ungrouped from the tour dropdown** — Removed Dec 11 (`minimal-only`); restore from 1c3da9e.
+- **Bigger/bolder app title and tagline on black header** — Removed Dec 11 (`minimal-only`); restore from 1c3da9e.
   - Seed-from-backup script (scripts/seed-from-backup.ts) — refreshes 
   dev.db from a production /api/data backup JSON, clearing and replacing 
   existing local waypoints/edges/tours rather than appending. Guarded the 
@@ -32,15 +29,7 @@ The stack and deployment, the header, per-site settings (open on tour, minimal m
   targets test.db or Turso. Run manually, periodically, not part of the 
   automated test flow. ✅
   - SETUP.md written — instructions for cloning to a separate repo and running an independent instance against your own database/project, so a collaborator can explore freely without touching production ✅
-- TourBar scope reduced (Session 14) — now handles only tour 
-  selector/switcher, + New Tour, waypoint-type Filter, Edit tour, 
-  Markdown/Graph toggle, and Export buttons, plus the tour editor popup. 
-  (Since Dec 9 it renders just those controls, as pills inside the 
-  header's one row; see "One row above the map".) 
-  Navigation (Prev/Next, step count) and the docent narrative bar moved 
-  out into the Tour Controls panel earlier this session; the "select a 
-  tour" prompt moved into the Waypoint panel. Waypoint renamed from "TourBar 
-  — tour navigation" to "TourBar" to reflect this. ✅
+- **TourBar scope reduced** — Removed Dec 11 (`minimal-only`); restore from 1c3da9e.
 - No blank page on an unfamiliar repo (Nov 5): a `/first-tours` skill 
   (now `plugins/cognitive-tours/skills/first-tours/SKILL.md`) reads the local checkout and 
   adds a **starting map** to the site: about 12–15 waypoints with 
@@ -83,7 +72,7 @@ The stack and deployment, the header, per-site settings (open on tour, minimal m
   line, only into a `CLAUDE.local.md` that git ignores. This repo's 
   line is in `CLAUDE.local.md`. The edge vocabulary is written into the 
   skills instead of read from this file. Docs: README "Skills for 
-  Claude Code" and `docs/GETTING-STARTED.md` §3 ✅ (Removed from this fork on Dec 11, `strip-plugin-skills`.)
+  Claude Code" and upstream's `docs/GETTING-STARTED.md` §3 ✅ (Removed from this fork on Dec 11, `strip-plugin-skills`; the guide itself was deleted the same day, `minimal-only`.)
 - **A "Claude Code skills" button on every site** (Nov 5; 
   `app/components/ClaudeCodePanel.tsx`), pinned right in the header 
   opposite the Project pill. It opens a panel with the plugin's install 
@@ -93,65 +82,10 @@ The stack and deployment, the header, per-site settings (open on tour, minimal m
   marked "meant for an empty map" when the map isn't. Escape closes it 
   without leaving an active tour. The empty-map card shares its Copy 
   control (`CopyCommand`). Covered by Playwright tests ✅ (Removed from this fork on Dec 11, `strip-plugin-skills`.)
-- **Visitor counts on every site** (Nov 7): Vercel Web Analytics 
-  (`@vercel/analytics` pinned at 2.0.1, `<Analytics />` in 
-  `app/layout.tsx`). A site counts only once its Vercel project's 
-  **Analytics** tab is **Enabled**, and only from that day; the numbers 
-  (visitors, page views, referrers, countries) are on that tab. 
-  Cookieless, no IP addresses or personal data kept. Added so the user can 
-  see how many people try the demo. The user's decision (Nov 7): it's on 
-  all sites, and visits to student and team sites are not used as 
-  research data ✅
-- **A "Start here" walkthrough on every site** (Nov 7; 
-  `app/components/StartHere.tsx`), after floorplan's one-minute intro. 
-  Four steps on a map with tours (the map; the tour selector; Tour 
-  Controls, for which it starts the first tour and leaves it running; 
-  making your own), two on an empty map. Each step rings its target 
-  (found by `data-start-here="map" | "tour-controls" | "skills"` or 
-  `#tour-select`) and dims the rest. It opens on a browser's first 
-  visit to a site (localStorage `cognitive-tours:start-here-seen`) and 
-  replays from the **Start here** header button; Skip, Done or Escape 
-  closes it, and Escape never leaves an active tour (capture phase, as 
-  the skills panel). The header's right-hand button group must not use 
-  a CSS transform: it would position both fixed overlays relative to 
-  it. `tests/basic.spec.ts` marks it seen before every test; 
-  `tests/start-here.spec.ts` covers it ✅
+- **Visitor counts on every site** — Removed Dec 11 (`minimal-only`); restore from 1c3da9e.
+- **A "Start here" walkthrough on every site** — Removed Dec 11 (`minimal-only`); restore from 1c3da9e.
 
----
-
-- **One row above the map** (Dec 9; `CognitiveToursApp.tsx`, 
-  `TourBar.tsx`). The black header (a 4xl title, the tagline under it, 
-  Intro and Claude Code skills at the right) and the tour bar below it 
-  took about 160 px before the map began; Jon, Dec 9: "conserve as much 
-  screen real estate as possible for the map... collapse that into a 
-  single row." Now one black row, about 37 px tall at 1280 px wide, holds 
-  everything in reading order: **Cognitive Tours** (bold, text-lg), the 
-  tagline **Understanding as a Deliverable** (grey, text-sm; shown from 
-  1280 px up, and it takes only the room the controls leave, truncating 
-  rather than pushing a control onto a second line), the Project pill 
-  and site notice when set (the notice truncates with a title tooltip), 
-  then the tour bar's controls restyled as the header's outlined 
-  white-on-black pills: **Tour:** selector (a dark select, white text, 
-  green border during a tour, capped at 192 px so a long tour name can't 
-  widen the row), **+ New Tour**, **Filter** (its count kept), in a tour 
-  **Edit tour**, **Markdown View / Graph View**, **Exit tour** (red 
-  pill), then **Export full map ↓** or **Export tour ↓**, **Download 
-  backup ↓** (full map only, as before), **Intro** and **Claude Code 
-  skills**. **It wraps like words in a sentence** (Jon, on the first 
-  attempt, which pushed a right-hand group onto its own line: "The row of 
-  elements should behave like a sequence of words in a sentence... Not 
-  break awkwardly"): one `flex-wrap` flow with a small gap, no groups and 
-  no `margin-left: auto`, so each pill wraps on its own where the line 
-  runs out and the next line starts at the left; at 800 px wide the row 
-  is two lines (about 67 px) and nothing is hidden. The tour title row 
-  above the graph is unchanged (content, not chrome). `TourBar.tsx` now 
-  renders only the controls, as a fragment the header row contains, and 
-  takes the header's Intro and skills buttons as `children`, rendered 
-  last; the row has no CSS transform (both open fixed-position panels). 
-  Button names, `#tour-select`, the `data-start-here` targets, the filter 
-  panel (still pops below its button, white) and its click-away, the 
-  tour editor popup, Escape rules and every handler are unchanged. 
-  Covered by `tests/basic.spec.ts` ("one-row header") ✅
+- **One row above the map** — Removed Dec 11 (`minimal-only`); restore from 1c3da9e.
 
 - **A site can open on a tour** (Dec 10; `app/lib/project.ts`, 
   `CognitiveToursApp.tsx`). The app launches on the full map with no 
@@ -217,15 +151,7 @@ The stack and deployment, the header, per-site settings (open on tour, minimal m
   example it would have caught. Listed in the Claude Code skills panel 
   (covered by `tests/basic.spec.ts`) ✅ (Removed from this fork on Dec 11, `strip-plugin-skills`.)
 
-- **"Start here" is now "Intro"** (Dec 7; `StartHere.tsx`). The header 
-  button that replays the first-visit walkthrough, and the card's title 
-  ("Intro · 1 of 4") and label, say **Intro**: "Start here" read as the 
-  start of the app, not an introduction (the owner). Nothing outside the 
-  repo named it (checked the papers in `docs/papers/`). The component, 
-  `data-start-here` targets and the localStorage key 
-  (`cognitive-tours:start-here-seen`) keep their names, so nobody who 
-  dismissed it sees it again; older entries in this file still say 
-  "Start here". Covered by `tests/start-here.spec.ts` ✅
+- **"Start here" is now "Intro"** — Removed Dec 11 (`minimal-only`); restore from 1c3da9e.
 
 - **A minimal map: the first stop glows, and a setting strips the 
   chrome** (Dec 10; `minimal-map` Parts B and C; `WaypointGraph.tsx`, 
@@ -401,3 +327,35 @@ The stack and deployment, the header, per-site settings (open on tour, minimal m
   and `NEXT_PUBLIC_OPEN_ON_TOUR` so a local `.env` can't change the 
   app under test; `snapshot-positions.ts` reads the fixture. Prisma 
   stays installed, unused, until `remove-prisma`.
+
+- **One mode: the minimal map is the app** (Dec 11, `minimal-only`; 
+  every file under `app/`). Jon: "Everything that can go should go. We 
+  can bring things back on demand as needed." The `NEXT_PUBLIC_MINIMAL_MAP` 
+  and `NEXT_PUBLIC_OPEN_ON_TOUR` settings are gone and their minimal 
+  branches are the only code: the header row is the title alone (plus 
+  "View-only presentation" in the Pages build); the app opens on the 
+  first tour of the diagram it lands on (`pickOpeningTourId`, 
+  `app/lib/project.ts`); the card is the editor with its buttons 
+  top-level; closing the card refits the diagram. **Deleted:** the tour 
+  bar (selector, + New Tour, Filter, Edit tour and its editor, the 
+  markdown view, the exports and Download backup), the Intro, the canvas 
+  search box and + Add Waypoint, the type filter with its layer presets 
+  and "New to you only", the red "new" halos and the glow on what you 
+  just made (`app/lib/seen.ts`; make-room now runs only for what you 
+  create), the tour-description eye, the Notes field and every file link 
+  (copy, VS Code, View on GitHub, the per-browser repo URL and code 
+  folder), the edit form's Edit mode (the form only creates), the edit 
+  passcode, Vercel Analytics, the per-site settings (`PROJECT_NAME`, 
+  `REPO_URL`, `SITE_NOTICE`, `SITE_COLOR`, `CANVAS_COLOR`, 
+  `START_HERE_TOUR`) and the self-documentation seed (`mock-data.ts`, 
+  `SEED_ON_EMPTY`: an empty map folder gets only `d-map`). **Kept in the 
+  data:** a waypoint's `notes` and `filePath` stay in `maps/<name>/*.json` 
+  (a PUT leaves fields it isn't sent; Undo's re-POST carries them back), 
+  unseen. A stop's narrative stays in its tour but, as on the minimal map 
+  since Dec 10, is not shown. The tab-return refresh stays: it is how a 
+  teammate's `git pull` shows up. Tests: `start-here` and `new-halo` 
+  deleted, `basic.spec.ts` lost its search, filter, passcode, repo-link, 
+  markdown, export and tour-editor tests, and the rest pick tours from 
+  the Tours menu (`tests/tours-menu.ts`) and zoom to a waypoint with the 
+  mouse wheel instead of the search box (`tests/zoom-to.ts`). Restore 
+  any of it from 1c3da9e ✅

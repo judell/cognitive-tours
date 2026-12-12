@@ -2,7 +2,7 @@
 Last updated: December 11 2026
 
 # CLAUDE.md — The Cognitive Bridge
-> This file is the cognitive layer — the bridge between intent (Spec Kit), 
+> This file is the cognitive layer — the bridge between intent,
 > understanding (waypoints and tours), and code.
 
 <!-- COGNITIVE LAYER START -->
@@ -10,7 +10,6 @@ Last updated: December 11 2026
 # Cognitive Tours — Project State for AI Agents
 
 > Read this before touching any code or making any suggestions.
-> This is the cognitive layer — the bridge between intent (Spec Kit) and code.
 
 ---
 
@@ -22,18 +21,14 @@ and is no longer one: Jon left GitHub's fork network and dropped the
 `upstream` remote. It may never merge back. Its direction is git as the
 shared store for maps, a static viewer on GitHub Pages, and the fewest
 moving parts: issues #1 (umbrella), #2 (tree of diagrams, editing through
-the Contents API) and #3 (the map as a file). Much below was written
-upstream; where it describes upstream's deployment (Turso, Vercel, the
-team sites), it is marked as inherited.
+the Contents API) and #3 (the map as a file).
 
 **Cognitive Tours** is a software comprehension tool where developers create
 waypoints and guided tours to navigate intent, decisions, and code together.
 The core thesis: understanding cannot be outsourced or automated. Tours you
 create yourself repair your own cognitive debt. AI is a scaffold, not a substitute.
 
-**Domains:** cognitive.tours | cognitivetours.dev
 **GitHub:** judell/cognitive-tours (upstream, credited: margaretstorey/cognitive-tours)
-**Research foundation:** Triple Debt Model paper, ACM Queue: https://queue.acm.org/doi/10.1145/3807966 (preprint arXiv:2603.22106)
 
 ---
 
@@ -142,17 +137,17 @@ a convention, not enforced, and existing links have none):
   analogous to ADRs) may warrant their own type. See Open Question waypoint 
   added June 29. Reference: Team Topologies post by Vanessa Formicola. May not do this.
 
-**Note from tour review (June 16):** not every true relationship needs a graph edge. Some relationships are better expressed in a waypoint's own description/notes than as a separate edge — especially when an edge would point backward through an otherwise linear tour sequence and create a confusing visual knot. Edges are for the map; not every map fact needs to become a tour beat.
+**Note from tour review (June 16):** not every true relationship needs a graph edge. Some relationships are better expressed in a waypoint's own description than as a separate edge — especially when an edge would point backward through an otherwise linear tour sequence and create a confusing visual knot. Edges are for the map; not every map fact needs to become a tour beat.
 
 **Note on dual-layer types (Session 13 July 7):** ADR and Test both legitimately 
 belong to more than one Triple Debt layer (Intent and Technical). This 
 isn't an inconsistency, it reflects that these two types sit at the seam 
-between why something was built and how it was built. See Layer filter 
-presets in "What is built and working" for the concrete implementation.
+between why something was built and how it was built. (Upstream's Layer
+filter presets put them in both; the type filter went Dec 11, `minimal-only`.)
 
 ---
 
-## Key decisions made (not in Spec Kit)
+## Key decisions
 
 - **Not a code analysis tool** — manual curation is intentional. The act of
   creating waypoints and tours IS the cognitive debt repair.
@@ -170,103 +165,31 @@ presets in "What is built and working" for the concrete implementation.
 - **Not a knowledge graph** — knowledge graphs are about information retrieval.
   Cognitive Tours is about understanding construction. The graph is a scaffold,
   not a deliverable.
-- **Web app, not VS Code extension** — tool-agnostic, shareable URL. VS Code
-  link is provided as a convenience but the tool doesn't require VS Code.
-- **One map, many people; no accounts yet** (*inherited from upstream*; here the direction is git as the shared store, issue #3) (Nov 2026, for the Startup
-  Studio teams; this replaces "Single user for now"). Each team shares
-  one site, and everyone on the team edits the same map: what a
-  teammate adds shows up when you come back to the tab. Still not
-  built: logins, several projects on one site, and any protection when
-  two people save at once (the last save wins, and saving **Edit tour**
-  replaces the whole stop list). Backups, Undo for deletes and an
-  optional per-site passcode are the safety net for now.
-- **Turso for cloud, SQLite locally** — *upstream's*; replaced here (Dec 11, ADR 010) by JSON files in the repo, with no database. This repo publishes only to GitHub Pages.
+- **Web app, not VS Code extension** — tool-agnostic, shareable URL.
 - **Layout adjustment, not auto-layout** (Nov 7): new waypoints get room 
   by pushing neighbours aside (`app/lib/make-room.ts`), never by 
   re-laying out the map, to preserve the user's mental map.
   **The one sanctioned auto-arrangement** (Dec 11, `app/lib/arrange.ts`): boxes linked to a diagram's frame are laid out under it (inputs left, outputs below, runs on right), only on a just-made diagram or when asked (the diagram menu's Arrange around frame, undoable); never on load or any other edit.
-- **Tours will move to their own tab** — the main graph is a map for exploration; tours are guided paths. These are different purposes and warrant separate views. Dimming non-tour nodes on the main graph is no longer the desired approach. Tours tab should use Dagre auto-layout (left-to-right or top-to-bottom) rather than manual positioning. But - a counterpoint is that "preserving the users' mental map" is also key... so not working on this for now!
-- **Waypoint content must be context-free.** A waypoint's description/notes should make sense regardless of which tour (or no tour) brought a reader to it. Tour-specific transition narrative ("now that you've seen X, let's look at Y") does not belong in waypoint notes — it contaminates the waypoint for every other entry point. For now, if a transition insight is worth keeping, prefer rephrasing it as a standalone true fact about the waypoint itself, or hold it in the tour's own description field as a stopgap. 
-- **Tours as markdown.** Using live-render for a tour's markdown versus archived snapshot and the markodwn view is toggled from the tour bar.
--  **Markdown view is read-focused, no waypoint selection.** Unlike graph 
-  view, clicking a stop in markdown view doesn't select the waypoint or 
-  populate the right panel. Left as-is for now (July 6) — could be added 
-  later if markdown view needs to support inspection/editing, not just 
-  reading.
-  - **"Bridge" vs "Next" terminology still unresolved** (open since Session 
-  11, resurfaced Session 14). Decide before touching more surfaces that 
-  reference next-stop commentary.
-
----
-
-## Constitution (8 principles — v1.3.0)
-
-I. Simplicity Over Complexity — YAGNI enforced
-II. Incremental Growth — one small verifiable step at a time
-III. Intent Before Implementation — spec before code
-IV. Clean Readable TypeScript — strict mode, no any
-V. Minimal Clear UI — every element earns its place
-VI. Waypoints and Tours are Universal — not just for code
-VII. Flexible Navigation — code, intent, or both
-VIII. Human and Agent Readable — every waypoint meaningful to humans AND agents
-
-Full constitution: .specify/memory/constitution.md
+- **Waypoint content must be context-free.** A waypoint's description should make sense regardless of which tour (or no tour) brought a reader to it. Tour-specific transition narrative ("now that you've seen X, let's look at Y") does not belong in a waypoint's description — it contaminates the waypoint for every other entry point. For now, if a transition insight is worth keeping, prefer rephrasing it as a standalone true fact about the waypoint itself, or hold it in the tour's own description field as a stopgap.
+- **One mode: the minimal map is the app** (Dec 11, `minimal-only`; Jon:
+  "Everything that can go should go. We can bring things back on demand").
+  No tour bar, markdown view, exports, Intro, search, type filter, halos,
+  file links, Notes, edit passcode, per-site settings or seeding; the app
+  opens on the first tour of the diagram it lands on. A waypoint's `notes`
+  and `filePath` stay in the map's JSON (a PUT leaves fields it isn't
+  sent), unseen. Restore any of it from 1c3da9e.
 
 ---
 
 ## Open problems
 
-- How to keep waypoints and tours in sync as the code evolves. Partly
-  addressed by the audit and suggest skills and the backups; the fixes
-  are still made by hand, on purpose.
+- How to keep waypoints and tours in sync as the code evolves. The map is
+  in git beside the code, so a diff shows both; the fixes are still made
+  by hand, on purpose.
 - How the cognitive layer (this document and the app's waypoints)
-  connects to the intent layer (Spec Kit) and the technical layer (code)
-  in a sustainable way. Partly addressed, but it still takes a lot of
-  manual work; the approach doesn't depend on Spec Kit or any one tool.
+  connects to the intent layer and the technical layer (code) in a
+  sustainable way.
 - See also the Open Question waypoints in the Cognitive Tours map.
-
----
-
-
-## Current technical state
-
-### What is NOT yet built
-- File content preview in detail panel
-- AI-guided waypoint creation
-- Export to JSON (a tour/map export format; `/api/data` is only a raw backup)
-- ~~Edge deletion via UI~~ — done Dec 9: Delete in the link panel (keyboard delete still unreliable on Mac)
-- ~~Edge detail/edit panel~~ — done Dec 9: About this link (see "Links can be edited" above)
-- Separate Tours tab with independent layout
-- Suggest mode for waypoints, waypoint description, tours, tour description and tour stop narration
-
-### Known issues
-- Edge deletion via keyboard doesn't work reliably on Mac
-- **Double-click means edit on a node but delete on an edge** (Nov 4) — 
-  **retired Dec 9.** Double-clicking an edge used to delete it at once, 
-  with no confirmation, so a double-click that missed a node by a few 
-  pixels could delete an edge (undoable since Nov 10). Now a click or 
-  double-click on a link opens **About this link** in the panel, and 
-  Delete lives there (see "Links can be edited" in What is built).
-- Some tour connections point at wrong nodes (e.g. FileType → CognitiveTourApp should point to the Waypoints feature node instead) — needs a pass to verify across all tours
-- **Vercel Git connection can silently disconnect** (*inherited from upstream; this repo doesn't deploy to Vercel*). If pushes stop triggering deploys (commits show on `origin/main` via `git log`, but nothing new appears in Vercel's Deployments tab), check Project Settings → Git in Vercel. It may show "Connect Git" instead of a connected repo. Fix: reconnect via "Adjust GitHub App Permissions" if the repo isn't listed, then "Connect."
-- **Undo for deletes only, and no multi-user conflict protection** — 
-  since Nov 10, deleting a waypoint or a link can be undone (Undo toast 
-  or Ctrl/⌘-Z, this page view only; since Dec 9 a batch delete from the 
-  selection bar too, as one entry), but edits, moves and tour deletes 
-  can't, nor (Dec 9) a link's reconnect, restyle, rename or Reverse 
-  (drag or click it back), and there is no locking. With multiple users, concurrent edits 
-  can overwrite each other silently. Back up /api/data before 
-  collaborative sessions.
-  - **Redeploy button doesn't always trigger a build** (*inherited from upstream, Vercel*). Manually clicking "Redeploy" from the Deployments list may not produce a new deployment. Try Redeploy from inside a specific deployment's detail page instead; if that also fails, a trivial no-op commit (even via GitHub's web editor) reliably forces a fresh build.
-
-### Small improvements (quality of life)
-
-- Docent narrative bar hard to see in graph view — contrast/visibility 
-  issue noted Session 13, needs investigation (color? size? overlap with 
-  graph elements?). Need to play around with this.
-  - Rename "Next" button to "Continue tour" in the Tour Controls panel 
-  (Session 14, drafted from ChatGPT mockup inspiration, not yet done).
-
 
 ---
 
@@ -275,47 +198,39 @@ Full constitution: .specify/memory/constitution.md
 ```
 app/
   layout.tsx, page.tsx, globals.css
+  page.presentation.tsx, layout.presentation.tsx, [name]/page.presentation.tsx — the view-only Pages build's routes
   components/
-    CognitiveToursApp.tsx — root state and every mutation handler; the header row, diagrams (?d=), tours, undo, batch actions
+    CognitiveToursApp.tsx — root state and every mutation handler; the title row, diagrams (?d=), tours, open on a tour, undo, batch actions, the tab-return refresh
     WaypointGraph.tsx  — React Flow canvas (the map), with the breadcrumb/tour-title row above it and the bottom-left stack (New waypoint, the Diagrams menu, the Tours menu, React Flow's controls)
     WaypointDialog.tsx — the card docked over the map's bottom-right that hosts WaypointDetail or LinkDetail, with Stop N of M / Prev / Next for a tour stop (Dec 10)
-    WaypointDetail.tsx — About this waypoint: the card's body, with Also on, and Add to tour / Remove from tour, Show on another diagram, Edit and Delete (under More, or top-level on a minimal map)
+    WaypointDetail.tsx — About this waypoint, the editor: type, title, Markdown description, Opens, Also on, Add to / Remove from tour, Show on another diagram, Delete
     LinkDetail.tsx     — About this link: label, Reverse, Delete, end symbols, line style (Dec 9)
-    TourBar.tsx        — tour selector, New Tour, Filter, Edit tour, markdown/graph toggle, Export, tour editor (pills in the header row; not rendered on a minimal map)
-    TourMarkdownView.tsx — read-focused markdown rendering of a tour
-    WaypointForm.tsx   — create/edit modal, with "Opens a diagram" (a door, or a new diagram named after the waypoint)
-    StartHere.tsx      — the Intro walkthrough
+    WaypointForm.tsx   — the New waypoint form, with "Opens a diagram" (a door, or a new diagram named after the waypoint)
+    Markdown.tsx       — a description rendered as Markdown
   lib/
     types.ts           — TypeScript interfaces (source of truth; waypoint types, Diagram, Appearance, MAP_DIAGRAM_ID)
-    project.ts         — per-site settings (NEXT_PUBLIC_*), the Start-here tour pick, the diagram URL (?d=), breadcrumb path and diagram tree
+    project.ts         — PRESENTATION, the opening tour pick, the diagram URL (?d=), breadcrumb path and diagram tree
     map-files.ts       — the map's file format: one JSON file per diagram, one record per line (ADR 010)
     map-store.ts       — the store: reads MAP_DIR on every request, queued writes of changed files
     db-mappers.ts      — the write routes' shared rules: link style and pin checks, where a link may go (linkAcrossDiagrams), positionOf
     waypoint-colors.ts, waypoint-icons.tsx — per-type colours and lucide icons
     make-room.ts       — layout adjustment around new waypoints
-    seen.ts            — the red "new to you" halo and the tab-return refresh
-    tour-markdown.ts   — markdown view/export text
-    edit-passcode.ts   — the optional per-site edit passcode
-    repo.ts, code-folder.ts — per-browser repo URL and local folder for file links
-    mock-data.ts       — seed data (written into an empty map folder unless SEED_ON_EMPTY=false)
+    arrange.ts         — Arrange around frame
   api/
-    data/route.ts      — GET bulk load + seed
+    data/route.ts      — GET the whole map (an empty folder gets only d-map)
     waypoints/         — POST create, PUT/DELETE by id
     edges/             — POST create, PUT/DELETE by id
     tours/             — POST create, PUT/DELETE by id
     diagrams/          — POST create, PUT rename / DELETE by id (Dec 10; d-map can't be deleted)
     appearances/       — POST, PUT/DELETE by waypoint and diagram (Dec 11: a waypoint on another diagram)
-tests/                 — Playwright tests against tests/fixtures/map/, copied fresh to tests/.map/ per run (snapshot-positions.ts and keep-positions.ts put pushed waypoints back)
+tests/                 — Playwright tests against tests/fixtures/map/, copied fresh to tests/.map/ per run (snapshot-positions.ts and keep-positions.ts put pushed waypoints back; tours-menu.ts and zoom-to.ts are shared helpers)
 scripts/
   map-dev.ts           — map:dev: next dev with MAP_DIR=maps/<name>
   import-map.ts        — map:import: an /api/data dump (URL or file) into maps/<name>/
   snapshot-presentation.ts — the view-only Pages snapshot (notes and paths stripped)
 maps/
   <name>/              — one subproject's map: <diagram id>.json per diagram, committed, read and written by the app (local/ is plain npm run dev's, gitignored)
-.specify/
-  memory/constitution.md — 8 principles
-specs/                 — Spec Kit feature specs
-docs/adr/              — Architectural Decision Records (009: nested diagrams; 010: the map is JSON files)
+docs/adr/              — Architectural Decision Records (001: React Flow; 009: nested diagrams; 010: the map is JSON files)
 docs/agent/            — the reference files below
 ```
 
@@ -329,34 +244,24 @@ One line per built feature, by area, in the order of its file; the entry itself,
 
 - **Three-panel layout**
 - **8 waypoint types with colour coding**
-- **filePath field on waypoints with clipboard copy and VS Code link**
 - **Create, edit, delete waypoints and tours**
-- **Filter/hide waypoints by type - toggle panel with active badge**
 - **Optional waypoint description**
-- **Search/filter bar on graph**
 - **Full map mode added**
 - **Waypoint panel restructured**
 - **Fixed a bug where the waypoint panel wrongly stayed hidden when**
-- **Search box moved to a compact top-right overlay on the canvas**
 - **Simplified empty-panel onboarding text**
 - **New waypoint type: Deprecated**
-- **Select all / Select none buttons added to the waypoint type filter**
-- **Filter panel closes on click-away** (Oct 20)
-- **Layer filter presets**
-- **Filter panel resets on tour load**
 - **Waypoint panel consistency pass** (Session 14)
 - **Full map mode cleanup** (Session 14)
 - **New waypoints appear where the cursor last was on the map** (Oct 27)
 - **Double-click a waypoint on the graph to edit it** (Nov 4)
 - **New waypoint, edge and tour ids get a random ending** (Nov 5)
 - **An icon per waypoint type** (Nov 5)
-- **A red halo on what's new to you** (Nov 7)
 - **The map makes room for new waypoints** (Nov 7)
 - **Deletes can be undone** (Nov 10)
 - **Select several waypoints and delete them as one** (Dec 9)
 - **Two more waypoint types, Operation and Model** (Dec 9)
 - **The panel floats over the map** (Dec 9)
-- **"New to you only" in the filter panel** (Nov 10)
 - **The map refreshes when you come back to the tab** (Nov 11)
 - **Edit a waypoint's words in place, in the panel** (Dec 7)
 - **The card's buttons are top-level on a minimal map** (Dec 11)
@@ -367,30 +272,16 @@ One line per built feature, by area, in the order of its file; the entry itself,
 
 - **Tours with Next/Prev navigation and tour focus mode**
 - **Edge dimming fixed**
-- **tours/ folder established for markdown tour exports**
-- **Docent mode**
-- **Markdown view for tours**
-- **VS Code links in markdown view**
-- **Alphabetical ordering in tour waypoint picker**
-- **Playwright test for docent mode amber bar**
 - **End-to-end docent feature tour**
-- **Graph view is now the default**
 - **Tour zoom/fit**
 - **Tour stop focus** (Oct 20)
 - **Tour title/description given their own non-overlapping row above the**
-- **"Next up" narrative**
-- **Markdown view field labels added**
-- **Stop numbers and waypoint type badges added to markdown view/export**
-- **Export full map**
 - **Tour Controls panel** (Session 14)
 - **Tour Controls panel completed** (Session 14)
 - **Tour suspend/resume** (Session 14)
-- **Markdown view next-stop commentary recolored red → amber, matching**
 - **Tour Controls text one more size larger** (Nov 3)
-- **Tour editor shows where each bridge leads** (Nov 5)
 - **The whole tour stays in frame; emphasis moves** (Dec 9)
 - **A tour is read by clicking; the map stays whole** (Dec 10)
-- **Edit tour asks before losing work** (Dec 7)
 - **The current stop speaks in a speech bubble on the map, and one panel says what it is** (Dec 7)
 - **A Tours menu on the map, and a tour's stops defined from the card** (Dec 10)
 - **Closing the card refits the diagram on a minimal map; no phantom selection bar** (Dec 11)
@@ -442,40 +333,33 @@ One line per built feature, by area, in the order of its file; the entry itself,
 - **ADR 003**
 - **Playwright test isolation fixed** (June 30)
 - **UI polish pass** (Sessions 11-12)
-- **"+ New Tour" ungrouped from the tour dropdown; toolbar button order**
-- **Bigger/bolder app title and tagline on black header**
 - **Seed-from-backup script**
 - **SETUP.md written**
-- **TourBar scope reduced** (Session 14)
 - **No blank page on an unfamiliar repo** (Nov 5)
 - **The skills are a Claude Code plugin** (Nov 5)
 - **A "Claude Code skills" button on every site** (Nov 5)
-- **Visitor counts on every site** (Nov 7)
-- **A "Start here" walkthrough on every site** (Nov 7)
-- **One row above the map** (Dec 9)
 - **A site can open on a tour** (Dec 10)
 - **Stays light in dark-mode browsers** (Dec 1)
 - **An audit for intent drift: `/audit-intent`** (Dec 3)
-- **"Start here" is now "Intro"** (Dec 7)
 - **A minimal map: the first stop glows, and a setting strips the chrome** (Dec 10)
 - **View-only presentations on GitHub Pages** (Dec 11)
 - **A map in the repo, one folder per subproject** (Dec 11)
 - **No database: the app reads and writes the map's JSON files** (Dec 11; ADR 010)
+- **One mode: the minimal map is the app** (Dec 11, `minimal-only`)
 
 ---
 
 ## Reference files
 
-The detail this file used to carry lives in `docs/agent/`, moved there unchanged. Read the one that fits before you act:
+The detail lives in `docs/agent/`. Read the one that fits before you act:
 
 - **Before changing a feature**, read its entry in `docs/agent/built-<area>.md` (find it from the Feature index above; search for the title). Entries record the user's words, testids, what each change reversed and which tests cover it.
-  - `built-map-and-card.md`: the canvas, waypoint types, the card, in-place editing, halos, make-room, undo, batch selection.
-  - `built-tours.md`: reading and stepping a tour, docent narratives, the markdown view and exports, the tour editor, the Tours menu.
+  - `built-map-and-card.md`: the canvas, waypoint types, the card, in-place editing, make-room, undo, batch selection.
+  - `built-tours.md`: reading and stepping a tour, the Tours menu, adding stops from the card.
   - `built-diagrams.md`: the diagram tree, doors, the frame box, appearances, the Diagrams menu, tours that cross diagrams.
   - `built-links.md`: the link panel, end symbols, reconnecting, label size.
-  - `built-sites-and-chrome.md`: the stack and deployment, the header, per-site settings, minimal map, open on tour, the Intro, the plugin history.
-- **Before sharing a map, a change to a setting, or publishing a presentation**, read `docs/agent/operations.md`: local development, sharing a map through the repo, the `NEXT_PUBLIC_*` settings that still apply, credential rotation, publishing to GitHub Pages. Upstream's backup, restore, Turso and `main`/`stable` procedures were removed from it on Dec 11.
-- **For background or the old backlog**, read `docs/agent/research.md`: related work and papers, and the "What to work on next" list.
+  - `built-sites-and-chrome.md`: the stack, the header, the minimal map and opening on a tour, the Pages presentations, the map in the repo.
+- **Before sharing a map, a change to a setting, or publishing a presentation**, read `docs/agent/operations.md`: local development, sharing a map through the repo, the settings that still apply, credential rotation, publishing to GitHub Pages. Upstream's backup, restore, Turso and `main`/`stable` procedures were removed from it on Dec 11.
 - **When you add a feature**, put its entry at the end of the right `built-<area>.md` and one line for it in the Feature index here.
 
 <!-- COGNITIVE LAYER END -->

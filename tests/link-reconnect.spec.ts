@@ -1,6 +1,6 @@
 import { test, expect, type Page, type APIRequestContext } from '@playwright/test';
-import { START_HERE_SEEN_KEY } from '../app/components/StartHere';
 import { keepPositions } from './keep-positions';
+import { zoomTo } from './zoom-to';
 
 keepPositions(test);
 
@@ -14,12 +14,8 @@ keepPositions(test);
 // Pointer tests: each test gets its own column below the map, offset to the
 // right of the one other specs use (parallel workers would stack on that
 // one) but still under the map's own width, so nobody's fit-to-map zoom
-// shrinks; and it zooms in on it through the search box, so handles are
-// full size.
-
-test.beforeEach(async ({ page }) => {
-  await page.addInitScript(key => localStorage.setItem(key, '1'), START_HERE_SEEN_KEY);
-});
+// shrinks; and it zooms in on it with the mouse wheel (tests/zoom-to.ts), so
+// handles are full size.
 
 const rand = () => Math.random().toString(36).slice(2, 8);
 
@@ -74,18 +70,8 @@ async function addEdge(request: APIRequestContext, source: string, target: strin
   return id;
 }
 
-// Centre the camera on a waypoint at zoom 1 (a search match is focused that
-// way), then clear the search, which leaves the camera where it is.
-async function zoomTo(page: Page, label: string) {
-  const search = page.getByPlaceholder('Search…');
-  await search.fill(label);
-  await expect(page.locator('[data-current-match]', { hasText: label })).toHaveCount(1);
-  await search.press('Escape');
-  await expect(page.getByTestId('search-counter')).toHaveCount(0);
-}
-
 // The centre of a thing on screen, once the camera has stopped moving (a
-// search focus animates for 400 ms; a box read mid-flight puts the pointer
+// fit animates for 400 ms; a box read mid-flight puts the pointer
 // where the thing was).
 async function centre(page: Page, locator: import('@playwright/test').Locator) {
   const viewport = page.locator('.react-flow__viewport');

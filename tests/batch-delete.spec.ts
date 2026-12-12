@@ -1,16 +1,12 @@
 import { test, expect, type Page, type APIRequestContext } from '@playwright/test';
-import { START_HERE_SEEN_KEY } from '../app/components/StartHere';
 import { keepPositions } from './keep-positions';
+import { pickTour } from './tours-menu';
 
 keepPositions(test);
 
 // Batch select and delete (WaypointGraph.tsx, CognitiveToursApp.tsx): Shift+drag
 // a box over several waypoints, the selection bar offers Delete and Clear,
 // Delete asks first, and the whole batch comes back with one Undo.
-
-test.beforeEach(async ({ page }) => {
-  await page.addInitScript(key => localStorage.setItem(key, '1'), START_HERE_SEEN_KEY);
-});
 
 const rand = () => Math.random().toString(36).slice(2, 8);
 
@@ -149,7 +145,6 @@ test.describe('batch select and delete', () => {
     for (const label of labels) {
       const node = page.locator('.react-flow__node', { hasText: label });
       await expect(node).toBeVisible();
-      await expect(node.locator('[data-new]')).toHaveCount(0); // restored, not new
     }
     await expect(page.getByTestId(`rf__edge-${edgeId}`)).toHaveCount(1);
   });
@@ -178,9 +173,8 @@ test.describe('batch select and delete', () => {
     await page.mouse.click(outside.x, outside.y);
     await expect(bar).toHaveCount(0);
 
-    // In a tour the camera centres on the stop (D) at zoom 1 or more; E is
-    // just below it, so both are in view.
-    await page.locator('#tour-select').selectOption(tourId);
+    // In a tour the whole diagram stays in view.
+    await pickTour(page, tourName);
     await expect(page.getByTestId('tour-header')).toContainText(tourName);
     await boxSelect(page, labels);
     await expect(bar).toContainText('2 waypoints selected');

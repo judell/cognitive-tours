@@ -86,9 +86,8 @@ export default function WaypointDialog({ labelledBy, ariaLabel, stop, onClose, e
     };
   }, []);
 
-  // Escape closes the card and nothing else. Capture phase on window, like
-  // the Intro, the skills panel and the tour-description dialog, so none of
-  // them sees it; but it yields to any other dialog on top (one of those, or
+  // Escape closes the card and nothing else. Capture phase on window, so no
+  // other listener sees it; but it yields to any other dialog on top (one of those, or
   // an alertdialog), to a text box, and to the modals the app names.
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {

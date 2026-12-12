@@ -7,9 +7,8 @@
  *   npm run map:dev -- <name>               # port 3000
  *   npm run map:dev -- <name> --port 3005   # two subprojects side by side
  *
- * A new name starts an empty map (SEED_ON_EMPTY=false). Plain `npm run dev`
- * uses maps/local/, a gitignored scratch map seeded with the
- * self-documentation map.
+ * A new name starts an empty map (just the root diagram). Plain `npm run dev`
+ * uses maps/local/, a gitignored scratch map, which starts empty too.
  */
 
 import { spawn } from 'child_process';
@@ -33,6 +32,6 @@ console.log(`Map "${name}": maps/${name}/ on http://localhost:${port}`);
 const child = spawn('npx', ['next', 'dev', '-p', String(port)], {
   cwd: PROJECT_ROOT,
   stdio: 'inherit',
-  env: { ...process.env, MAP_DIR: `maps/${name}`, SEED_ON_EMPTY: 'false' },
+  env: { ...process.env, MAP_DIR: `maps/${name}` },
 });
 child.on('exit', code => process.exit(code ?? 0));

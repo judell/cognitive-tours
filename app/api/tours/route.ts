@@ -1,10 +1,7 @@
-import { requireEditPasscode } from '@/app/lib/edit-passcode';
 import { now, storedStops, updateMap } from '@/app/lib/map-store';
 import { MAP_DIAGRAM_ID, type Tour } from '@/app/lib/types';
 
 export async function POST(request: Request) {
-  const denied = requireEditPasscode(request);
-  if (denied) return denied;
   try {
     const body = (await request.json()) as Tour;
     if (!body.id || !body.name) {

@@ -1,29 +1,19 @@
 'use client';
 
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { ChevronRight } from 'lucide-react';
 import { Markdown } from '@/app/components/Markdown';
 import type { Waypoint, WaypointType } from '@/app/lib/types';
 import { WAYPOINT_TYPES } from '@/app/lib/types';
 import { WAYPOINT_COLORS } from '@/app/lib/waypoint-colors';
 import { WaypointTypeIcon } from '@/app/lib/waypoint-icons';
-import { useCodeFolder, vscodeLink } from '@/app/lib/code-folder';
-import { MINIMAL_MAP, PRESENTATION } from '@/app/lib/project';
-import { githubFileLink, isLinkPath, linkLabel, normalizeGitHubRepo, SITE_REPO_URL, useRepoUrl } from '@/app/lib/repo';
+import { PRESENTATION } from '@/app/lib/project';
 
 interface WaypointDetailProps {
   waypoint: Waypoint;
-  onEdit: (waypoint: Waypoint) => void;
   onDelete: (id: string) => void;
-  /**
-   * During a tour, the stop's narrative (trimmed; empty for none), shown in
-   * the narrative's amber right below the description.
-   */
-  narrative?: string;
-  /** Saves one field edited in place (label, description or notes). */
-  onSaveField?: (id: string, data: { label?: string; description?: string; notes?: string; type?: WaypointType }) => void;
-  /** Clicking into the description clears the red "new" halo, as in the form. */
-  onDescriptionFocus?: (id: string) => void;
+  /** Saves one field edited in place (label, description or type). */
+  onSaveField?: (id: string, data: { label?: string; description?: string; type?: WaypointType }) => void;
   /**
    * Filled in while a field is being edited in place, so the app can ask
    * before leaving it (Next, another waypoint, Exit tour).
@@ -52,7 +42,7 @@ interface WaypointDetailProps {
   appearsHere?: boolean;
   onRemoveAppearance?: (id: string) => void;
   /**
-   * Minimal map only: the card's Opens a diagram line. The site's diagrams,
+   * The card's Opens a diagram line. The site's diagrams,
    * the waypoint's home diagram (never offered), whether it is the frame box
    * (reads "Opens: this diagram", fixed) and the save: a diagram id, null
    * for None, or a new diagram's name.
@@ -69,112 +59,22 @@ export interface PanelEditGuard {
   save: () => void;
 }
 
-type EditableField = 'label' | 'description' | 'notes';
+type EditableField = 'label' | 'description';
 
 /**
- * The card's three expanders and what this browser remembers of them
- * (localStorage `cognitiveTours.cardSections`, JSON `{description?, notes?,
- * more?}`). A stored value overrides the default; only a toggle by the user
- * stores one, so a reader who opens Description keeps it open at the next
- * stop and after a reload.
- */
-export type CardSection = 'description' | 'notes' | 'more';
-export const CARD_SECTIONS_KEY = 'cognitiveTours.cardSections';
-type SectionState = Partial<Record<CardSection, boolean>>;
-
-function storedSections(): SectionState {
-  if (typeof window === 'undefined') return {};
-  try {
-    const raw = window.localStorage.getItem(CARD_SECTIONS_KEY);
-    const parsed: unknown = raw ? JSON.parse(raw) : null;
-    if (!parsed || typeof parsed !== 'object') return {};
-    const out: SectionState = {};
-    for (const key of ['description', 'notes', 'more'] as const) {
-      const v = (parsed as Record<string, unknown>)[key];
-      if (typeof v === 'boolean') out[key] = v;
-    }
-    return out;
-  } catch {
-    return {};
-  }
-}
-
-/**
- * Open/closed per section: Description open by default only when there is no
- * narrative to show (the tour's words are what the card is for); Notes and
- * More closed. Read once per mount (the card is remounted per waypoint).
- */
-function useCardSections(hasNarrative: boolean) {
-  const [stored, setStored] = useState<SectionState>(() => storedSections());
-  const open: Record<CardSection, boolean> = {
-    description: stored.description ?? !hasNarrative,
-    notes: stored.notes ?? false,
-    more: stored.more ?? false,
-  };
-  const toggle = (section: CardSection) => {
-    const next = { ...storedSections(), ...stored, [section]: !open[section] };
-    setStored(next);
-    try {
-      window.localStorage.setItem(CARD_SECTIONS_KEY, JSON.stringify(next));
-    } catch {
-      // Private mode or a full store: the toggle still works for this view.
-    }
-  };
-  return { open, toggle };
-}
-
-/** One expander: a button with aria-expanded and a chevron; the body renders only when open. */
-function Section({
-  section,
-  title,
-  open,
-  onToggle,
-  children,
-}: {
-  section: CardSection;
-  title: string;
-  open: boolean;
-  onToggle: () => void;
-  children: ReactNode;
-}) {
-  return (
-    <div className="border-t border-gray-100 pt-2 flex flex-col gap-2">
-      <button
-        type="button"
-        onClick={onToggle}
-        aria-expanded={open}
-        data-testid={`section-${section}`}
-        className="flex items-center gap-1 self-start -ml-1 pl-1 pr-2 py-0.5 rounded text-sm font-medium text-gray-600 hover:text-gray-900 hover:bg-gray-50"
-      >
-        <ChevronRight size={14} aria-hidden className={`transition-transform ${open ? 'rotate-90' : ''}`} />
-        {title}
-      </button>
-      {open && children}
-    </div>
-  );
-}
-
-/**
- * About this waypoint: the body of the waypoint card (WaypointDialog.tsx;
- * until Dec 10 a right-hand panel). The type chip, label and, for a tour stop,
- * its narrative, then three expanders: Description and Notes (editable in
- * place), and More (file links, Edit and Delete).
- *
- * On a minimal map (MINIMAL_MAP, Dec 10, feature-diagrams third round; Jon:
- * "I don't know what that thing is in the yellow and orange box, but it can
- * go away for now. In its place, editable description. Which is not
- * collapsed... get rid of notes") the card is plainer: no narrative bar, the
- * Description always open under a static heading (not an expander), no Notes
- * section, and More as usual. useCardSections is simply bypassed for the
- * description there; with the setting off nothing changes.
+ * About this waypoint: the body of the waypoint card (WaypointDialog.tsx).
+ * The card is the editor: the type chip (a select), the title and the
+ * Description (Markdown), each edited in place; the Opens a diagram line;
+ * then the buttons (Add to / Remove from tour, Show on another diagram,
+ * Delete). A tour stop's narrative is not shown (Dec 10, feature-diagrams
+ * third round: "it can go away for now"); it stays in the tour's data. Since Dec 11 (`minimal-only`) there is no Notes field, no file
+ * links and no More expander; a waypoint's `notes` and `filePath` stay in
+ * the map's JSON untouched.
  */
 export default function WaypointDetail({
   waypoint,
-  onEdit,
   onDelete,
-  narrative,
   onSaveField,
-  onDescriptionFocus,
   editGuardRef,
   tourMembership = null,
   onAddToTour,
@@ -194,10 +94,9 @@ export default function WaypointDetail({
   const [opensOpen, setOpensOpen] = useState(false);
   const [newDiagramOpen, setNewDiagramOpen] = useState(false);
   const [newDiagramName, setNewDiagramName] = useState('');
-  const [copied, setCopied] = useState(false);
   // Show on another diagram…'s inline list of choices.
   const [showOnOpen, setShowOnOpen] = useState(false);
-  // Editing description or notes in place (the component is remounted per
+  // Editing the title or description in place (the component is remounted per
   // waypoint, so this never carries over to another one).
   const [editing, setEditing] = useState<EditableField | null>(null);
   const [draft, setDraft] = useState('');
@@ -206,7 +105,6 @@ export default function WaypointDetail({
   // A title can't be blank (Dec 10, feature-diagrams): Save is disabled and
   // Enter does nothing while it is only whitespace.
   const blankLabel = editing === 'label' && draft.trim() === '';
-  const sections = useCardSections(!!narrative);
   // The title box wraps and grows with its text (about 5 lines, then scrolls).
   const labelBoxRef = useRef<HTMLTextAreaElement>(null);
   useLayoutEffect(() => {
@@ -244,10 +142,9 @@ export default function WaypointDetail({
       <textarea
         aria-label={label}
         autoFocus
-        rows={field === 'description' ? 6 : 4}
+        rows={6}
         value={draft}
         onChange={e => setDraft(e.target.value)}
-        onFocus={() => { if (field === 'description') onDescriptionFocus?.(waypoint.id); }}
         onKeyDown={e => {
           if (e.key === 'Escape') {
             // Escape here cancels the edit only. The dialog's own Escape
@@ -272,49 +169,6 @@ export default function WaypointDetail({
       </div>
     </div>
   );
-  const [codeFolder, setCodeFolder] = useCodeFolder();
-  const [editingFolder, setEditingFolder] = useState(false);
-  const [folderDraft, setFolderDraft] = useState('');
-
-  const { repoUrl, setRepoUrl, isOwnSetting } = useRepoUrl();
-  const [editingRepo, setEditingRepo] = useState(false);
-  const [repoDraft, setRepoDraft] = useState('');
-  const [repoError, setRepoError] = useState(false);
-
-  // Only one inline setting form open at a time.
-  const startEditingFolder = () => {
-    setFolderDraft(codeFolder ?? '');
-    setEditingRepo(false);
-    setEditingFolder(true);
-  };
-
-  const startEditingRepo = () => {
-    setRepoDraft(repoUrl ?? '');
-    setRepoError(false);
-    setEditingFolder(false);
-    setEditingRepo(true);
-  };
-
-  // Drop this browser's own repo, falling back to the site's (or none).
-  const clearOwnRepo = () => {
-    setRepoUrl(null);
-    setEditingRepo(false);
-  };
-
-  const saveRepo = () => {
-    if (!repoDraft.trim()) {
-      clearOwnRepo();
-      return;
-    }
-    const normalized = normalizeGitHubRepo(repoDraft);
-    if (!normalized) {
-      setRepoError(true);
-      return;
-    }
-    setRepoUrl(normalized);
-    setEditingRepo(false);
-  };
-
   const colorClass = WAYPOINT_COLORS[waypoint.type];
   // The Description section's body: the editor, the text (click to edit),
   // "+ Add a description", or the read-only placeholder.
@@ -342,8 +196,8 @@ export default function WaypointDetail({
     ) : (
       <p className="text-sm text-gray-400">No description yet.</p>
     );
-  // Add to tour / Remove from tour, Edit and Delete: under More, or on a
-  // minimal map directly under the Description.
+  // Add to tour / Remove from tour, Show on another diagram and Delete,
+  // directly under the Description.
   const actionButtons = (
     <>
         {/* Add to tour / Remove from tour (Dec 10, tour-icon), before Edit
@@ -401,14 +255,6 @@ export default function WaypointDetail({
           </>
         )}
         <div className="flex gap-2">
-          {!MINIMAL_MAP && (
-            <button
-              onClick={() => onEdit(waypoint)}
-              className="flex-1 px-3 py-1.5 text-sm border border-gray-300 rounded-lg hover:bg-gray-50"
-            >
-              Edit
-            </button>
-          )}
           {appearsHere && onRemoveAppearance ? (
             // It lives on another diagram: this drops it from this one only.
             <button
@@ -430,7 +276,7 @@ export default function WaypointDetail({
     </>
   );
 
-  // Opens a diagram (minimal map): "Opens: <name>" or "Opens: none", a button
+  // Opens a diagram: "Opens: <name>" or "Opens: none", a button
   // that drops down None, each diagram but the home one, and New diagram….
   const opensName = diagramChoices.find(d => d.id === waypoint.opensDiagramId)?.name;
   const closeOpens = () => {
@@ -443,7 +289,7 @@ export default function WaypointDetail({
     closeOpens();
     onSetOpens?.({ newName: name });
   };
-  const opensLine = !MINIMAL_MAP ? null : isFrame ? (
+  const opensLine = isFrame ? (
     <div data-testid="card-opens-frame" className="border-t border-gray-100 pt-2 text-sm text-gray-600">
       Opens: this diagram
     </div>
@@ -529,15 +375,11 @@ export default function WaypointDetail({
     </div>
   ) : null;
 
-  // A full https:// file path links straight to that page; no setup needed.
-  const isLink = !!waypoint.filePath && isLinkPath(waypoint.filePath);
-  const webLink = waypoint.filePath ? githubFileLink(repoUrl, waypoint.filePath) : null;
-
   return (
     <div data-testid="about-this-waypoint" className="p-4 flex flex-col gap-3">
         <span className={`inline-flex items-center gap-1 self-start px-2 py-0.5 rounded text-sm font-medium border ${colorClass}`}>
           <WaypointTypeIcon type={waypoint.type} size={14} />
-          {MINIMAL_MAP && onSaveField ? (
+          {onSaveField ? (
             // A compact select in the chip's colours: the type changes at once.
             <select
               data-testid="card-type"
@@ -632,237 +474,18 @@ export default function WaypointDetail({
             ))}
           </div>
         )}
-        {/* The tour author's words for this stop, in the narrative's amber (the
-            test id is the docent bar's, kept since Sep). First, before the
-            expanders: they are what the card is for during a tour. */}
-        {narrative && !MINIMAL_MAP && (
-          <p
-            data-testid="docent-narrative-bar"
-            className="rounded-lg border-2 bg-amber-50 border-amber-400 text-amber-900 px-3 py-2 text-base leading-relaxed whitespace-pre-wrap"
-          >
-            {narrative}
-          </p>
-        )}
-        {MINIMAL_MAP ? (
-          // Always open, not an expander: the heading keeps the section's
-          // test id so the same checks find it, with no button or chevron.
-          <div className="border-t border-gray-100 pt-2 flex flex-col gap-2">
-            <div data-testid="section-description" className="text-sm font-medium text-gray-600">
-              Description
-            </div>
-            {descriptionBody}
+        {/* Always open, not an expander: the heading keeps the section's test
+            id so the same checks find it. */}
+        <div className="border-t border-gray-100 pt-2 flex flex-col gap-2">
+          <div data-testid="section-description" className="text-sm font-medium text-gray-600">
+            Description
           </div>
-        ) : (
-          <Section
-            section="description"
-            title="Description"
-            open={sections.open.description || editing === 'description'}
-            onToggle={() => sections.toggle('description')}
-          >
-            {descriptionBody}
-          </Section>
-        )}
-        {!MINIMAL_MAP && (waypoint.notes || onSaveField) && (
-          <Section
-            section="notes"
-            title="Notes"
-            open={sections.open.notes || editing === 'notes'}
-            onToggle={() => sections.toggle('notes')}
-          >
-            {editing === 'notes' ? (
-              editor('notes', 'Notes')
-            ) : waypoint.notes ? (
-              // Working asides, often long.
-              <div
-                data-testid="waypoint-notes"
-                onClick={onSaveField ? () => startEditing('notes') : undefined}
-                title={onSaveField ? 'Click to edit' : undefined}
-                className={`text-base text-gray-500 leading-relaxed ${
-                  onSaveField ? 'cursor-text rounded -mx-1 px-1 hover:bg-blue-50' : ''
-                }`}
-              >
-                <Markdown text={waypoint.notes} />
-              </div>
-            ) : (
-              <button
-                onClick={() => startEditing('notes')}
-                className="self-start text-sm font-medium text-blue-600 hover:underline"
-              >
-                + Add notes
-              </button>
-            )}
-          </Section>
-        )}
-        {/* On a minimal map (Dec 11, card-buttons-top-level; Jon: "get rid of
-            this and keep the buttons top-level"): no More and no file links,
-            the buttons sit under the Description. */}
-        {MINIMAL_MAP ? (
-          <>
-            {opensLine}
-            {/* The view-only presentation build passes no editing handlers,
-                so title, type and description are text; no buttons either. */}
-            {!PRESENTATION && <div className="space-y-2">{actionButtons}</div>}
-          </>
-        ) : (
-        /* File links, Edit and Delete: optional, so folded until wanted. */
-        <Section section="more" title="More" open={sections.open.more} onToggle={() => sections.toggle('more')}>
-          {waypoint.filePath && (
-            <div className="text-sm text-gray-500">
-              <div className="font-medium text-gray-600 mb-1">Linked artifact</div>
-              <p className="font-mono text-xs text-gray-700 break-all mb-2">{waypoint.filePath}</p>
-              <div className="flex flex-wrap gap-2">
-                <button
-                  onClick={() => {
-                    navigator.clipboard.writeText(waypoint.filePath!).catch(() => {});
-                    setCopied(true);
-                    setTimeout(() => setCopied(false), 2000);
-                  }}
-                  className="px-2 py-1 text-xs border border-gray-200 rounded hover:bg-gray-50"
-                >
-                  {copied ? <span className="text-green-600 font-medium">Copied!</span> : 'Copy path'}
-                </button>
-                {webLink ? (
-                  <a
-                    href={webLink}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="px-2 py-1 text-xs border border-gray-200 rounded hover:bg-gray-50"
-                  >
-                    {linkLabel(webLink)}
-                  </a>
-                ) : (
-                  !editingRepo && (
-                    <button
-                      onClick={startEditingRepo}
-                      className="px-2 py-1 text-xs border border-gray-200 rounded hover:bg-gray-50"
-                    >
-                      Set your team&apos;s GitHub repo
-                    </button>
-                  )
-                )}
-                {isLink ? null : codeFolder ? (
-                  <a
-                    href={vscodeLink(codeFolder, waypoint.filePath) ?? undefined}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="px-2 py-1 text-xs border border-gray-200 rounded hover:bg-gray-50"
-                  >
-                    Open in VS Code
-                  </a>
-                ) : (
-                  !editingFolder && (
-                    <button
-                      onClick={startEditingFolder}
-                      className="px-2 py-1 text-xs border border-gray-200 rounded hover:bg-gray-50"
-                    >
-                      Set your code folder to open in VS Code
-                    </button>
-                  )
-                )}
-              </div>
-              {!isLink && codeFolder && !editingFolder && (
-                <button
-                  onClick={startEditingFolder}
-                  className="mt-1.5 text-xs text-gray-400 hover:text-gray-600 hover:underline"
-                >
-                  change folder ({codeFolder})
-                </button>
-              )}
-              {editingFolder && (
-                <div className="mt-2 flex flex-col gap-1.5">
-                  <input
-                    type="text"
-                    aria-label="Your code folder"
-                    value={folderDraft}
-                    onChange={e => setFolderDraft(e.target.value)}
-                    onKeyDown={e => {
-                      if (e.key === 'Enter') { setCodeFolder(folderDraft); setEditingFolder(false); }
-                      if (e.key === 'Escape') setEditingFolder(false);
-                    }}
-                    placeholder="e.g. /Users/you/code/your-repo"
-                    className="border border-gray-300 rounded px-2 py-1 text-xs font-mono"
-                    autoFocus
-                  />
-                  <p className="text-gray-400">Where your copy of the repo lives. Saved in this browser only.</p>
-                  <div className="flex gap-2">
-                    <button
-                      onClick={() => { setCodeFolder(folderDraft); setEditingFolder(false); }}
-                      className="px-2 py-1 text-xs border border-gray-300 rounded hover:bg-gray-50 font-medium"
-                    >
-                      Save
-                    </button>
-                    <button
-                      onClick={() => setEditingFolder(false)}
-                      className="px-2 py-1 text-xs border border-gray-200 rounded hover:bg-gray-50"
-                    >
-                      Cancel
-                    </button>
-                  </div>
-                </div>
-              )}
-              {!isLink && repoUrl && !editingRepo && (
-                <button
-                  onClick={startEditingRepo}
-                  className="mt-1.5 block text-xs text-gray-400 hover:text-gray-600 hover:underline"
-                >
-                  change repo
-                </button>
-              )}
-              {editingRepo && (
-                <div className="mt-2 flex flex-col gap-1.5">
-                  <input
-                    type="text"
-                    aria-label="Your team's GitHub repo"
-                    value={repoDraft}
-                    onChange={e => { setRepoDraft(e.target.value); setRepoError(false); }}
-                    onKeyDown={e => {
-                      if (e.key === 'Enter') saveRepo();
-                      if (e.key === 'Escape') setEditingRepo(false);
-                    }}
-                    placeholder="https://github.com/your-org/your-repo"
-                    className="border border-gray-300 rounded px-2 py-1 text-xs font-mono"
-                    autoFocus
-                  />
-                  {repoError ? (
-                    <p className="text-red-600">That doesn&apos;t look like a GitHub repo link.</p>
-                  ) : !isOwnSetting && SITE_REPO_URL ? (
-                    <p className="text-gray-400">
-                      Your team&apos;s default is set by your instructor. Saving here overrides it in this browser only.
-                    </p>
-                  ) : (
-                    <p className="text-gray-400">Paste the address of your repo on GitHub. Saved in this browser only.</p>
-                  )}
-                  <div className="flex gap-2">
-                    <button
-                      onClick={saveRepo}
-                      className="px-2 py-1 text-xs border border-gray-300 rounded hover:bg-gray-50 font-medium"
-                    >
-                      Save
-                    </button>
-                    <button
-                      onClick={() => setEditingRepo(false)}
-                      className="px-2 py-1 text-xs border border-gray-200 rounded hover:bg-gray-50"
-                    >
-                      Cancel
-                    </button>
-                    {isOwnSetting && (
-                      <button
-                        onClick={clearOwnRepo}
-                        className="px-2 py-1 text-xs border border-gray-200 rounded hover:bg-gray-50"
-                      >
-                        {SITE_REPO_URL
-                          ? `Use team default (${SITE_REPO_URL.replace('https://github.com/', '')})`
-                          : 'Remove my repo setting'}
-                      </button>
-                    )}
-                  </div>
-                </div>
-              )}
-            </div>
-          )}
-          {actionButtons}
-        </Section>
-        )}
+          {descriptionBody}
+        </div>
+        {opensLine}
+        {/* The view-only presentation build passes no editing handlers, so
+            title, type and description are text; no buttons either. */}
+        {!PRESENTATION && <div className="space-y-2">{actionButtons}</div>}
     </div>
   );
 }

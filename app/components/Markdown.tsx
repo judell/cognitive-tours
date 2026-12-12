@@ -4,7 +4,7 @@ import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 
 /**
- * Renders a waypoint's description or notes as Markdown (Dec 11,
+ * Renders a waypoint's description as Markdown (Dec 11,
  * markdown-descriptions). No raw HTML: react-markdown drops it by default.
  * Links open in a new tab and never start the surrounding click-to-edit.
  * Single newlines inside a paragraph stay line breaks (`whitespace-pre-line`
