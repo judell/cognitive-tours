@@ -78,25 +78,25 @@ The Claude Code skills (starting map, suggest, audit) live in the upstream repo,
 
 ---
 
-## Running your own instance
-See [SETUP.md](./SETUP.md) for instructions on cloning this to run against your own database and project.
-
 ## Running locally
 
 ```bash
 git clone https://github.com/judell/cognitive-tours
 cd cognitive-tours
 npm install
-npx prisma generate
-npx prisma migrate dev
-npm run dev
+npm run map:dev -- studio
 ```
 
-Open http://localhost:3000.
+Open http://localhost:3000. That's the Bram Studio map, from
+`maps/studio/`. A new name (`npm run map:dev -- myproject`) starts an
+empty map of your own; plain `npm run dev` opens a scratch map in
+`maps/local/`.
 
-The app uses SQLite locally via Prisma. The Turso and Vercel code
-inherited from upstream is still in the repo, but this implementation
-doesn't deploy there; issue #1 plans its removal.
+**The map is files in the repo; there is no database**
+([ADR 010](docs/adr/010-map-as-json-files.md)). Every edit is written to
+`maps/<name>/` at once, one file per diagram and one line per waypoint,
+link or tour. To share your work, commit and push; to pick up someone
+else's, pull and reload.
 
 ---
 
@@ -104,7 +104,7 @@ doesn't deploy there; issue #1 plans its removal.
 
 - **Next.js 16 + TypeScript + Tailwind + React Flow**
 - **Three-panel layout:** graph (left), waypoint detail (right), tour bar (top)
-- **Persistence:** SQLite + Prisma locally, Turso in production
+- **Persistence:** JSON files in `maps/<name>/`, read and written by the API routes (`app/lib/map-store.ts`)
 - **State:** single root component `CognitiveToursApp.tsx` owns all app state
 
 See `CLAUDE.md` for the full project state, key decisions, and backlog.

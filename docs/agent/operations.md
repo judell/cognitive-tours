@@ -2,11 +2,11 @@
 
 Local development, the settings that still apply, credential rotation and publishing the presentations.
 
-**Upstream's operations are not ours** (Dec 11). This repo is a separate implementation (see the top of `CLAUDE.md`). Backups of every site, restores, the Turso migration loop, the team sites and `SITE_NAMES`, the `main`/`stable` release, the demo resets and the edit passcode belonged to [margaretstorey/cognitive-tours](https://github.com/margaretstorey/cognitive-tours)'s deployment on Vercel and Turso. This repo deploys nowhere but GitHub Pages, so none of that runs here; the procedures live in upstream's copy of this file. The code behind them (`app/api/backup-nightly`, `app/api/reset-nightly`, `scripts/backup-all-sites.ts`, `scripts/restore-production-from-backup.ts`, `app/lib/edit-passcode.ts`, the Turso branch of `app/lib/db.ts`) is still in the repo, inherited and unused, until issue #1 removes it.
+**Upstream's operations are not ours** (Dec 11). This repo is a separate implementation (see the top of `CLAUDE.md`). Backups of every site, restores, the Turso migration loop, the team sites and `SITE_NAMES`, the `main`/`stable` release, the demo resets and the edit passcode belonged to [margaretstorey/cognitive-tours](https://github.com/margaretstorey/cognitive-tours)'s deployment on Vercel and Turso. This repo deploys nowhere but GitHub Pages, so none of that runs here; the procedures live in upstream's copy of this file. The code behind them (the nightly backup and reset routes, the site backup and restore scripts, Turso and Prisma) was removed on Dec 11 (`remove-prisma`); only `app/lib/edit-passcode.ts` remains, unused unless `EDIT_PASSCODE` is set.
 
 ## Local development
 
-- **No database since `json-store` (ADR 010).** Prisma, `prisma/`, `dev.db` and `test.db` are unused until `remove-prisma` deletes them.
+- **No database (ADR 010).** Setup is `npm install`, then `npm run map:dev -- <name>`. A leftover `dev.db` at the root from before Dec 11 is unused and can be deleted.
 - **Bringing in an old `/api/data` backup:** `npm run map:import -- <name> <backup.json>` (see below).
 
 ## Sharing a map through the repo

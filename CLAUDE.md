@@ -41,9 +41,9 @@ create yourself repair your own cognitive debt. AI is a scaffold, not a substitu
 
 Each of these has cost a session before; the procedures are in `docs/agent/operations.md`. (Upstream's release rules, migrating every Turso database and `main`/`stable`, don't apply here: this repo deploys only to GitHub Pages.)
 
-- **Never let `TURSO_DATABASE_URL` alone pick the database.** Any file choosing Turso or `DATABASE_URL` checks `NODE_ENV === 'production'` explicitly: the Turso variable is always in `.env`, and the June 30 bug sent dev and test writes to production.
-- **Run tests only in a scratch copy on their own port (3001), never in the repo or on 3000.** The suite starts its own `next dev` on 3000 against test.db, which collides with the dev server already running there on dev.db and with the repo's `.next`.
-- **Don't commit `.claude/settings.json`, `AGENTS.md`, `.claude/bram-reference/` or `dev.db`.** They are Bram's local setup and the local database, not this project's work.
+- **The map is the files in `maps/<name>/`; there is no database** (ADR 010). An edit in the app is a change in the working tree: commit `maps/<name>/` to share it, and don't hand-edit a file while the app may be writing it.
+- **Run tests only in a scratch copy on their own port, never in the repo or on 3000:** `PORT=3021 npx playwright test`. The suite starts its own `next dev` (on a fresh copy of `tests/fixtures/map/`), which would collide with the dev server on 3000 and with the repo's `.next`.
+- **Don't commit `.claude/settings.json`, `AGENTS.md`, `.claude/bram-reference/` or a leftover `dev.db`.** They are Bram's local setup and the pre-ADR-010 local database, not this project's work.
 - **Rotate any credential that has been exposed** (chat, docs, a commit message, a commit): treat it as a real leak.
 - **`public/presentation/<name>/data.json` is published publicly** (GitHub Pages, on every push to `main` that changes it). Snapshot only what may be public, and review its diff before committing.
 
@@ -150,7 +150,6 @@ isn't an inconsistency, it reflects that these two types sit at the seam
 between why something was built and how it was built. See Layer filter 
 presets in "What is built and working" for the concrete implementation.
 
-**Caution:** any file resolving TURSO_DATABASE_URL vs DATABASE_URL must check NODE_ENV explicitly, never just "if Turso var is present," since that variable is always present in .env.
 ---
 
 ## Key decisions made (not in Spec Kit)
@@ -181,7 +180,7 @@ presets in "What is built and working" for the concrete implementation.
   two people save at once (the last save wins, and saving **Edit tour**
   replaces the whole stop list). Backups, Undo for deletes and an
   optional per-site passcode are the safety net for now.
-- **Turso for cloud, SQLite locally** — *inherited from upstream*: Vercel and Turso were upstream's deployment. This repo runs SQLite locally and publishes only to GitHub Pages; the Turso code stays until issue #1 removes it.
+- **Turso for cloud, SQLite locally** — *upstream's*; replaced here (Dec 11, ADR 010) by JSON files in the repo, with no database. This repo publishes only to GitHub Pages.
 - **Layout adjustment, not auto-layout** (Nov 7): new waypoints get room 
   by pushing neighbours aside (`app/lib/make-room.ts`), never by 
   re-laying out the map, to preserve the user's mental map.
@@ -194,15 +193,6 @@ presets in "What is built and working" for the concrete implementation.
   populate the right panel. Left as-is for now (July 6) — could be added 
   later if markdown view needs to support inspection/editing, not just 
   reading.
-  - **Seed script and audit skill are kept separate, not merged.** The 
-  seed-from-backup script (scripts/seed-from-backup.ts) is a destructive 
-  write operation — it wipes and replaces dev.db from a production 
-  backup. The audit-waypoints skill is strictly read-only by design (see 
-  above). Merging them would mean one command sometimes writes and 
-  sometimes only reads, which undermines the "always safe to run" trust 
-  the audit skill was specifically redesigned to earn. (Since Oct 21 
-  the audit skills read the live site's /api/data, not dev.db, so 
-  they no longer depend on the seed script at all.)
   - **"Bridge" vs "Next" terminology still unresolved** (open since Session 
   11, resurfaced Session 14). Decide before touching more surfaces that 
   reference next-stop commentary.
@@ -300,14 +290,12 @@ app/
     project.ts         — per-site settings (NEXT_PUBLIC_*), the Start-here tour pick, the diagram URL (?d=), breadcrumb path and diagram tree
     map-files.ts       — the map's file format: one JSON file per diagram, one record per line (ADR 010)
     map-store.ts       — the store: reads MAP_DIR on every request, queued writes of changed files
-    db-mappers.ts      — link and position validation (edgeStyleData, linkAcrossDiagrams, endsOf, positionOf); its Prisma row mappers are unused
-    db.ts              — unused since json-store (ADR 010); remove-prisma deletes it
+    db-mappers.ts      — the write routes' shared rules: link style and pin checks, where a link may go (linkAcrossDiagrams), positionOf
     waypoint-colors.ts, waypoint-icons.tsx — per-type colours and lucide icons
     make-room.ts       — layout adjustment around new waypoints
     seen.ts            — the red "new to you" halo and the tab-return refresh
     tour-markdown.ts   — markdown view/export text
     edit-passcode.ts   — the optional per-site edit passcode
-    sites.ts           — every site, from MY_SITE_URL and SITE_NAMES
     repo.ts, code-folder.ts — per-browser repo URL and local folder for file links
     mock-data.ts       — seed data (written into an empty map folder unless SEED_ON_EMPTY=false)
   api/
@@ -317,15 +305,11 @@ app/
     tours/             — POST create, PUT/DELETE by id
     diagrams/          — POST create, PUT rename / DELETE by id (Dec 10; d-map can't be deleted)
     appearances/       — POST, PUT/DELETE by waypoint and diagram (Dec 11: a waypoint on another diagram)
-    backup-nightly/, reset-nightly/ — the Vercel crons (nightly backups; the demo's hourly reset)
-prisma/                — unused since json-store (ADR 010); remove-prisma deletes it
 tests/                 — Playwright tests against tests/fixtures/map/, copied fresh to tests/.map/ per run (snapshot-positions.ts and keep-positions.ts put pushed waypoints back)
 scripts/
   map-dev.ts           — map:dev: next dev with MAP_DIR=maps/<name>
   import-map.ts        — map:import: an /api/data dump (URL or file) into maps/<name>/
-  seed-from-backup.ts  — unused since json-store; remove-prisma deletes it
   snapshot-presentation.ts — the view-only Pages snapshot (notes and paths stripped)
-  backup-all-sites.ts, restore-production-from-backup.ts — inherited from upstream, unused here
 maps/
   <name>/              — one subproject's map: <diagram id>.json per diagram, committed, read and written by the app (local/ is plain npm run dev's, gitignored)
 .specify/
@@ -490,7 +474,7 @@ The detail this file used to carry lives in `docs/agent/`, moved there unchanged
   - `built-diagrams.md`: the diagram tree, doors, the frame box, appearances, the Diagrams menu, tours that cross diagrams.
   - `built-links.md`: the link panel, end symbols, reconnecting, label size.
   - `built-sites-and-chrome.md`: the stack and deployment, the header, per-site settings, minimal map, open on tour, the Intro, the plugin history.
-- **Before a schema change, a change to a setting, or publishing a presentation**, read `docs/agent/operations.md`: local development and migrations, the `NEXT_PUBLIC_*` settings that still apply, credential rotation, publishing to GitHub Pages. Upstream's backup, restore, Turso and `main`/`stable` procedures were removed from it on Dec 11.
+- **Before sharing a map, a change to a setting, or publishing a presentation**, read `docs/agent/operations.md`: local development, sharing a map through the repo, the `NEXT_PUBLIC_*` settings that still apply, credential rotation, publishing to GitHub Pages. Upstream's backup, restore, Turso and `main`/`stable` procedures were removed from it on Dec 11.
 - **For background or the old backlog**, read `docs/agent/research.md`: related work and papers, and the "What to work on next" list.
 - **When you add a feature**, put its entry at the end of the right `built-<area>.md` and one line for it in the Feature index here.
 

@@ -1,12 +1,12 @@
-import type {
-  Appearance as DbAppearance,
-  Diagram as DbDiagram,
-  Waypoint as DbWaypoint,
-  Edge as DbEdge,
-  Tour as DbTour,
-  TourWaypoint as DbTourWaypoint,
-} from '../generated/prisma/client';
-import type { Appearance, Diagram, Waypoint, WaypointEdge, Tour, TourStop, WaypointType, EdgeMarker, LineStyle, HandleId } from './types';
+/**
+ * The rules the write routes share (ADR 010; the name is from when these
+ * also mapped database rows): checking a link's style and pin fields
+ * (edgeStyleData, handlesDiagramData, applyEdgeFields), where a link may go
+ * (endsOf, diagramsOn, linkAcrossDiagrams) and a position in a body
+ * (positionOf).
+ */
+
+import type { Appearance, Waypoint, WaypointEdge } from './types';
 import { EDGE_MARKERS, HANDLE_IDS, LINE_STYLES, MAP_DIAGRAM_ID } from './types';
 
 type EdgeStyleKey = 'startMarker' | 'endMarker' | 'lineStyle' | 'sourceHandle' | 'targetHandle';
@@ -20,8 +20,9 @@ const EDGE_STYLE_FIELDS: { key: EdgeStyleKey; allowed: readonly string[] }[] = [
 
 /**
  * The optional look-and-attachment fields of a link in a request body,
- * checked, as Prisma column data (the reverse of toEdge). Each may be left
- * out (unchanged), null or '' (cleared), or one of its allowed values.
+ * checked, for applyEdgeFields: a value sets the field, null clears it. Each
+ * may be left out (unchanged), null or '' (cleared), or one of its allowed
+ * values.
  */
 export function edgeStyleData(
   body: Partial<WaypointEdge>,
@@ -134,60 +135,4 @@ export function positionOf(value: unknown): { x: number; y: number } | null {
   return typeof x === 'number' && Number.isFinite(x) && typeof y === 'number' && Number.isFinite(y)
     ? { x, y }
     : null;
-}
-
-export function toAppearance(row: DbAppearance): Appearance {
-  return { waypointId: row.waypointId, diagramId: row.diagramId, position: { x: row.posX, y: row.posY } };
-}
-
-export function toDiagram(row: DbDiagram): Diagram {
-  return { id: row.id, name: row.name, createdAt: row.createdAt.toISOString() };
-}
-
-export function toWaypoint(row: DbWaypoint): Waypoint {
-  return {
-    id: row.id,
-    label: row.label,
-    // SQLite stores WaypointType as a plain string; safe to cast because only valid union values are written.
-    type: row.type as WaypointType,
-    description: row.description ?? undefined,
-    notes: row.notes ?? undefined,
-    filePath: row.filePath ?? undefined,
-    position: { x: row.posX, y: row.posY },
-    diagramId: row.diagramId,
-    opensDiagramId: row.opensDiagramId,
-  };
-}
-
-export function toEdge(row: DbEdge): WaypointEdge {
-  return {
-    id: row.id,
-    source: row.source,
-    target: row.target,
-    label: row.label ?? undefined,
-    // Plain strings in SQLite; only valid values are written (checked in the routes).
-    ...(row.startMarker ? { startMarker: row.startMarker as EdgeMarker } : {}),
-    ...(row.endMarker ? { endMarker: row.endMarker as EdgeMarker } : {}),
-    ...(row.lineStyle ? { lineStyle: row.lineStyle as LineStyle } : {}),
-    ...(row.sourceHandle ? { sourceHandle: row.sourceHandle as HandleId } : {}),
-    ...(row.targetHandle ? { targetHandle: row.targetHandle as HandleId } : {}),
-    ...(row.handlesDiagramId ? { handlesDiagramId: row.handlesDiagramId } : {}),
-  };
-}
-
-export function toTour(row: DbTour & { waypoints: DbTourWaypoint[] }): Tour {
-  const sorted = [...row.waypoints].sort((a, b) => a.order - b.order);
-  return {
-    id: row.id,
-    name: row.name,
-    description: row.description,
-    ...(row.author ? { author: row.author } : {}),
-    createdAt: row.createdAt.toISOString(),
-    updatedAt: row.updatedAt.toISOString(),
-    diagramId: row.diagramId,
-    stops: sorted.map((tw): TourStop => ({
-      waypointId: tw.waypointId,
-      ...(tw.narrative ? { narrative: tw.narrative } : {}),
-    })),
-  };
 }

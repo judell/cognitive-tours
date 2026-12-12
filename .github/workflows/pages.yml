@@ -31,8 +31,6 @@ jobs:
           node-version: 20
           cache: npm
       - run: npm ci
-      # The client is imported by type only, but the build needs it generated.
-      - run: npx prisma generate
       # `next build` directly: the static export (output 'export', base path
       # /cognitive-tours) is switched on by this variable in next.config.ts.
       - run: npx next build

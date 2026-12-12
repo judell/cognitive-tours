@@ -4,9 +4,7 @@ import { generateFullMapMarkdown, generateTourMarkdown } from '../app/lib/tour-m
 import type { Tour, Waypoint } from '../app/lib/types';
 import { githubFileLink, isLinkPath, linkLabel, normalizeGitHubRepo } from '../app/lib/repo';
 import { vscodeLink } from '../app/lib/code-folder';
-import { getSites } from '../app/lib/sites';
 import { parseSiteColor, parseSiteNotice, pickStartHereTourId } from '../app/lib/project';
-import { resetPlan } from '../app/api/reset-nightly/reset';
 import { EDIT_PASSCODE_HEADER, editAllowed, requireEditPasscode } from '../app/lib/edit-passcode';
 import { START_HERE_SEEN_KEY } from '../app/components/StartHere';
 import { keepPositions } from './keep-positions';
@@ -1291,52 +1289,6 @@ test.describe('search highlights instead of hiding', () => {
     await expect(search).toHaveValue('');
     await expect(page.getByTestId('search-counter')).toHaveCount(0);
     await expect(page.locator('[data-current-match]')).toHaveCount(0);
-  });
-});
-
-test.describe('site list comes from SITE_NAMES', () => {
-  const saved = process.env.SITE_NAMES;
-  test.afterEach(() => {
-    if (saved === undefined) delete process.env.SITE_NAMES;
-    else process.env.SITE_NAMES = saved;
-  });
-
-  test('own site first, then the names, without duplicates', () => {
-    process.env.SITE_NAMES = ' test, acme ,demo,acme,';
-    expect(getSites()).toEqual([null, 'test', 'acme', 'demo']);
-  });
-
-  test('fails loudly when unset or invalid', () => {
-    delete process.env.SITE_NAMES;
-    expect(() => getSites()).toThrow(/SITE_NAMES is not set/);
-    process.env.SITE_NAMES = 'test,Bad Name';
-    expect(() => getSites()).toThrow(/invalid names: Bad Name/);
-  });
-});
-
-test.describe('nightly demo reset', () => {
-  test('runs only on a demo site that opted in', () => {
-    const demo = 'Cognitive Tours (demo)';
-    expect(resetPlan({})).toEqual({ skip: 'RESET_NIGHTLY_FROM is not set' });
-    expect(resetPlan({ RESET_NIGHTLY_FROM: 'demo-canonical' })).toHaveProperty('skip');
-    expect(resetPlan({ RESET_NIGHTLY_FROM: 'demo-canonical', NEXT_PUBLIC_PROJECT_NAME: 'Acme' })).toHaveProperty('skip');
-    expect(resetPlan({ RESET_NIGHTLY_FROM: 'demo-canonical', NEXT_PUBLIC_PROJECT_NAME: 'Demolition crew' })).toHaveProperty('skip');
-    expect(resetPlan({ RESET_NIGHTLY_FROM: 'backups/x.json', NEXT_PUBLIC_PROJECT_NAME: demo })).toHaveProperty('skip');
-
-    const canonical = resetPlan({ RESET_NIGHTLY_FROM: 'demo-canonical', NEXT_PUBLIC_PROJECT_NAME: demo });
-    expect(canonical).toMatchObject({ source: 'demo-canonical' });
-    expect('data' in canonical && canonical.data.waypoints.length).toBeGreaterThan(0);
-    expect(resetPlan({ RESET_NIGHTLY_FROM: 'demo-flask', NEXT_PUBLIC_PROJECT_NAME: 'Flask (demo)' })).toMatchObject({ source: 'demo-flask' });
-    const empty = resetPlan({ RESET_NIGHTLY_FROM: 'empty', NEXT_PUBLIC_PROJECT_NAME: 'Demo 3' });
-    expect('data' in empty && empty.data).toEqual({ waypoints: [], edges: [], tours: [] });
-  });
-
-  test('the route does nothing on a site that did not opt in', async ({ request }) => {
-    const before = await (await request.get('/api/data')).json();
-    const res = await request.get('/api/reset-nightly');
-    expect(res.status()).toBe(204);
-    const after = await (await request.get('/api/data')).json();
-    expect(after.waypoints.length).toBe(before.waypoints.length);
   });
 });
 

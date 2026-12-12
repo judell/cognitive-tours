@@ -7,7 +7,6 @@ const PRESENTATION = process.env.NEXT_PUBLIC_PRESENTATION?.trim() === 'true';
 const PRESENTATION_BASE_PATH = '/cognitive-tours';
 
 const nextConfig: NextConfig = {
-  serverExternalPackages: ['better-sqlite3'],
   // No "N" dev-tools badge: it sits bottom-left on top of the map's corner
   // controls (zoom, fit view, link label size) and swallows their clicks.
   devIndicators: false,
