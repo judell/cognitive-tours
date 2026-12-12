@@ -292,3 +292,58 @@ The stack and deployment, the header, per-site settings (open on tour, minimal m
   (Dec 10, later: the setting also shapes the waypoint card: no 
   narrative bar, Description always open and editable, no Notes, More 
   collapsed; see the third round of `feature-diagrams` below.)
+
+- **View-only presentations on GitHub Pages** (Dec 11, 
+  `pages-presentation`; `next.config.ts`, `app/lib/project.ts`, 
+  `app/layout.presentation.tsx`, `app/page.presentation.tsx` and 
+  `app/[name]/page.presentation.tsx` (new), `CognitiveToursApp.tsx`, 
+  `WaypointGraph.tsx`, `WaypointDetail.tsx`, `LinkDetail.tsx`, 
+  `scripts/snapshot-presentation.ts`, `.github/workflows/pages.yml`). 
+  Jon, Dec 11: "package up the Bram Studio diagrams and tours, 
+  essentially the experience that is running in the app now ... as a 
+  view-only presentation on this repo's GitHub pages"; then, several 
+  presentations at different sub-URLs. **A build setting,** 
+  `NEXT_PUBLIC_PRESENTATION=true` (`PRESENTATION` in `project.ts`), 
+  which implies `MINIMAL_MAP` and `OPEN_ON_TOUR`. With it, 
+  `next.config.ts` adds `output: 'export'`, `basePath` and 
+  `assetPrefix` `/cognitive-tours` (`PRESENTATION_BASE_PATH`; keep the 
+  two in step), `trailingSlash`, unoptimized images and 
+  `pageExtensions: ['presentation.tsx']`, so the only routes are the 
+  `*.presentation.tsx` files: an index at `/cognitive-tours/` listing 
+  the presentations (a meta refresh forwards to the one when there is 
+  exactly one), one page per presentation at `/cognitive-tours/<name>/` 
+  (`generateStaticParams` over the folders of `public/presentation/` 
+  that hold a `data.json`; `dynamicParams = false`), and their layout, 
+  the normal one without Vercel Analytics. The normal app 
+  (`app/page.tsx`, `app/layout.tsx`) and every API route (`route.ts`) 
+  are out of that build; the normal build ignores the 
+  `*.presentation.tsx` files (their basename isn't `page` or `layout`) 
+  and its routes are unchanged. **Data:** each presentation is 
+  `public/presentation/<name>/data.json`, an `/api/data` snapshot 
+  without each waypoint's `notes` and `filePath`, written by 
+  `npm run snapshot:presentation -- <name> [url | file]` (default 
+  source `http://localhost:3000/api/data`, GET only) and committed. The 
+  page passes its name to `CognitiveToursApp` (`presentation` prop), 
+  which loads `dataUrl(name)` instead of `/api/data`; the 
+  come-back-to-the-tab refresh is off. `?d=` deep links work under 
+  `/cognitive-tours/<name>/`. **View-only:** `apiFetch` refuses any 
+  non-GET; hidden are the stack's New waypoint, New diagram in the 
+  Diagrams menu, New tour and Delete tour in the Tours menu, the 
+  diagram ⋯ menu and click-to-rename in the breadcrumb, rename on the 
+  tour title and the selection bar; React Flow gets 
+  `nodesDraggable`, `nodesConnectable` and `edgesReconnectable` false 
+  and no selection keys (no box or ⌘-click selection); the card gets no 
+  editing handlers, so title, type and Markdown description are text, 
+  with no Opens picker, Show on, Add/Remove from tour or Delete (Also 
+  on, Prev, Next and × stay); the link card is From, to and the label 
+  as text; undo, the red halos and the seen list (`useSeen` never 
+  starts) are off. The header reads **Cognitive Tours** and "View-only 
+  presentation" (`view-only-note`). **Publishing:** 
+  `.github/workflows/pages.yml` (see operations, "Publishing the 
+  presentations"). No Playwright test (the suite's `.env.test` can't 
+  set the flag); checked headless against a scratch export served under 
+  `/cognitive-tours/` (index forwards to `studio/`; Overview with stop 1 
+  glowing; the card has no inputs and no buttons but Prev, Next and ×; 
+  Next crosses into Podcast and Transcription with `?d=`; a drag moves 
+  nothing; the link card has no buttons; a `?d=` deep link lands on 
+  Podcast; no non-GET request from the app, no page errors) ✅

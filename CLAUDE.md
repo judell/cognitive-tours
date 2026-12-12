@@ -37,6 +37,7 @@ Each of these has cost a session before; the procedures are in `docs/agent/opera
 - **Back up every site before a migration, and migrate every Turso database before a release.** Vercel builds don't run migrations, and every site's code reads the new columns the moment it deploys.
 - **`main` deploys only the owner's site; `stable` deploys the other 18.** Releasing is `git push origin main:stable`, a deliberate step; never commit to `stable` directly.
 - **Rotate any credential that has been exposed** (chat, docs, a commit message, a commit): treat it as a real leak.
+- **`public/presentation/<name>/data.json` is published publicly** (GitHub Pages, on every push to `main` that changes it). Snapshot only what may be public, and review its diff before committing.
 
 ---
 
@@ -455,6 +456,7 @@ One line per built feature, by area, in the order of its file; the entry itself,
 - **An audit for intent drift: `/audit-intent`** (Dec 3)
 - **"Start here" is now "Intro"** (Dec 7)
 - **A minimal map: the first stop glows, and a setting strips the chrome** (Dec 10)
+- **View-only presentations on GitHub Pages** (Dec 11)
 
 ---
 

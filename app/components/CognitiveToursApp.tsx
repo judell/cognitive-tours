@@ -17,6 +17,7 @@ import type { Box } from '@/app/lib/make-room';
 import {
   MINIMAL_MAP,
   OPEN_ON_TOUR,
+  PRESENTATION,
   PROJECT_NAME,
   ROOT_DIAGRAM_ID,
   SITE_COLOR,
@@ -25,6 +26,7 @@ import {
   diagramIdFromSearch,
   diagramPathTo,
   diagramSearch,
+  dataUrl,
   diagramTree,
   pickStartHereTourId,
 } from '@/app/lib/project';
@@ -216,6 +218,11 @@ class ApiError extends Error {
 }
 
 async function apiFetch(url: string, options: RequestInit): Promise<Response> {
+  // The view-only presentation build has no server: every write is refused
+  // here too, behind the hidden controls.
+  if (PRESENTATION && (options.method ?? 'GET').toUpperCase() !== 'GET') {
+    throw new ApiError(405, 'This is a view-only presentation.');
+  }
   pendingWrites++;
   try {
     let passcode = savedPasscode();
@@ -449,7 +456,12 @@ function DiagramMenu({
   );
 }
 
-export default function CognitiveToursApp() {
+/**
+ * `presentation`: in the presentation build (NEXT_PUBLIC_PRESENTATION), the
+ * name of the presentation this page shows, whose snapshot it loads
+ * (app/[name]/page.presentation.tsx). Unset on every normal site.
+ */
+export default function CognitiveToursApp({ presentation }: { presentation?: string } = {}) {
   const [waypoints, setWaypoints] = useState<Waypoint[]>([]);
   const [edges, setEdges] = useState<WaypointEdge[]>([]);
   const [tours, setTours] = useState<Tour[]>([]);
@@ -510,7 +522,9 @@ export default function CognitiveToursApp() {
 
   // Red "new" halo on what this browser hasn't seen yet (app/lib/seen.ts).
   const { newAtLoad, arrivedAfterLoad, isNewWaypoint, isNewStop, markWaypointsSeen, markStopsSeen } =
-    useSeen(waypoints, tours, loadState === 'ready');
+    // Not in the view-only presentation build: nothing is new to a reader,
+    // and the seen list is never written.
+    useSeen(waypoints, tours, loadState === 'ready' && !PRESENTATION);
   // Waypoints the graph should make room for (app/lib/make-room.ts): ones you
   // create, once per page load the new ones a skill or teammate added, and
   // those that turn up when the map refreshes on your return to the tab.
@@ -690,7 +704,8 @@ export default function CognitiveToursApp() {
   useEffect(() => {
     void (async () => {
       try {
-        const res = await fetch('/api/data');
+        // The presentation build reads the presentation's committed snapshot.
+        const res = await fetch(dataUrl(presentation));
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const text = await res.text();
         const data = JSON.parse(text) as BulkDataResponse;
@@ -715,7 +730,7 @@ export default function CognitiveToursApp() {
         setLoadState('error');
       }
     })();
-  }, []);
+  }, [presentation]);
 
   const clearErrorAfterDelay = useCallback(() => {
     setTimeout(() => setErrorMessage(null), 5000);
@@ -737,6 +752,8 @@ export default function CognitiveToursApp() {
   const busyRef = useRef(false);
   busyRef.current = form.open || tourEditorOpen || loadState !== 'ready';
   useEffect(() => {
+    // The presentation build's snapshot never changes under it.
+    if (PRESENTATION) return;
     let lastTry = 0;
     const blocked = () =>
       busyRef.current ||
@@ -804,6 +821,7 @@ export default function CognitiveToursApp() {
   }, [undoToast]);
 
   const pushUndo = useCallback((entry: UndoEntry) => {
+    if (PRESENTATION) return;
     undoStackRef.current = [...undoStackRef.current, entry].slice(-UNDO_LIMIT);
     setUndoToast(entry);
   }, []);
@@ -2408,6 +2426,11 @@ export default function CognitiveToursApp() {
         style={SITE_COLOR ? { backgroundColor: SITE_COLOR } : undefined}
       >
         <h1 className="text-lg font-bold leading-7 text-white whitespace-nowrap">Cognitive Tours</h1>
+        {PRESENTATION && (
+          <p data-testid="view-only-note" className="text-sm text-gray-300 whitespace-nowrap">
+            View-only presentation
+          </p>
+        )}
         {/* A minimal map (Dec 10, NEXT_PUBLIC_MINIMAL_MAP): the title is the whole row.
             Nothing below here renders, so the Intro never opens and the tour
             editor's Escape handlers are never installed. */}
@@ -2573,9 +2596,13 @@ export default function CognitiveToursApp() {
               onSelectTour={id => guardPanelEdit(() => selectTourAnywhere(id))}
               onCreateTour={createTourFromMenu}
               onDeleteTour={deleteTour}
-              onRenameTour={name => {
-                if (activeTourId) updateTour(activeTourId, { name });
-              }}
+              onRenameTour={
+                PRESENTATION
+                  ? undefined
+                  : name => {
+                      if (activeTourId) updateTour(activeTourId, { name });
+                    }
+              }
               onTourMenuOpenChange={setTourMenuOpen}
               onCreateDiagram={createDiagramWithDoor}
               onMakeDiagram={makeDiagramFromSelection}
@@ -2587,7 +2614,7 @@ export default function CognitiveToursApp() {
           )}
           {/* Rename / Delete for the diagram shown, in the breadcrumb's nav (a portal).
               One instance, never keyed: see DiagramMenu. */}
-          {breadcrumbEl && !showingMarkdown && (
+          {breadcrumbEl && !showingMarkdown && !PRESENTATION && (
             <DiagramMenu
               container={breadcrumbEl}
               name={currentDiagram.name}
@@ -2621,7 +2648,7 @@ export default function CognitiveToursApp() {
                   onDelete={deleteEdge}
                   onSetStyle={updateEdge}
                   pinnedHere={selectedEdge.handlesDiagramId === currentDiagramId}
-                  onUnpin={unpinEdge}
+                  onUnpin={PRESENTATION ? undefined : unpinEdge}
                   editGuardRef={panelEditRef}
                 />
               ) : (
@@ -2630,7 +2657,9 @@ export default function CognitiveToursApp() {
                   key={selectedWaypoint!.id}
                   waypoint={selectedWaypoint!}
                   narrative={currentNarrative}
-                  onSaveField={updateWaypoint}
+                  // The view-only presentation build passes no editing
+                  // handlers, so the card renders as text.
+                  onSaveField={PRESENTATION ? undefined : updateWaypoint}
                   onDescriptionFocus={id => {
                     markWaypointsSeen([id]);
                     clearJustCreated(id);
@@ -2639,18 +2668,18 @@ export default function CognitiveToursApp() {
                   onEdit={openEditForm}
                   onDelete={deleteWaypoint}
                   tourMembership={tourMembership}
-                  onAddToTour={addToTour}
-                  onRemoveFromTour={removeFromTour}
+                  onAddToTour={PRESENTATION ? undefined : addToTour}
+                  onRemoveFromTour={PRESENTATION ? undefined : removeFromTour}
                   alsoOn={alsoOn}
                   onGoToDiagram={diagramId => navigateTo(diagramId, { selectId: selectedWaypoint!.id })}
-                  showOnCandidates={isFrameSelected ? [] : showOnCandidates}
-                  onShowOn={diagramId => showOnDiagram([selectedWaypoint!.id], diagramId)}
+                  showOnCandidates={isFrameSelected || PRESENTATION ? [] : showOnCandidates}
+                  onShowOn={PRESENTATION ? undefined : diagramId => showOnDiagram([selectedWaypoint!.id], diagramId)}
                   appearsHere={!isFrameSelected && appearingIds.has(selectedWaypoint!.id)}
                   diagramChoices={diagrams.map(d => ({ id: d.id, name: d.name }))}
                   homeDiagramId={diagramOf(selectedWaypoint!)}
                   isFrame={isFrameSelected}
-                  onSetOpens={choice => setOpensDiagram(selectedWaypoint!.id, choice)}
-                  onRemoveAppearance={removeAppearance}
+                  onSetOpens={PRESENTATION ? undefined : choice => setOpensDiagram(selectedWaypoint!.id, choice)}
+                  onRemoveAppearance={PRESENTATION ? undefined : removeAppearance}
                 />
               )}
             </WaypointDialog>

@@ -67,7 +67,34 @@ export const START_HERE_TOUR: string | null = process.env.NEXT_PUBLIC_START_HERE
  * tour on a plain launch and the child's on a deep link. Off everywhere by
  * default; set per site and inlined at build time.
  */
-export const OPEN_ON_TOUR: boolean = process.env.NEXT_PUBLIC_OPEN_ON_TOUR?.trim() === 'true';
+/**
+ * The presentation build (Dec 11, pages-presentation): when
+ * NEXT_PUBLIC_PRESENTATION is exactly "true", the app is built as a static,
+ * view-only export for GitHub Pages (next.config.ts sets output 'export', the
+ * base path below and pageExtensions ['presentation.tsx'], so only the
+ * files named *.presentation.tsx under app/ are routes). Each presentation is a folder
+ * `public/presentation/<name>/` holding a committed snapshot, `data.json`
+ * (scripts/snapshot-presentation.ts), served at `<basePath>/<name>/`; the
+ * app loads that snapshot instead of /api/data, never refreshes it, refuses
+ * every write, and hides every control that would make one. It implies
+ * MINIMAL_MAP and OPEN_ON_TOUR.
+ */
+export const PRESENTATION: boolean = process.env.NEXT_PUBLIC_PRESENTATION?.trim() === 'true';
+
+/** The path GitHub Pages serves the presentations under (the repo's name). */
+export const PRESENTATION_BASE_PATH = '/cognitive-tours';
+
+/**
+ * Where the app loads its data: a presentation's snapshot when the build is
+ * a presentation and a name is given, else the API.
+ */
+export function dataUrl(presentation: string | null | undefined): string {
+  return PRESENTATION && presentation
+    ? `${PRESENTATION_BASE_PATH}/presentation/${encodeURIComponent(presentation)}/data.json`
+    : '/api/data';
+}
+
+export const OPEN_ON_TOUR: boolean = PRESENTATION || process.env.NEXT_PUBLIC_OPEN_ON_TOUR?.trim() === 'true';
 
 /**
  * A minimal map (Dec 10): when NEXT_PUBLIC_MINIMAL_MAP is exactly "true",
@@ -79,7 +106,7 @@ export const OPEN_ON_TOUR: boolean = process.env.NEXT_PUBLIC_OPEN_ON_TOUR?.trim(
  * Meant with OPEN_ON_TOUR, since there is then no selector to pick a tour.
  * Off everywhere by default; set per site and inlined at build time.
  */
-export const MINIMAL_MAP: boolean = process.env.NEXT_PUBLIC_MINIMAL_MAP?.trim() === 'true';
+export const MINIMAL_MAP: boolean = PRESENTATION || process.env.NEXT_PUBLIC_MINIMAL_MAP?.trim() === 'true';
 
 /**
  * Diagrams (Dec 10): a site is a tree of linked diagrams, each small enough

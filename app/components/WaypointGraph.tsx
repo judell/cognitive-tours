@@ -32,7 +32,7 @@ import { HANDLE_IDS, WAYPOINT_TYPES } from '@/app/lib/types';
 import { WAYPOINT_COLORS } from '@/app/lib/waypoint-colors';
 import { WaypointTypeIcon } from '@/app/lib/waypoint-icons';
 import { makeRoom, type Box } from '@/app/lib/make-room';
-import { CANVAS_COLOR, MINIMAL_MAP } from '@/app/lib/project';
+import { CANVAS_COLOR, MINIMAL_MAP, PRESENTATION } from '@/app/lib/project';
 
 type WaypointNodeData = {
   waypoint: Waypoint;
@@ -1974,7 +1974,13 @@ function Graph({
           onConnectEnd={onConnectEnd}
           // Loose: every attachment point both starts and receives links (see HANDLE_SPOTS).
           connectionMode={ConnectionMode.Loose}
-          edgesReconnectable
+          // The view-only presentation build (NEXT_PUBLIC_PRESENTATION): no
+          // drags, no links drawn or reattached, no box or ⌘-click selection.
+          nodesDraggable={!PRESENTATION}
+          nodesConnectable={!PRESENTATION}
+          edgesReconnectable={!PRESENTATION}
+          selectionKeyCode={PRESENTATION ? null : undefined}
+          multiSelectionKeyCode={PRESENTATION ? null : undefined}
           onReconnectStart={onReconnectStart}
           onReconnect={onReconnect}
           onNodeClick={onNodeClick}
@@ -2011,6 +2017,8 @@ function Graph({
             {/* An empty box about to be filled (Dec 10, tour-icon; SquarePlus
                 until then: "new waypoint needs a different icon than + which is
                 taken by zoom in"). */}
+            {/* Not in the view-only presentation build (NEXT_PUBLIC_PRESENTATION). */}
+            {!PRESENTATION && (
             <button
               type="button"
               onClick={onAddWaypointClick}
@@ -2021,6 +2029,7 @@ function Graph({
             >
               <SquareDashed size={18} aria-hidden="true" />
             </button>
+            )}
             {/* The Diagrams menu (Dec 11, diagrams-menu Part A), anchored above
                 its button: every diagram as a tree, then New diagram (a name, a
                 type for the door, Create; the app makes all three and descends). */}
@@ -2056,6 +2065,8 @@ function Graph({
                       </button>
                     );
                   })}
+                  {/* View-only presentation: the tree alone, no New diagram. */}
+                  {!PRESENTATION && (<>
                   <div className="border-t border-gray-200 my-1" />
                   {namingDiagram ? (
                     <div className="flex flex-col gap-2 px-1 py-0.5">
@@ -2113,6 +2124,7 @@ function Graph({
                       <span>New diagram</span>
                     </button>
                   )}
+                  </>)}
                 </div>
               )}
               <button
@@ -2182,6 +2194,8 @@ function Graph({
                       ))}
                     </>
                   )}
+                  {/* View-only presentation: the tours alone, no New or Delete tour. */}
+                  {!PRESENTATION && (<>
                   <div className="border-t border-gray-200 my-1" />
                   {namingTour ? (
                     <div className="flex items-center gap-1.5 px-1 py-0.5">
@@ -2237,6 +2251,7 @@ function Graph({
                       <span>Delete tour</span>
                     </button>
                   )}
+                  </>)}
                 </div>
               )}
               <button
@@ -2312,7 +2327,7 @@ function Graph({
             )}
           </div>
           )}
-          {batchIds.length >= 2 && (
+          {batchIds.length >= 2 && !PRESENTATION && (
             <div
               data-testid="selection-bar"
               role="toolbar"

@@ -6,6 +6,7 @@ import { EDGE_MARKERS } from '@/app/lib/types';
 import { WAYPOINT_COLORS } from '@/app/lib/waypoint-colors';
 import { WaypointTypeIcon } from '@/app/lib/waypoint-icons';
 import type { PanelEditGuard } from './WaypointDetail';
+import { PRESENTATION } from '@/app/lib/project';
 
 interface LinkDetailProps {
   edge: WaypointEdge;
@@ -186,7 +187,16 @@ export default function LinkDetail({
 
         <div className="border-t pt-3">
           <div className="font-medium text-gray-600 mb-1 text-base">Label</div>
-          {editing ? (
+          {PRESENTATION ? (
+            // The view-only presentation build: the label as text, no editor.
+            edge.label ? (
+              <p data-testid="link-label" className="text-base text-gray-700 leading-relaxed whitespace-pre-wrap">
+                {edge.label}
+              </p>
+            ) : (
+              <p className="text-sm text-gray-400">No label.</p>
+            )
+          ) : editing ? (
             <div className="flex flex-col gap-2" data-testid="edit-label">
               <textarea
                 aria-label="Label"
@@ -236,6 +246,8 @@ export default function LinkDetail({
           )}
         </div>
 
+        {/* Not in the view-only presentation build: From, to and the label only. */}
+        {!PRESENTATION && (<>
         <div className="border-t pt-3 flex flex-col gap-3" data-testid="link-style">
           <div className="font-medium text-gray-600 text-base">Symbols and line</div>
           <MarkerRow
@@ -301,6 +313,7 @@ export default function LinkDetail({
             Delete
           </button>
         </div>
+        </>)}
       </div>
     </div>
   );

@@ -8,7 +8,7 @@ import { WAYPOINT_TYPES } from '@/app/lib/types';
 import { WAYPOINT_COLORS } from '@/app/lib/waypoint-colors';
 import { WaypointTypeIcon } from '@/app/lib/waypoint-icons';
 import { useCodeFolder, vscodeLink } from '@/app/lib/code-folder';
-import { MINIMAL_MAP } from '@/app/lib/project';
+import { MINIMAL_MAP, PRESENTATION } from '@/app/lib/project';
 import { githubFileLink, isLinkPath, linkLabel, normalizeGitHubRepo, SITE_REPO_URL, useRepoUrl } from '@/app/lib/repo';
 
 interface WaypointDetailProps {
@@ -699,7 +699,9 @@ export default function WaypointDetail({
         {MINIMAL_MAP ? (
           <>
             {opensLine}
-            <div className="space-y-2">{actionButtons}</div>
+            {/* The view-only presentation build passes no editing handlers,
+                so title, type and description are text; no buttons either. */}
+            {!PRESENTATION && <div className="space-y-2">{actionButtons}</div>}
           </>
         ) : (
         /* File links, Edit and Delete: optional, so folded until wanted. */

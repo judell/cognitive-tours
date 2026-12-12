@@ -260,3 +260,32 @@ Backups, restore, Turso migrations, the `main`/`stable` branches, the sites and 
   missing, the backup script and the nightly backup stop with an error 
   rather than back up fewer sites.
   - **Rotate any credential immediately if it's ever pasted into chat, docs, commit messages, or committed by mistake** — treat exposure to any external system (including this chat) as equivalent to a real leak. Sequence: generate new → invalidate all → generate final → update Vercel → update local `.env` → redeploy. See known issue below re: confirming redeploy actually triggers.
+
+## Publishing the presentations
+
+View-only copies of a map are published to GitHub Pages at 
+`https://<owner>.github.io/cognitive-tours/<name>/`, with an index at 
+`/cognitive-tours/` (see "View-only presentations on GitHub Pages" in 
+`built-sites-and-chrome.md`). Each is a committed snapshot, 
+`public/presentation/<name>/data.json`, and **it is public**: what goes 
+in it is what the world can read.
+
+- **One-time:** in the GitHub repo, Settings → Pages → Source: **GitHub 
+  Actions**.
+- **Add or refresh a presentation:** with the map on the dev server at 
+  `localhost:3000`, run `npm run snapshot:presentation -- <name>` (or 
+  `-- <name> <url-or-backup.json>` for another source; the name is 
+  lowercase letters, digits and dashes). It strips waypoint `notes` and 
+  `filePath`. Review the diff, commit the file, push `main`: 
+  `.github/workflows/pages.yml` runs on any change under 
+  `public/presentation/**` (or by hand: Actions → Pages presentation → 
+  **Run workflow**) and builds with `NEXT_PUBLIC_PRESENTATION=true 
+  npx next build` into `out/`. A new folder is a new presentation; 
+  delete a folder to take one down.
+- **Try it locally first:** in a scratch copy (not the repo, whose 
+  `.next` the dev server uses), `npx prisma generate`, 
+  `NEXT_PUBLIC_PRESENTATION=true npx next build`, then serve a folder 
+  holding `cognitive-tours -> out` (e.g. `python3 -m http.server 3014`) 
+  and open `http://localhost:3014/cognitive-tours/`.
+- The workflow's actions are pinned to commit SHAs; bump them 
+  deliberately.
