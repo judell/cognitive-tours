@@ -171,6 +171,7 @@ presets in "What is built and working" for the concrete implementation.
 - **Layout adjustment, not auto-layout** (Nov 7): new waypoints get room 
   by pushing neighbours aside (`app/lib/make-room.ts`), never by 
   re-laying out the map, to preserve the user's mental map.
+  **The one sanctioned auto-arrangement** (Dec 11, `app/lib/arrange.ts`): boxes linked to a diagram's frame are laid out under it (inputs left, outputs below, runs on right), only on a just-made diagram or when asked (the diagram menu's Arrange around frame, undoable); never on load or any other edit.
 - **Tours will move to their own tab** — the main graph is a map for exploration; tours are guided paths. These are different purposes and warrant separate views. Dimming non-tour nodes on the main graph is no longer the desired approach. Tours tab should use Dagre auto-layout (left-to-right or top-to-bottom) rather than manual positioning. But - a counterpoint is that "preserving the users' mental map" is also key... so not working on this for now!
 - **Waypoint content must be context-free.** A waypoint's description/notes should make sense regardless of which tour (or no tour) brought a reader to it. Tour-specific transition narrative ("now that you've seen X, let's look at Y") does not belong in waypoint notes — it contaminates the waypoint for every other entry point. For now, if a transition insight is worth keeping, prefer rephrasing it as a standalone true fact about the waypoint itself, or hold it in the tour's own description field as a stopgap. 
 - **Tours as markdown.** Using live-render for a tour's markdown versus archived snapshot and the markodwn view is toggled from the tour bar.
@@ -391,6 +392,7 @@ One line per built feature, by area, in the order of its file; the entry itself,
 - **Closing the card refits the diagram on a minimal map; no phantom selection bar** (Dec 11)
 - **The Tours menu and the Tour: selector list every tour on the site** (Dec 11)
 - **A tour's name is editable in place on the map** (Dec 11)
+- **Dimmed links keep faded labels; links between tour stops show at 60 %** (Dec 11)
 
 ### Diagrams → `docs/agent/built-diagrams.md`
 
@@ -410,6 +412,7 @@ One line per built feature, by area, in the order of its file; the entry itself,
 - **The frame box takes links like any waypoint** (Dec 11)
 - **A tour can cross diagrams** (Dec 11)
 - **Soft door arrows** (Dec 11)
+- **Arrange around frame** (Dec 11)
 
 ### Links → `docs/agent/built-links.md`
 
@@ -418,6 +421,7 @@ One line per built feature, by area, in the order of its file; the entry itself,
 - **Links can be edited: a panel, end symbols, and reattachable ends** (Dec 9)
 - **Link size follows the zoom; the Aa button is gone** (Dec 11)
 - **Link vocabulary: socket and bar symbols, dotted and double lines** (Dec 11)
+- **Links attach at facing sides on each diagram unless pinned there by hand; Unpin** (Dec 11; migration `20261211180000_add_edge_handles_diagram`)
 
 ### Sites and chrome → `docs/agent/built-sites-and-chrome.md`
 

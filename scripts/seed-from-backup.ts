@@ -125,6 +125,12 @@ async function main() {
       source: e.source,
       target: e.target,
       label: e.label ?? null,
+      startMarker: e.startMarker ?? null,
+      endMarker: e.endMarker ?? null,
+      lineStyle: e.lineStyle ?? null,
+      sourceHandle: e.sourceHandle ?? null,
+      targetHandle: e.targetHandle ?? null,
+      handlesDiagramId: e.handlesDiagramId ?? null,
     })),
   });
 

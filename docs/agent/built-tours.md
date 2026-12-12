@@ -164,6 +164,13 @@ How a tour is read and stepped (the dialog, docent narratives, the camera), the 
   See "A tour is read by clicking".) (Dec 11: the dotted amber guide is 
   gone; where consecutive stops have no link nothing is drawn. See "The 
   door is a member of its diagram".)
+  (Dec 11, `dimmed-link-labels`: a dimmed link keeps its label, faded 
+  with its line (the label sits inside the edge's group, so `ct-dimmed` 
+  fades it); and links between two stops of the active tour that are not 
+  on the trail or bridge are `ct-tour-link`, 60 % opacity, from the 
+  moment the tour is selected, before any stop is open. Unrelated links 
+  stay `ct-dimmed` (20 %). A search's non-matching links keep faded 
+  labels.)
 
 - **A tour is read by clicking; the map stays whole** (Dec 10; 
   `app/components/WaypointDialog.tsx` new, `WaypointGraph.tsx`, 

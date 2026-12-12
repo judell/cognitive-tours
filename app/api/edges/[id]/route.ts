@@ -1,13 +1,14 @@
 import { requireEditPasscode } from '@/app/lib/edit-passcode';
 import { prisma } from '@/app/lib/db';
 import { Prisma } from '@/app/generated/prisma/client';
-import { edgeStyleData, linkAcrossDiagrams, toEdge } from '@/app/lib/db-mappers';
+import { edgeStyleData, handlesDiagramData, linkAcrossDiagrams, toEdge } from '@/app/lib/db-mappers';
 import type { WaypointEdge } from '@/app/lib/types';
 
 /**
  * Changes a link: its label, its two ends (Reverse, reconnect), the symbol at
- * each end, its line style and its attachment points. Fields left out stay as
- * they are.
+ * each end, its line style, its attachment points and the diagram they are
+ * pinned on (handlesDiagramId, a known diagram or null). Fields left out stay
+ * as they are.
  */
 export async function PUT(
   request: Request,
@@ -26,6 +27,12 @@ export async function PUT(
     }
     const style = edgeStyleData(body);
     if ('error' in style) return Response.json({ error: style.error }, { status: 400 });
+    // The diagram the attachment points are pinned on (a known one), or null.
+    const pin = await handlesDiagramData(
+      body,
+      async d => (await prisma.diagram.count({ where: { id: d } })) > 0,
+    );
+    if ('error' in pin) return Response.json({ error: pin.error }, { status: 400 });
     // Moving an end (reconnect, Reverse): both ends must stay on one common
     // diagram, by home, appearance or as its door (linkAcrossDiagrams).
     if (body.source !== undefined || body.target !== undefined) {
@@ -51,6 +58,7 @@ export async function PUT(
         ...(body.source !== undefined && { source: body.source }),
         ...(body.target !== undefined && { target: body.target }),
         ...style.data,
+        ...pin.data,
       },
     });
     return Response.json(toEdge(row));

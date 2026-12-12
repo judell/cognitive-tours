@@ -19,6 +19,12 @@ interface LinkDetailProps {
   onDelete: (id: string) => void;
   /** Saves the symbol at an end or the line style; each click saves at once. */
   onSetStyle: (id: string, style: { startMarker?: EdgeMarker; endMarker?: EdgeMarker; lineStyle?: LineStyle }) => void;
+  /**
+   * Whether this link's attachment points are pinned on the diagram shown
+   * (Dec 11, link-sides-per-diagram); Unpin returns it to the facing sides.
+   */
+  pinnedHere?: boolean;
+  onUnpin?: (id: string) => void;
   onCollapse?: () => void;
   tourSuspended?: boolean;
   onResumeTour?: () => void;
@@ -99,6 +105,8 @@ export default function LinkDetail({
   onReverse,
   onDelete,
   onSetStyle,
+  pinnedHere = false,
+  onUnpin,
   onCollapse,
   tourSuspended,
   onResumeTour,
@@ -262,6 +270,21 @@ export default function LinkDetail({
             </div>
           </div>
         </div>
+
+        {pinnedHere && onUnpin && (
+          <p data-testid="link-pinned" className="text-sm text-gray-500">
+            Sides pinned on this diagram ·{' '}
+            <button
+              type="button"
+              data-testid="link-unpin"
+              onClick={() => onUnpin(edge.id)}
+              title="Attach at the sides that face each other, as on other diagrams"
+              className="text-blue-600 hover:underline"
+            >
+              Unpin
+            </button>
+          </p>
+        )}
 
         <div className="flex gap-2 border-t pt-3">
           <button

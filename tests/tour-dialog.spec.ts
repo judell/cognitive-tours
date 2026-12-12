@@ -308,7 +308,7 @@ test('the Intro\'s "Step through a tour" rings the glowing first stop', async ({
     const box = (await start.boundingBox())!;
     return Math.abs(ring.x + 4 - box.x) < 3 && Math.abs(ring.y + 4 - box.y) < 3;
   }).toBe(true);
-  await card.getByRole('button', { name: 'Next' }).click();
+  // Since strip-plugin-skills (Dec 11) this is the Intro's last step.
   await card.getByRole('button', { name: 'Done' }).click();
   await expect(card).toHaveCount(0);
   // The tour it selected (the map's first, or the site's Start here tour) is

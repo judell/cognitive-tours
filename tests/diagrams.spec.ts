@@ -1639,3 +1639,157 @@ test('deleting a waypoint at home removes its appearance; undo puts back the way
   await expect(node(page, visitorLabel)).toBeVisible();
   await expect(page.getByTestId(`rf__edge-${edgeId}`)).toBeVisible();
 });
+
+// Arrange around frame (Dec 11, labels-sides-arrange Part C): a diagram's
+// ⋯ menu lays the boxes out under the frame: boxes whose links point into
+// the frame at the left, outputs below, "runs on" (socket end) at the right,
+// the rest as a block below. One undo step puts every box back.
+
+test('Arrange around frame (⋯ menu): inputs left, output below, runs on right, the rest below; undo restores every position', async ({ page, request }) => {
+  const { diagramId, diagramName, doorId } = await makeChild(request, { empty: true });
+  const suffix = rand();
+  const spots: Record<string, { x: number; y: number }> = {
+    In: { x: 700, y: 600 },
+    Out: { x: 100, y: 100 },
+    Run: { x: 400, y: 900 },
+    Free: { x: 0, y: 300 },
+  };
+  const ids: Record<string, string> = {};
+  const labels: Record<string, string> = {};
+  for (const [key, position] of Object.entries(spots)) {
+    ids[key] = `w-arr-${key}-${Date.now()}-${suffix}`;
+    labels[key] = `Arr ${key} ${suffix}`;
+    const res = await request.post('/api/waypoints', {
+      data: { id: ids[key], label: labels[key], type: 'Code Component', description: `About ${key}.`, diagramId, position },
+    });
+    expect(res.ok(), await res.text()).toBeTruthy();
+    made.waypoints.push(ids[key]);
+  }
+  const edge = async (source: string, target: string, label: string, extra: Record<string, string> = {}) => {
+    const id = `e-arr-${Date.now()}-${rand()}`;
+    const res = await request.post('/api/edges', { data: { id, source, target, label, ...extra } });
+    expect(res.ok(), await res.text()).toBeTruthy();
+    made.edges.push(id);
+  };
+  await edge(ids.In, doorId, 'goes in');
+  await edge(doorId, ids.Out, 'comes out');
+  await edge(ids.Run, doorId, 'host', { startMarker: 'socket' });
+
+  const positions = async () => {
+    const d = (await (await request.get('/api/data')).json()) as PositionedData;
+    return Object.fromEntries(Object.entries(ids).map(([k, id]) => [k, d.waypoints.find(w => w.id === id)!.position]));
+  };
+  const before = await positions();
+
+  await page.goto(`/?d=${diagramId}`);
+  await expect(node(page, labels.In)).toBeVisible();
+  await page.getByTestId('diagram-menu-button').click();
+  await page.getByTestId('diagram-arrange').click();
+
+  await expect.poll(async () => (await positions()).In.x).not.toBe(before.In.x);
+  const after = await positions();
+  expect(after.In.x).toBeLessThan(after.Out.x);
+  expect(after.Out.x).toBeLessThan(after.Run.x);
+  expect(after.In.y).toBe(after.Out.y);
+  expect(after.Run.y).toBe(after.Out.y);
+  expect(after.Free.y).toBeGreaterThan(after.Out.y);
+  await expect(page.getByTestId('undo-toast')).toContainText('Arranged');
+
+  // The frame is drawn above the band.
+  const frame = await page.getByTestId('frame-box').boundingBox();
+  const outBox = await node(page, labels.Out).boundingBox();
+  expect(frame!.y + frame!.height).toBeLessThan(outBox!.y);
+
+  await page.keyboard.press('ControlOrMeta+z');
+  await expect.poll(async () => await positions()).toEqual(before);
+});
+
+test('Arrange around frame is not offered on the root, which has no frame', async ({ page, request }) => {
+  await makeChild(request, { empty: true });
+  await page.goto('/');
+  await page.getByTestId('diagram-menu-button').click();
+  await expect(page.getByTestId('diagram-menu')).toBeVisible();
+  await expect(page.getByTestId('diagram-arrange')).toHaveCount(0);
+});
+
+// Link sides per diagram (Dec 11, link-sides-per-diagram): a link drawn on
+// two diagrams uses its stored points only on the diagram they were pinned
+// on; on the other it attaches where its two boxes face each other there.
+test('a link pinned on one diagram faces on another', async ({ page, request }) => {
+  const suffix = `${Date.now()}-${rand()}`;
+  const homeId = `d-pin-home-${suffix}`;
+  const awayId = `d-pin-away-${suffix}`;
+  for (const [id, name] of [[homeId, `Pin home ${suffix.slice(-6)}`], [awayId, `Pin away ${suffix.slice(-6)}`]]) {
+    const res = await request.post('/api/diagrams', { data: { id, name } });
+    expect(res.ok(), await res.text()).toBeTruthy();
+    made.diagrams.push(id);
+  }
+  // At home A sits above B; away they appear side by side, A on the left.
+  const aId = `w-pin-a-${suffix}`;
+  const bId = `w-pin-b-${suffix}`;
+  const aLabel = `Pin A ${suffix.slice(-6)}`;
+  const bLabel = `Pin B ${suffix.slice(-6)}`;
+  for (const [id, label, y] of [[aId, aLabel, 0], [bId, bLabel, 240]] as const) {
+    const res = await request.post('/api/waypoints', {
+      data: { id, label, type: 'Feature', description: `About ${label}.`, diagramId: homeId, position: { x: 0, y } },
+    });
+    expect(res.ok(), await res.text()).toBeTruthy();
+    made.waypoints.push(id);
+  }
+  for (const [id, x] of [[aId, 0], [bId, 420]] as const) {
+    const res = await request.post('/api/appearances', { data: { waypointId: id, diagramId: awayId, position: { x, y: 0 } } });
+    expect(res.ok(), await res.text()).toBeTruthy();
+  }
+  const edgeId = `e-pin-${suffix}`;
+  const res = await request.post('/api/edges', { data: { id: edgeId, source: aId, target: bId, label: 'pinned at home' } });
+  expect(res.ok(), await res.text()).toBeTruthy();
+  made.edges.push(edgeId);
+  // Pinned at home: A's left side to B's left side.
+  const pin = await request.put(`/api/edges/${edgeId}`, {
+    data: { sourceHandle: 'left', targetHandle: 'left', handlesDiagramId: homeId },
+  });
+  expect(pin.ok(), await pin.text()).toBeTruthy();
+
+  const ends = (id: string) =>
+    page.getByTestId(`rf__edge-${id}`).locator('path.react-flow__edge-path').evaluate(el => {
+      const p = el as SVGPathElement;
+      const a = p.getPointAtLength(0);
+      const b = p.getPointAtLength(p.getTotalLength());
+      return { start: { x: a.x, y: a.y }, end: { x: b.x, y: b.y } };
+    });
+  const box = (id: string) =>
+    page.locator(`.react-flow__node[data-id="${id}"]`).evaluate(el => {
+      const m = /translate\(([-\d.]+)px,\s*([-\d.]+)px\)/.exec((el as HTMLElement).style.transform) ?? ['', '0', '0'];
+      return { x: Number(m[1]), y: Number(m[2]), w: (el as HTMLElement).offsetWidth, h: (el as HTMLElement).offsetHeight };
+    });
+  const near = (got: number, want: number) => expect(Math.abs(got - want)).toBeLessThan(4);
+
+  // Home: the pinned points, left side to left side.
+  await page.goto(`/?d=${homeId}`);
+  await expect(page.getByTestId(`rf__edge-${edgeId}`)).toHaveCount(1);
+  await mapSettled(page);
+  let e = await ends(edgeId);
+  let a = await box(aId);
+  let b = await box(bId);
+  near(e.start.x, a.x - 3);
+  near(e.start.y, a.y + a.h / 2);
+  near(e.end.x, b.x - 3);
+  near(e.end.y, b.y + b.h / 2);
+  await page.getByTestId(`rf__edge-${edgeId}`).locator('path').first().dispatchEvent('click');
+  await expect(page.getByTestId('link-pinned')).toBeVisible();
+
+  // Away: facing, A's right side to B's left side, and no pin line.
+  await page.goto(`/?d=${awayId}`);
+  await expect(page.getByTestId(`rf__edge-${edgeId}`)).toHaveCount(1);
+  await mapSettled(page);
+  e = await ends(edgeId);
+  a = await box(aId);
+  b = await box(bId);
+  near(e.start.x, a.x + a.w + 3);
+  near(e.start.y, a.y + a.h / 2);
+  near(e.end.x, b.x - 3);
+  near(e.end.y, b.y + b.h / 2);
+  await page.getByTestId(`rf__edge-${edgeId}`).locator('path').first().dispatchEvent('click');
+  await expect(page.getByTestId('link-detail')).toBeVisible();
+  await expect(page.getByTestId('link-pinned')).toHaveCount(0);
+});

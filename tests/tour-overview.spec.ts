@@ -165,6 +165,26 @@ test('the whole tour stays in frame as you step; the path is drawn as trail and 
   await expect(guide).toHaveCount(0);
 });
 
+test('before any stop is open, links between stops show at middle strength with labels; other links are faded but keep theirs', async ({ page, request }) => {
+  const labels = [`Ov L1 ${rand()}`, `Ov L2 ${rand()}`, `Ov L3 ${rand()}`, `Ov L4 ${rand()}`];
+  const [a, b, c, d] = await addWaypoints(request, labels);
+  const ab = await addEdge(request, a, b, 'tourlink one');
+  const ac = await addEdge(request, a, c, 'tourlink skip');
+  const ad = await addEdge(request, a, d, 'outside link');
+  const name = await addTour(request, [a, b, c]);
+
+  await page.goto('/');
+  await page.getByLabel('Tour:').selectOption({ label: name });
+  await settled(page);
+  for (const id of [ab, ac]) expect(await edgeClass(page, id)).toContain('ct-tour-link');
+  await expect(page.getByTestId(`rf__edge-${ab}`)).toContainText('tourlink one');
+  await expect(page.getByTestId(`rf__edge-${ac}`)).toContainText('tourlink skip');
+  await expect(page.getByTestId(`rf__edge-${ac}`)).toHaveCSS('opacity', '0.6');
+  expect(await edgeClass(page, ad)).toContain('ct-dimmed');
+  await expect(page.getByTestId(`rf__edge-${ad}`)).toContainText('outside link');
+  await expect(page.getByTestId(`rf__edge-${ad}`)).toHaveCSS('opacity', '0.2');
+});
+
 test('a step pans only when the stop is out of view, and only as far as needed; hand zoom stays', async ({ page, request }) => {
   const labels = [`Ov Near ${rand()}`, `Ov Far ${rand()}`];
   const [a, b] = await addWaypoints(request, labels, [{ x: 0, y: 0 }, { x: 3000, y: 0 }]);

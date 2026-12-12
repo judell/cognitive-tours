@@ -54,10 +54,14 @@ model Edge {
   startMarker  String?
   endMarker    String?
   lineStyle    String?
-  // Attachment point on each waypoint (e.g. right-top, left); null means
-  // right-middle -> left-middle, as before.
+  // Attachment point on each waypoint (e.g. right-top, left), used only on
+  // the diagram named by handlesDiagramId.
   sourceHandle String?
   targetHandle String?
+  // The diagram on which those two points were pinned by hand (Dec 11,
+  // link-sides-per-diagram); null means unpinned: on every diagram the link
+  // attaches at the sides of its two boxes that face each other.
+  handlesDiagramId String?
 }
 
 model Tour {

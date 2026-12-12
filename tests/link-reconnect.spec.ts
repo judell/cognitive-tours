@@ -6,8 +6,10 @@ keepPositions(test);
 
 // Attachment points and reconnect (link-reconnect): twelve points per
 // waypoint; drag either end of a link onto one and the link snaps there and
-// is saved; a drop on empty canvas, a self-loop or a duplicate leaves it as
-// it was. A link with no stored points still draws right-middle -> left-middle.
+// is saved, pinned on the diagram shown; a drop on empty canvas, a self-loop
+// or a duplicate leaves it as it was. A link not pinned on the diagram shown
+// attaches at the sides of its two boxes that face each other (Dec 11,
+// link-sides-per-diagram): in these columns, bottom-middle -> top-middle.
 //
 // Pointer tests: each test gets its own column below the map, offset to the
 // right of the one other specs use (parallel workers would stack on that
@@ -21,7 +23,15 @@ test.beforeEach(async ({ page }) => {
 
 const rand = () => Math.random().toString(36).slice(2, 8);
 
-type EdgeData = { id: string; source: string; target: string; label?: string; sourceHandle?: string; targetHandle?: string };
+type EdgeData = {
+  id: string;
+  source: string;
+  target: string;
+  label?: string;
+  sourceHandle?: string;
+  targetHandle?: string;
+  handlesDiagramId?: string;
+};
 
 async function getEdges(request: APIRequestContext): Promise<EdgeData[]> {
   return ((await (await request.get('/api/data')).json()) as { edges: EdgeData[] }).edges;
@@ -127,7 +137,7 @@ async function nodeBox(page: Page, waypointId: string) {
   });
 }
 
-test('a link with no stored points draws from right-middle to left-middle; points show only while drawing', async ({ page, request }) => {
+test('an unpinned link attaches at the facing sides; points show only while drawing', async ({ page, request }) => {
   const aLabel = `Plain A ${rand()}`;
   const [a, b] = await addWaypoints(request, 0, [aLabel, `Plain B ${rand()}`]);
   const edgeId = await addEdge(request, a, b, 'plain');
@@ -137,13 +147,14 @@ test('a link with no stored points draws from right-middle to left-middle; point
   await expect(page.locator(`.react-flow__node[data-id="${a}"] .react-flow__handle.source`)).toHaveCount(12);
   await expect(page.locator(`.react-flow__node[data-id="${a}"] .react-flow__handle.target`)).toHaveCount(1);
 
+  // A above B: from A's bottom-middle to B's top-middle.
   const ends = await pathEnds(page, edgeId);
   const boxA = await nodeBox(page, a);
   const boxB = await nodeBox(page, b);
-  near(ends.start.x, boxA.x + boxA.w + HALF_HANDLE);
-  near(ends.start.y, boxA.y + boxA.h / 2);
-  near(ends.end.x, boxB.x - HALF_HANDLE);
-  near(ends.end.y, boxB.y + boxB.h / 2);
+  near(ends.start.x, boxA.x + boxA.w / 2);
+  near(ends.start.y, boxA.y + boxA.h + HALF_HANDLE);
+  near(ends.end.x, boxB.x + boxB.w / 2);
+  near(ends.end.y, boxB.y - HALF_HANDLE);
 
   // Invisible until a link is being drawn (plain CSS in WaypointGraph: a
   // Tailwind arbitrary variant can't name `react-flow__handle`, `_` is a
@@ -176,8 +187,8 @@ test('dragging a link\'s target end to another waypoint\'s top-left point saves 
 
   await expect.poll(async () => {
     const e = (await getEdges(request)).find(x => x.id === edgeId);
-    return e && `${e.source === a}/${e.target === c}/${e.targetHandle}/${e.label}`;
-  }).toBe('true/true/top-left/moves along');
+    return e && `${e.source === a}/${e.target === c}/${e.sourceHandle}/${e.targetHandle}/${e.handlesDiagramId}/${e.label}`;
+  }).toBe('true/true/bottom/top-left/d-map/moves along');
   // Drawn from the new point: the path now ends at C's top edge, a fifth of the way along.
   const ends = await pathEnds(page, edgeId);
   const boxC = await nodeBox(page, c);
@@ -230,7 +241,7 @@ test('a reconnect that would duplicate a link is refused with a message', async 
   await expect(edge).toHaveCount(1);
 });
 
-test('a new link drawn between two points records both of them', async ({ page, request }) => {
+test('a new link drawn between two points records no points and faces', async ({ page, request }) => {
   const aLabel = `New A ${rand()}`;
   const [a, b] = await addWaypoints(request, 4, [aLabel, `New B ${rand()}`]);
   await page.goto('/');
@@ -247,9 +258,14 @@ test('a new link drawn between two points records both of them', async ({ page, 
   let created: EdgeData | undefined;
   await expect.poll(async () => {
     created = (await getEdges(request)).find(e => !before.has(e.id) && e.source === a && e.target === b);
-    return created && `${created.sourceHandle}/${created.targetHandle}/${created.label}`;
-  }).toBe('bottom/top-right/drawn by hand');
+    return created && `${created.sourceHandle}/${created.targetHandle}/${created.handlesDiagramId}/${created.label}`;
+  }).toBe('undefined/undefined/undefined/drawn by hand');
   if (created) made.edges.push(created.id);
+  // Drawn at the facing sides, not the points it was drawn between.
+  const drawn = await pathEnds(page, created!.id);
+  const boxB = await nodeBox(page, b);
+  near(drawn.end.x, boxB.x + boxB.w / 2);
+  near(drawn.end.y, boxB.y - HALF_HANDLE);
 
   // Drawing the same link again is refused.
   await drag(page, await centre(page, handle(page, a, 'right')), await centre(page, handle(page, b, 'left')));
@@ -259,11 +275,11 @@ test('a new link drawn between two points records both of them', async ({ page, 
   expect((await getEdges(request)).filter(e => e.source === a && e.target === b)).toHaveLength(1);
 });
 
-// A reattach sends only what changed (Dec 11, frame-box-as-stop): the moved
-// end's attachment point (its waypoint only if it is another one) and the
-// fixed end's point only if it had none stored; never the fixed end's
-// waypoint, so a handle-only change never asks the server to check diagrams.
-test('a handle-only reattach sends the moved end\'s point and no fixed-end waypoint', async ({ page, request }) => {
+// A reattach sends the moved end's waypoint only if it is another one
+// (Dec 11, frame-box-as-stop), never the fixed end's, so a handle-only change
+// never asks the server to check diagrams; both points, the fixed end's as
+// drawn, and the diagram they are pinned on (Dec 11, link-sides-per-diagram).
+test('a handle-only reattach sends both points and the pin, and no waypoint', async ({ page, request }) => {
   const aLabel = `Only A ${rand()}`;
   const [a, b] = await addWaypoints(request, 5, [aLabel, `Only B ${rand()}`]);
   const edgeId = await addEdge(request, a, b, 'stays put');
@@ -278,14 +294,52 @@ test('a handle-only reattach sends the moved end\'s point and no fixed-end waypo
 
   // The target end moves to another point on the same waypoint, B.
   const grip = await centre(page, edge.locator('.react-flow__edgeupdater-target'));
-  const drop = await centre(page, handle(page, b, 'top'));
+  const drop = await centre(page, handle(page, b, 'top-right'));
   await drag(page, grip, drop);
 
   await expect.poll(async () => {
     const e = (await getEdges(request)).find(x => x.id === edgeId);
-    return e && `${e.source === a}/${e.target === b}/${e.sourceHandle}/${e.targetHandle}`;
-  }).toBe('true/true/right/top');
+    return e && `${e.source === a}/${e.target === b}/${e.sourceHandle}/${e.targetHandle}/${e.handlesDiagramId}`;
+  }).toBe('true/true/bottom/top-right/d-map');
   expect(bodies).toHaveLength(1);
-  // The fixed end (A, the source) had no stored point, so its default goes along; neither waypoint does.
-  expect(bodies[0]).toEqual({ targetHandle: 'top', sourceHandle: 'right' });
+  // The fixed end (A, the source) goes along as drawn (facing: bottom); neither waypoint does.
+  expect(bodies[0]).toEqual({ targetHandle: 'top-right', sourceHandle: 'bottom', handlesDiagramId: 'd-map' });
+});
+
+// Pinned per diagram (Dec 11, link-sides-per-diagram): stored points apply
+// only on the diagram that `handlesDiagramId` names; the link panel says so
+// there and Unpin clears all three fields; the server refuses an unknown diagram.
+test('points pinned on this diagram are used and Unpin returns the link to facing; pinned elsewhere, it faces', async ({ page, request }) => {
+  const aLabel = `Pin A ${rand()}`;
+  const [a, b] = await addWaypoints(request, 6, [aLabel, `Pin B ${rand()}`]);
+  const edgeId = await addEdge(request, a, b, 'pinned');
+  const bad = await request.put(`/api/edges/${edgeId}`, { data: { handlesDiagramId: 'd-no-such-diagram' } });
+  expect(bad.status()).toBe(400);
+  // Right side to right side, pinned on the root.
+  const pin = await request.put(`/api/edges/${edgeId}`, {
+    data: { sourceHandle: 'right', targetHandle: 'right', handlesDiagramId: 'd-map' },
+  });
+  expect(pin.ok(), await pin.text()).toBeTruthy();
+
+  await page.goto('/');
+  await zoomTo(page, aLabel);
+  const edge = page.getByTestId(`rf__edge-${edgeId}`);
+  await expect(edge).toHaveCount(1);
+  const boxB = await nodeBox(page, b);
+  let ends = await pathEnds(page, edgeId);
+  near(ends.end.x, boxB.x + boxB.w + HALF_HANDLE);
+  near(ends.end.y, boxB.y + boxB.h / 2);
+
+  await edge.locator('path').first().dispatchEvent('click');
+  const detail = page.getByTestId('link-detail');
+  await expect(detail.getByTestId('link-pinned')).toContainText('Sides pinned on this diagram');
+  await detail.getByTestId('link-unpin').click();
+  await expect(detail.getByTestId('link-pinned')).toHaveCount(0);
+  await expect.poll(async () => {
+    const e = (await getEdges(request)).find(x => x.id === edgeId);
+    return e && `${e.sourceHandle}/${e.targetHandle}/${e.handlesDiagramId}`;
+  }).toBe('undefined/undefined/undefined');
+  ends = await pathEnds(page, edgeId);
+  near(ends.end.x, boxB.x + boxB.w / 2);
+  near(ends.end.y, boxB.y - HALF_HANDLE);
 });

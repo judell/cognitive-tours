@@ -296,3 +296,16 @@ test('links are 2px with 18px symbols at the default size, and both grow when zo
   expect(await markerWidthPx(page, arrowId, 'marker-end')).toBe(steps[out].symbol);
   expect(await markerWidthPx(page, diamondId, 'marker-end')).toBe(steps[out].symbol);
 });
+
+// A dimmed link keeps its label, faded with the line (Dec 11, dimmed-link-labels).
+test('a link dimmed by a search keeps its label in the DOM', async ({ page, request }) => {
+  const aLabel = `Dim From ${rand()}`;
+  const [a, b] = await addWaypoints(request, [aLabel, `Dim To ${rand()}`]);
+  const edgeId = await addEdge(request, a, b, { label: 'faded words' });
+
+  await page.goto('/');
+  await page.getByPlaceholder(/Search/).fill(aLabel);
+  const group = page.getByTestId(`rf__edge-${edgeId}`);
+  await expect(group).toHaveClass(/ct-dimmed/);
+  await expect(group).toContainText('faded words');
+});

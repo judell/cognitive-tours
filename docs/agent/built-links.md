@@ -131,3 +131,54 @@ Link labels, drawing links, the link panel, end symbols, reconnecting ends and l
   Dashed / Dotted / Double (rows wrap). No schema or API change (the 
   mappers check against the arrays). Conventions in CLAUDE.md's "Suggested 
   use of the link symbols". Covered by `tests/link-style.spec.ts` ✅
+
+- **Links attach at facing sides on each diagram unless pinned there by 
+  hand** (Dec 11, `link-sides-per-diagram`, Part B of 
+  `labels-sides-arrange`; `prisma/schema.prisma`, migration 
+  `20261211180000_add_edge_handles_diagram`, `app/lib/types.ts`, 
+  `db-mappers.ts`, `app/api/edges/`, `WaypointGraph.tsx`, `LinkDetail.tsx`, 
+  `CognitiveToursApp.tsx`, the reset, seed and restore code). A link stored 
+  one pair of attachment points (Dec 9), and every diagram that drew it used 
+  them; since waypoints appear on several diagrams and the frame box is the 
+  parent's door, most links are drawn on more than one diagram with their 
+  ends in different places. Jon, from Studio's write-up: "attach a link at 
+  the sides of the two boxes that face each other, unless someone has pinned 
+  the sides by hand." **Facing** (`facingSides` in `WaypointGraph.tsx`, the 
+  `edgeSides` memo): on the diagram shown, from the two boxes' drawn 
+  positions (the frame box's and appearances' included) and measured sizes, 
+  if the horizontal gap between them is the larger the link runs between 
+  the facing side middles (`right` → `left` or `left` → `right`), else 
+  `bottom` → `top` or `top` → `bottom`; computed in the edge build, never 
+  saved, so a dragged box re-picks its links' sides as it moves. (The 
+  middles are all source-typed handles; React Flow's loose mode accepts a 
+  source handle as an edge's target.) **Pinning is per diagram:** a new 
+  nullable `Edge.handlesDiagramId`; the stored points are used only on that 
+  diagram, and everywhere else the link faces. A hand reattach (an end grip 
+  dragged) sends the moved end's point, the fixed end's point as drawn 
+  (pinned or facing), the moved end's waypoint only if it is another one, 
+  and `handlesDiagramId` = the diagram shown; a pin elsewhere moves here. A 
+  newly drawn link records no points and no pin. Every existing link has a 
+  null pin after the migration, so its stored points stop applying and it 
+  faces everywhere until someone reattaches an end. **The link panel:** on 
+  the diagram it is pinned on, a line "Sides pinned on this diagram · 
+  Unpin" (`link-pinned`, `link-unpin`); Unpin PUTs `sourceHandle`, 
+  `targetHandle` and `handlesDiagramId` as null (`unpinEdge`; `updateEdge` 
+  now clears a field sent as null). **Reverse** swaps the ends; a pinned 
+  link keeps its pin with each end's point, an unpinned one sends only its 
+  ends. **API:** `POST /api/edges` and `PUT /api/edges/<id>` accept 
+  `handlesDiagramId`, a known diagram or null/'' (400 otherwise; 
+  `handlesDiagramData` in `db-mappers.ts`); `/api/data` returns it when set. 
+  The nightly reset, `seed-from-backup.ts` and the restore SQL now carry it 
+  and, with it, the Dec 9 style fields they had dropped (`startMarker`, 
+  `endMarker`, `lineStyle`, `sourceHandle`, `targetHandle`), each `?? null`; 
+  a site must have this migration before a restore SQL from the new script 
+  is run on it. **Owner's step before the next release to `stable`:** run 
+  the migration on every Turso database per `docs/agent/operations.md`; it 
+  only adds a nullable column, so `stable` sites on the old code keep 
+  working meanwhile. **Unchanged:** a reattach's waypoint change, the 
+  self-loop and duplicate refusals, end symbols and line styles, the tour 
+  trail and bridge. Covered by `tests/link-reconnect.spec.ts` (an unpinned 
+  link faces; a reattach saves both points and the pin; a drawn link records 
+  none; points pinned here are drawn, Unpin clears all three and the link 
+  faces again; an unknown diagram is a 400) and `tests/diagrams.spec.ts` (a 
+  link pinned on one diagram faces on another) ✅

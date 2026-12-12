@@ -1,6 +1,6 @@
 import { requireEditPasscode } from '@/app/lib/edit-passcode';
 import { prisma } from '@/app/lib/db';
-import { edgeStyleData, linkAcrossDiagrams, toEdge } from '@/app/lib/db-mappers';
+import { edgeStyleData, handlesDiagramData, linkAcrossDiagrams, toEdge } from '@/app/lib/db-mappers';
 import type { WaypointEdge } from '@/app/lib/types';
 
 export async function POST(request: Request) {
@@ -13,6 +13,12 @@ export async function POST(request: Request) {
     }
     const style = edgeStyleData(body);
     if ('error' in style) return Response.json({ error: style.error }, { status: 400 });
+    // The diagram the attachment points are pinned on (a known one), or null.
+    const pin = await handlesDiagramData(
+      body,
+      async d => (await prisma.diagram.count({ where: { id: d } })) > 0,
+    );
+    if ('error' in pin) return Response.json({ error: pin.error }, { status: 400 });
     // A link belongs where its ends are: both on one diagram, by home,
     // appearance or as its door (linkAcrossDiagrams). An end that
     // doesn't exist yet is let through, as before; undo restores waypoints
@@ -34,6 +40,7 @@ export async function POST(request: Request) {
         target: body.target,
         label: body.label ?? null,
         ...style.data,
+        ...pin.data,
       },
     });
     return Response.json(toEdge(row));

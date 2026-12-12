@@ -12,6 +12,8 @@ import TourBar from './TourBar';
 import TourMarkdownView from './TourMarkdownView';
 import WaypointForm, { type WaypointFormData } from './WaypointForm';
 import { tourTitle } from '@/app/lib/tour-markdown';
+import { arrangeAroundFrame } from '@/app/lib/arrange';
+import type { Box } from '@/app/lib/make-room';
 import {
   MINIMAL_MAP,
   OPEN_ON_TOUR,
@@ -67,12 +69,18 @@ type UndoEntry =
       removedAppearances: Appearance[];
       saved: Promise<boolean>;
     }
-  | { kind: 'edge'; key: number; edge: WaypointEdge; from: string; to: string; saved: Promise<boolean> };
+  | { kind: 'edge'; key: number; edge: WaypointEdge; from: string; to: string; saved: Promise<boolean> }
+  // Arrange around frame (Dec 11): the positions before, restored as one step.
+  | { kind: 'moves'; key: number; diagramId: string; moves: BoxMove[] };
+
+// One box's position change: a waypoint's own, or an appearance's on `diagramId`.
+type BoxMove = { id: string; appearing: boolean; from: { x: number; y: number }; to: { x: number; y: number } };
 
 const UNDO_LIMIT = 20;
 const UNDO_TOAST_MS = 10_000;
 
 function undoMessage(entry: UndoEntry): string {
+  if (entry.kind === 'moves') return 'Arranged around the frame.';
   if (entry.kind === 'waypoints') {
     const n = entry.waypoints.length;
     const k = entry.removedAppearances.length;
@@ -141,6 +149,9 @@ type NewWaypointData = Omit<Waypoint, 'id' | 'position' | 'diagramId' | 'opensDi
   Partial<Pick<Waypoint, 'diagramId' | 'opensDiagramId'>>;
 
 const JSON_HEADERS = { 'Content-Type': 'application/json' };
+
+/** A change to a link (updateEdge): a field left out is unchanged, null clears it. */
+type EdgeChange = { [K in Exclude<keyof WaypointEdge, 'id'>]?: WaypointEdge[K] | null };
 
 // A new id for a waypoint, edge, tour or diagram, made in the browser. The
 // timestamp alone could repeat when two saves land in the same millisecond
@@ -248,11 +259,13 @@ function DiagramMenu({
   name,
   onRename,
   onDelete,
+  onArrange,
 }: {
   container: HTMLElement;
   name: string;
   onRename: (name: string) => void;
   onDelete: () => void;
+  onArrange?: () => void;
 }) {
   const [open, setOpen] = useState(false);
   const [renaming, setRenaming] = useState(false);
@@ -403,6 +416,20 @@ function DiagramMenu({
             >
               Rename diagram
             </button>
+            {onArrange && (
+              <button
+                role="menuitem"
+                data-testid="diagram-arrange"
+                title="Lay the boxes out under the frame: inputs left, outputs below, runs on right"
+                onClick={() => {
+                  setOpen(false);
+                  onArrange();
+                }}
+                className="w-full text-left px-3 py-1.5 hover:bg-gray-50"
+              >
+                Arrange around frame
+              </button>
+            )}
             <button
               role="menuitem"
               data-testid="diagram-delete"
@@ -749,7 +776,9 @@ export default function CognitiveToursApp() {
         setActiveTourId(prev => (prev && !data.tours.some(t => t.id === prev) ? null : prev));
         // A delete someone undid or redid elsewhere: don't let undo duplicate it.
         undoStackRef.current = undoStackRef.current.filter(e =>
-          e.kind === 'waypoint'
+          e.kind === 'moves'
+            ? e.moves.every(m => waypointIds.has(m.id))
+            : e.kind === 'waypoint'
             ? !waypointIds.has(e.waypoint.id)
             : e.kind === 'waypoints'
               ? e.waypoints.length === 0 || !e.waypoints.some(w => waypointIds.has(w.id))
@@ -1076,6 +1105,73 @@ export default function CognitiveToursApp() {
     [createDiagram, createWaypoint, clearErrorAfterDelay],
   );
 
+  // Arrange around the frame (Dec 11, labels-sides-arrange Part C). Positions
+  // save at once, as a drag does (a waypoint that only appears on the diagram
+  // saves its appearance's position, never its home one). Sizes come from the
+  // drawn nodes where there are any, else the default box.
+  const applyMoves = useCallback(
+    (diagramId: string, moves: BoxMove[], direction: 'to' | 'from') => {
+      const pos = (m: BoxMove) => (direction === 'to' ? m.to : m.from);
+      const appearingIdSet = new Set(moves.filter(m => m.appearing).map(m => m.id));
+      const moved = new Map(moves.map(m => [m.id, pos(m)]));
+      setWaypoints(prev => prev.map(w => (moved.has(w.id) && !appearingIdSet.has(w.id) ? { ...w, position: moved.get(w.id)! } : w)));
+      setAppearances(prev =>
+        prev.map(a => (a.diagramId === diagramId && appearingIdSet.has(a.waypointId) ? { ...a, position: moved.get(a.waypointId)! } : a)),
+      );
+      void Promise.allSettled(
+        moves.map(m =>
+          apiFetch(m.appearing ? appearancePath({ waypointId: m.id, diagramId }) : `/api/waypoints/${m.id}`, {
+            method: 'PUT',
+            headers: JSON_HEADERS,
+            body: JSON.stringify({ position: pos(m) }),
+          }),
+        ),
+      ).then(results => {
+        if (results.some(r => r.status === 'rejected')) {
+          setErrorMessage('Failed to save positions.');
+          clearErrorAfterDelay();
+        }
+      });
+    },
+    [clearErrorAfterDelay],
+  );
+  const restoreMoves = useCallback(
+    (entry: Extract<UndoEntry, { kind: 'moves' }>) => applyMoves(entry.diagramId, entry.moves, 'from'),
+    [applyMoves],
+  );
+  const arrangeBoxes = useCallback(
+    (
+      diagramId: string,
+      frameId: string,
+      items: { id: string; position: { x: number; y: number }; appearing: boolean }[],
+      linkList: WaypointEdge[],
+    ): BoxMove[] => {
+      const boxes: Box[] = items.map(i => {
+        const el = document.querySelector<HTMLElement>(`.react-flow__node[data-id="${CSS.escape(i.id)}"]`);
+        return { id: i.id, x: i.position.x, y: i.position.y, w: el?.offsetWidth || 180, h: el?.offsetHeight || 60 };
+      });
+      const result = arrangeAroundFrame(frameId, boxes, linkList);
+      return items.flatMap(i => {
+        const to = result.get(i.id);
+        return to ? [{ id: i.id, appearing: i.appearing, from: i.position, to }] : [];
+      });
+    },
+    [],
+  );
+  // The diagram menu's Arrange around frame: on request, undoable as one step.
+  const arrangeCurrentDiagram = useCallback(() => {
+    if (!frameWaypoint) return;
+    const moves = arrangeBoxes(
+      currentDiagramId,
+      frameWaypoint.id,
+      diagramWaypoints.map(w => ({ id: w.id, position: w.position, appearing: appearingIds.has(w.id) })),
+      edges,
+    );
+    if (moves.length === 0) return;
+    applyMoves(currentDiagramId, moves, 'to');
+    pushUndo({ kind: 'moves', key: Date.now(), diagramId: currentDiagramId, moves });
+  }, [frameWaypoint, currentDiagramId, diagramWaypoints, appearingIds, edges, arrangeBoxes, applyMoves, pushUndo]);
+
   // Make a diagram from a selection (Dec 11, diagrams-menu Part B): the
   // selection bar's button. Refused first if a selected waypoint is a stop of
   // a tour on this diagram (the tour couldn't draw it). Then in order: the
@@ -1152,9 +1248,22 @@ export default function CognitiveToursApp() {
         setErrorMessage(`Made "${name}", but these stayed where they were: ${labels.join(', ')}.`);
         clearErrorAfterDelay();
       }
+      // A just-made diagram is laid out around its frame (the one automatic
+      // arrangement), if any box links to the door. Sizes are read from the
+      // parent's drawn nodes, before the descent unmounts them. Not an undo step.
+      const arranged = arrangeBoxes(
+        diagram.id,
+        doorId,
+        ids.filter(id => !unmoved.includes(id)).flatMap(id => {
+          const w = waypoints.find(x => x.id === id);
+          return w ? [{ id, position: w.position, appearing: false }] : [];
+        }),
+        edges,
+      );
+      if (arranged.length > 0) applyMoves(diagram.id, arranged, 'to');
       descendThroughRef.current(doorId);
     },
-    [tours, currentDiagramId, waypoints, appearingIds, diagramNameOf, createDiagram, createWaypoint, clearErrorAfterDelay],
+    [tours, currentDiagramId, waypoints, edges, appearingIds, diagramNameOf, createDiagram, createWaypoint, arrangeBoxes, applyMoves, clearErrorAfterDelay],
   );
 
   // T019
@@ -1409,11 +1518,21 @@ export default function CognitiveToursApp() {
 
   // Changes to a link (its label, its ends after Reverse or a reconnect):
   // optimistic, rolled back on failure. Not undoable, like edits and moves.
+  // A field set to null is cleared (Unpin sends the attachment points and
+  // their diagram as null).
   const updateEdge = useCallback(
-    (id: string, data: Partial<Omit<WaypointEdge, 'id'>>) => {
+    (id: string, data: EdgeChange) => {
       const original = edges.find(e => e.id === id);
       if (!original) return;
-      setEdges(prev => prev.map(e => (e.id === id ? { ...e, ...data } : e)));
+      const apply = (e: WaypointEdge): WaypointEdge => {
+        const next: Record<string, unknown> = { ...e };
+        for (const [k, v] of Object.entries(data)) {
+          if (v === null) delete next[k];
+          else if (v !== undefined) next[k] = v;
+        }
+        return next as unknown as WaypointEdge;
+      };
+      setEdges(prev => prev.map(e => (e.id === id ? apply(e) : e)));
       void (async () => {
         try {
           await apiFetch(`/api/edges/${id}`, {
@@ -1451,7 +1570,9 @@ export default function CognitiveToursApp() {
     [edges, linkProblem, updateEdge, clearErrorAfterDelay],
   );
 
-  // Reverse (the link panel): the two ends swap, each keeping its attachment point's side.
+  // Reverse (the link panel): the two ends swap. A link pinned on some
+  // diagram keeps its pin, each end keeping its attachment point; an
+  // unpinned one keeps facing, so only its ends are sent.
   const reverseEdge = useCallback(
     (id: string) => {
       const edge = edges.find(e => e.id === id);
@@ -1465,11 +1586,20 @@ export default function CognitiveToursApp() {
       updateEdge(id, {
         source: edge.target,
         target: edge.source,
-        sourceHandle: edge.targetHandle ?? 'left',
-        targetHandle: edge.sourceHandle ?? 'right',
+        ...(edge.handlesDiagramId && {
+          sourceHandle: edge.targetHandle ?? 'left',
+          targetHandle: edge.sourceHandle ?? 'right',
+        }),
       });
     },
     [edges, updateEdge, linkProblem, clearErrorAfterDelay],
+  );
+
+  // Unpin (the link panel, Dec 11, link-sides-per-diagram): the link goes back
+  // to attaching at the facing sides on every diagram.
+  const unpinEdge = useCallback(
+    (id: string) => updateEdge(id, { sourceHandle: null, targetHandle: null, handlesDiagramId: null }),
+    [updateEdge],
   );
 
   // T023
@@ -1780,8 +1910,9 @@ export default function CognitiveToursApp() {
     setUndoToast(null);
     if (entry.kind === 'waypoint') restoreWaypoint(entry);
     else if (entry.kind === 'waypoints') restoreWaypoints(entry);
+    else if (entry.kind === 'moves') restoreMoves(entry);
     else restoreEdge(entry);
-  }, [restoreWaypoint, restoreWaypoints, restoreEdge]);
+  }, [restoreWaypoint, restoreWaypoints, restoreEdge, restoreMoves]);
 
   // T024
   const createTour = useCallback(
@@ -2421,6 +2552,7 @@ export default function CognitiveToursApp() {
               tourName={activeTour?.name}
               tourDescription={activeTour?.description}
               diagramPath={diagramPath}
+              diagramId={currentDiagramId}
               diagramCount={diagrams.length}
               onGoToDiagram={navigateTo}
               tourStepIndex={tourStepIndex}
@@ -2461,6 +2593,7 @@ export default function CognitiveToursApp() {
               name={currentDiagram.name}
               onRename={name => renameDiagram(currentDiagramId, name)}
               onDelete={() => void deleteDiagram(currentDiagramId)}
+              onArrange={frameWaypoint ? arrangeCurrentDiagram : undefined}
             />
           )}
           {/* The reading surface: the selected link or waypoint in a card
@@ -2487,6 +2620,8 @@ export default function CognitiveToursApp() {
                   onReverse={reverseEdge}
                   onDelete={deleteEdge}
                   onSetStyle={updateEdge}
+                  pinnedHere={selectedEdge.handlesDiagramId === currentDiagramId}
+                  onUnpin={unpinEdge}
                   editGuardRef={panelEditRef}
                 />
               ) : (

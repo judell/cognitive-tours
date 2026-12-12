@@ -37,6 +37,24 @@ export function edgeStyleData(
   return { data };
 }
 
+/**
+ * The `handlesDiagramId` of a link in a request body (Dec 11,
+ * link-sides-per-diagram): left out (unchanged), null or '' (unpinned), or
+ * the id of a diagram that exists. `knownDiagram` is asked only for a string.
+ */
+export async function handlesDiagramData(
+  body: { handlesDiagramId?: string | null },
+  knownDiagram: (id: string) => Promise<boolean>,
+): Promise<{ data: { handlesDiagramId?: string | null } } | { error: string }> {
+  const value = body.handlesDiagramId;
+  if (value === undefined) return { data: {} };
+  if (value === null || value === '') return { data: { handlesDiagramId: null } };
+  if (typeof value !== 'string' || !(await knownDiagram(value))) {
+    return { error: 'handlesDiagramId must name a diagram, or be null' };
+  }
+  return { data: { handlesDiagramId: value } };
+}
+
 type OnDiagramRow = Pick<DbWaypoint, 'id' | 'diagramId' | 'opensDiagramId'>;
 type AppearanceKey = Pick<DbAppearance, 'waypointId' | 'diagramId'>;
 
@@ -119,6 +137,7 @@ export function toEdge(row: DbEdge): WaypointEdge {
     ...(row.lineStyle ? { lineStyle: row.lineStyle as LineStyle } : {}),
     ...(row.sourceHandle ? { sourceHandle: row.sourceHandle as HandleId } : {}),
     ...(row.targetHandle ? { targetHandle: row.targetHandle as HandleId } : {}),
+    ...(row.handlesDiagramId ? { handlesDiagramId: row.handlesDiagramId } : {}),
   };
 }
 

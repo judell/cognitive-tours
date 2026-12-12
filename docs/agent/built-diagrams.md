@@ -898,3 +898,30 @@ The ADR 009 items: the diagram tree, doors, the frame box, appearances, the Diag
   nothing is selected or dragged, and `z-10` keeps it above the hover 
   attachment points. A non-door has neither glyph and the frame box never 
   the down one. Every site. Covered by `tests/diagrams.spec.ts` ✅
+
+- **Arrange around frame** (Dec 11, `labels-sides-arrange` Part C; 
+  `app/lib/arrange.ts` new, `CognitiveToursApp.tsx`). Jon, from Studio's 
+  write-up: a new detail diagram should look right without hand 
+  positioning. `arrangeAroundFrame(frameId, boxes, links)` is pure: boxes 
+  linked to the frame go in one band under it (60 px gaps), **inputs** in a 
+  column at the left, **outputs** in a row under the frame's centre, **runs 
+  on** in a column at the right, other linked boxes after the outputs; 
+  boxes not linked to the frame keep their relative layout as a block, 
+  moved down only as far as needed to clear the band; `makeRoom` then 
+  pushes aside anything still overlapping. **Roles come from the link 
+  first:** the frame is the target = input, the frame is the source = 
+  output, a `socket` end at the other box = runs on; label words 
+  (feeds/reads/input, makes/becomes/writes, runs on) only break a tie when 
+  the direction says nothing. The frame's position is computed (centred 
+  above the mean centre of the boxes), so the layout is iterated until the 
+  output row sits under where the frame will be drawn. **On request:** the 
+  diagram's ⋯ menu has **Arrange around frame** (`diagram-arrange`) on a 
+  diagram that has a frame; positions save as drags do (an appearance saves 
+  its own position, never the home one) and one undo entry (`kind: 
+  'moves'`, toast "Arranged around the frame.", ⌘/Ctrl-Z) restores them 
+  all. Box sizes are read from the drawn nodes (180x60 if none). **Make a 
+  diagram** calls the same function after its moves and before the descent, 
+  not undoable; since the new door has no links yet, it arranges only if 
+  links to the door exist, so it is mostly idle for now. **Not done:** the 
+  automatic run after a one-action Show on…; never on load or on any other 
+  edit. Covered by `tests/diagrams.spec.ts` ✅

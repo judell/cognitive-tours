@@ -104,13 +104,17 @@ export interface WaypointEdge {
   source: string;
   target: string;
   label?: string;
-  // Unset means the plain line links always had: no symbols, solid, and
-  // attached right-middle -> left-middle.
+  // Unset means the plain line: no symbols, solid.
   startMarker?: EdgeMarker;
   endMarker?: EdgeMarker;
   lineStyle?: LineStyle;
+  // Attachment points pinned by hand, used only on the diagram
+  // `handlesDiagramId` (Dec 11, link-sides-per-diagram). Elsewhere, or with
+  // no pin, the link attaches at the sides of its two boxes that face each
+  // other on the diagram shown.
   sourceHandle?: HandleId;
   targetHandle?: HandleId;
+  handlesDiagramId?: string;
 }
 
 export interface TourStop {

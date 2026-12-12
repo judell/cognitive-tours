@@ -152,6 +152,8 @@ const GRAPH_CSS = `
 .ct-graph .react-flow__node:hover .react-flow__handle,
 .ct-graph[data-connecting] .react-flow__handle { opacity: 1; }
 .ct-graph .react-flow__edge.ct-dimmed { opacity: 0.2; }
+/* A link between two stops of the active tour not yet walked: middle strength. */
+.ct-graph .react-flow__edge.ct-tour-link { opacity: 0.6; }
 /* The tour's path: ct-trail (walked) and ct-bridge (current stop to the
    next, amber). Their stroke is set on each edge's own style. */
 .ct-graph .react-flow__edge:hover .react-flow__edgeupdater,
@@ -411,8 +413,30 @@ export interface LinkEnds {
   sourceHandle?: HandleId;
   targetHandle?: HandleId;
 }
-/** What a reattach changes: only the fields that moved (see onReconnect). */
-export type LinkEndsChange = Partial<LinkEnds>;
+/**
+ * What a reattach changes (see onReconnect): the moved end, both attachment
+ * points, and the diagram they are now pinned on.
+ */
+export type LinkEndsChange = Partial<LinkEnds> & { handlesDiagramId?: string };
+
+/** A box on the map, for choosing the sides a link attaches at. */
+interface SideBox { x: number; y: number; w: number; h: number }
+
+/**
+ * The sides of two boxes that face each other (Dec 11,
+ * link-sides-per-diagram), as the middle attachment points of each: if the
+ * horizontal gap between them is the larger, right -> left (or left ->
+ * right); otherwise bottom -> top (or top -> bottom). Overlapping boxes have
+ * negative gaps; the rule still picks the axis they are further apart on.
+ */
+export function facingSides(a: SideBox, b: SideBox): { source: HandleId; target: HandleId } {
+  const dx = b.x + b.w / 2 - (a.x + a.w / 2);
+  const dy = b.y + b.h / 2 - (a.y + a.h / 2);
+  const gapX = Math.abs(dx) - (a.w + b.w) / 2;
+  const gapY = Math.abs(dy) - (a.h + b.h) / 2;
+  if (gapX > gapY) return dx >= 0 ? { source: 'right', target: 'left' } : { source: 'left', target: 'right' };
+  return dy >= 0 ? { source: 'bottom', target: 'top' } : { source: 'top', target: 'bottom' };
+}
 
 const isHandleId = (id: string | null | undefined): id is HandleId =>
   !!id && (HANDLE_IDS as readonly string[]).includes(id);
@@ -475,6 +499,12 @@ interface WaypointGraphProps {
    * (the tour's name joins it).
    */
   diagramPath?: { id: string; name: string }[];
+  /**
+   * The diagram shown (Dec 11, link-sides-per-diagram): a link's stored
+   * attachment points are used only where `handlesDiagramId` names it, and a
+   * hand reattach pins them here. Defaults to the breadcrumb's last.
+   */
+  diagramId?: string;
   diagramCount?: number;
   onGoToDiagram?: (id: string) => void;
   /** During a tour: the index in activeTourWaypointIds of the stop open in
@@ -611,6 +641,7 @@ function Graph({
   tourName,
   tourDescription,
   diagramPath = [],
+  diagramId: diagramIdProp,
   diagramCount = 1,
   onGoToDiagram,
   tourStepIndex = -1,
@@ -1201,6 +1232,36 @@ function Graph({
     return { trail, bridge };
   }, [activeTourWaypointIds, tourStepIndex, searching]);
 
+  // Where each link attaches on this diagram (Dec 11, link-sides-per-diagram):
+  // the points pinned by hand if they were pinned on this diagram, else the
+  // sides of its two boxes that face each other here (positions as drawn,
+  // the frame box's and appearances' included, and measured sizes), so a
+  // dragged box re-picks its links' sides as it moves. Computed, never saved.
+  const shownDiagramId = diagramIdProp ?? diagramPath[diagramPath.length - 1]?.id ?? null;
+  const edgeSides = useMemo(() => {
+    const boxes = new Map<string, SideBox>();
+    for (const n of nodes) {
+      boxes.set(n.id, {
+        x: n.position.x,
+        y: n.position.y,
+        w: n.measured?.width ?? NEW_NODE_WIDTH,
+        h: n.measured?.height ?? NEW_NODE_HEIGHT,
+      });
+    }
+    const sides = new Map<string, { source?: HandleId; target?: HandleId }>();
+    for (const e of edges) {
+      const pinned = !!shownDiagramId && e.handlesDiagramId === shownDiagramId;
+      const a = boxes.get(e.source);
+      const b = boxes.get(e.target);
+      const facing = a && b ? facingSides(a, b) : undefined;
+      sides.set(e.id, {
+        source: (pinned ? e.sourceHandle : undefined) ?? facing?.source,
+        target: (pinned ? e.targetHandle : undefined) ?? facing?.target,
+      });
+    }
+    return sides;
+  }, [nodes, edges, shownDiagramId]);
+
   const rfEdges: Edge[] = useMemo(() => {
     const pairKey = (a: string, b: string) => `${a}|${b}`;
     const result: Edge[] = edges
@@ -1209,30 +1270,34 @@ function Graph({
         // Full strength only between two matches (or two tour stops).
         const lit = searching ? matchIds : activeTourWaypointIds;
         let dimmed = lit.length > 0 && !(lit.includes(e.source) && lit.includes(e.target));
+        const tourLinkBetweenStops = !searching && !dimmed && lit.length > 0;
+        let tourLink = false;
         const forward = pairKey(e.source, e.target);
         const backward = pairKey(e.target, e.source);
         const isTrail = tourPath.trail.has(forward) || tourPath.trail.has(backward);
         const isBridge = !!tourPath.bridge && (tourPath.bridge.key === forward || tourPath.bridge.key === backward);
-        if (!isTrail && !isBridge && (tourPath.trail.size > 0 || tourPath.bridge)) {
-          // During a tour, links between two stops that aren't consecutive
-          // dim like the rest: the path is the thing.
-          dimmed = true;
+        if (!isTrail && !isBridge) {
+          // During a tour, a link between two stops off the path (or, before
+          // any stop is open, every one) is a tour link at middle strength.
+          if (tourLinkBetweenStops) tourLink = true;
+          else if (tourPath.trail.size > 0 || tourPath.bridge) dimmed = true;
         }
         const stroke = isBridge || isTrail ? linkSize.stroke * 1.5 : linkSize.stroke;
         return {
           id: e.id,
           source: e.source,
           target: e.target,
-          // Unset: React Flow takes the first handle of each kind, right-middle -> left-middle.
-          sourceHandle: e.sourceHandle,
-          targetHandle: e.targetHandle,
-          label: dimmed || relabelling ? undefined : e.label,
+          // Pinned here, or facing (edgeSides above).
+          sourceHandle: edgeSides.get(e.id)?.source,
+          targetHandle: edgeSides.get(e.id)?.target,
+          // A dimmed link keeps its label; the edge's class fades the whole group.
+          label: relabelling ? undefined : e.label,
           labelStyle: { fontSize: linkLabelSize },
           labelBgPadding: [linkLabelSize * 0.4, linkLabelSize * 0.2],
           selected: e.id === selectedEdgeId,
           // Dimmed as a whole (the class is styled on the canvas wrapper
           // below), so the end symbols fade with the line.
-          className: dimmed ? 'ct-dimmed' : isBridge ? 'ct-bridge' : isTrail ? 'ct-trail' : undefined,
+          className: dimmed ? 'ct-dimmed' : tourLink ? 'ct-tour-link' : isBridge ? 'ct-bridge' : isTrail ? 'ct-trail' : undefined,
           type: e.lineStyle === 'double' ? 'ct-double' : undefined,
           markerStart: markerFor(e.startMarker, isBridge),
           markerEnd: markerFor(e.endMarker, isBridge),
@@ -1251,7 +1316,7 @@ function Graph({
         };
       });
     return result;
-  }, [edges, activeTourWaypointIds, tourPath, selectedEdgeId, hiddenNodeIds, searching, matchIds, linkLabelSize, linkSize, relabelling]);
+  }, [edges, edgeSides, activeTourWaypointIds, tourPath, selectedEdgeId, hiddenNodeIds, searching, matchIds, linkLabelSize, linkSize, relabelling]);
 
   const [pendingConnection, setPendingConnection] = useState<LinkEnds | null>(null);
   const [pendingLabel, setPendingLabel] = useState('');
@@ -1270,13 +1335,14 @@ function Graph({
   }, []);
 
   // Dropped on an attachment point: the dragged end moves there, the other
-  // end stays exactly as it was (stored or default). Dropped on empty canvas,
-  // React Flow never calls this, and the link stays: detaching never deletes.
-  // Only what changed is sent (Dec 11, frame-box-as-stop): the moved end's
-  // attachment point, its waypoint only if it is another one, and the fixed
-  // end's attachment point only if it had none stored (so it keeps the
-  // default it was drawn with). Never the fixed end's waypoint, so a
-  // handle-only change never asks the server to check the link's diagrams.
+  // end stays exactly where it is drawn. Dropped on empty canvas, React Flow
+  // never calls this, and the link stays: detaching never deletes. The moved
+  // end's waypoint is sent only if it is another one (Dec 11,
+  // frame-box-as-stop), never the fixed end's, so a handle-only change never
+  // asks the server to check the link's diagrams. Both attachment points are
+  // sent, the fixed end's as drawn here (pinned or facing), and pinned on
+  // this diagram (Dec 11, link-sides-per-diagram): elsewhere the link keeps
+  // choosing its facing sides.
   const onReconnect = useCallback(
     (oldEdge: Edge, connection: Connection) => {
       const [moved] = reconnectEdge(oldEdge, connection, [oldEdge], { shouldReplaceId: false });
@@ -1287,15 +1353,16 @@ function Graph({
       if (draggedEnd === 'source') {
         if (moved.source !== oldEdge.source) change.source = moved.source;
         if (isHandleId(moved.sourceHandle)) change.sourceHandle = moved.sourceHandle;
-        if (!isHandleId(oldEdge.targetHandle)) change.targetHandle = 'left';
+        change.targetHandle = isHandleId(oldEdge.targetHandle) ? oldEdge.targetHandle : 'left';
       } else {
         if (moved.target !== oldEdge.target) change.target = moved.target;
         if (isHandleId(moved.targetHandle)) change.targetHandle = moved.targetHandle;
-        if (!isHandleId(oldEdge.sourceHandle)) change.sourceHandle = 'right';
+        change.sourceHandle = isHandleId(oldEdge.sourceHandle) ? oldEdge.sourceHandle : 'right';
       }
+      if (shownDiagramId) change.handlesDiagramId = shownDiagramId;
       onReconnectEdge(oldEdge.id, change);
     },
-    [onReconnectEdge]
+    [onReconnectEdge, shownDiagramId]
   );
 
   // Make room (app/lib/make-room.ts): push waypoints that overlap the given
@@ -1440,20 +1507,17 @@ function Graph({
     [onDeleteEdge, onSelectEdge, selectedEdgeId]
   );
 
-  // A new link, from the attachment point it left to the one it landed on
-  // (a self-loop or duplicate is refused by the app with a message).
+  // A new link between two waypoints (a self-loop or duplicate is refused by
+  // the app with a message). It records no attachment points and pins
+  // nothing (Dec 11, link-sides-per-diagram): it attaches at the facing
+  // sides on every diagram until an end is reattached by hand.
   const handleConnect = useCallback(
     (connection: Connection) => {
       // The frame box takes links like any waypoint (Dec 11,
       // frame-box-links): the server counts the door as one of its
       // diagram's waypoints.
       if (!connection.source || !connection.target) return;
-      setPendingConnection({
-        source: connection.source,
-        target: connection.target,
-        sourceHandle: isHandleId(connection.sourceHandle) ? connection.sourceHandle : undefined,
-        targetHandle: isHandleId(connection.targetHandle) ? connection.targetHandle : undefined,
-      });
+      setPendingConnection({ source: connection.source, target: connection.target });
       setPendingLabel('');
     },
     []

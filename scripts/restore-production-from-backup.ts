@@ -184,8 +184,11 @@ function restoreSql(backup: Backup, source: string, site: string): string {
   }
   for (const e of backup.edges) {
     lines.push(
-      `INSERT INTO "Edge" ("id", "source", "target", "label") VALUES (` +
-        `${text(e.id)}, ${text(e.source)}, ${text(e.target)}, ${text(e.label)});`
+      `INSERT INTO "Edge" ("id", "source", "target", "label", "startMarker", "endMarker", "lineStyle", ` +
+        `"sourceHandle", "targetHandle", "handlesDiagramId") VALUES (` +
+        `${text(e.id)}, ${text(e.source)}, ${text(e.target)}, ${text(e.label)}, ` +
+        `${text(e.startMarker ?? null)}, ${text(e.endMarker ?? null)}, ${text(e.lineStyle ?? null)}, ` +
+        `${text(e.sourceHandle ?? null)}, ${text(e.targetHandle ?? null)}, ${text(e.handlesDiagramId ?? null)});`
     );
   }
   for (const t of backup.tours) {

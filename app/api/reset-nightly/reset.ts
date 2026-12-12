@@ -85,7 +85,18 @@ export async function applyReset(prisma: PrismaClient, data: SiteData): Promise<
       data: (data.appearances ?? []).map(a => ({ waypointId: a.waypointId, diagramId: a.diagramId, posX: a.position.x, posY: a.position.y })),
     }),
     prisma.edge.createMany({
-      data: data.edges.map(e => ({ id: e.id, source: e.source, target: e.target, label: e.label ?? null })),
+      data: data.edges.map(e => ({
+        id: e.id,
+        source: e.source,
+        target: e.target,
+        label: e.label ?? null,
+        startMarker: e.startMarker ?? null,
+        endMarker: e.endMarker ?? null,
+        lineStyle: e.lineStyle ?? null,
+        sourceHandle: e.sourceHandle ?? null,
+        targetHandle: e.targetHandle ?? null,
+        handlesDiagramId: e.handlesDiagramId ?? null,
+      })),
     }),
     ...data.tours.map(t =>
       prisma.tour.create({
