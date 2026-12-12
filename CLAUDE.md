@@ -2500,8 +2500,17 @@ Margaret-Anne's intended ontology — not fully implemented yet:
 - **Model** (Dec 9) — a trained model an Operation uses, a downloaded 
   artifact rather than code (name, size, where it lives)
 - **Data** (Dec 11) — what an Operation reads or writes: a recording, a 
-  transcript, a word-timing file (format and where it lives). Lime, lucide 
-  `Database`, in the Technical Layer preset. Jon: "add a new type Data"
+  transcript, a table. Lime, lucide `Database`, in the Technical Layer 
+  preset. Jon: "add a new type Data". Describe it to match Operation's 
+  *In: / Out: / Run by:*, as **Where:** the table or file (e.g. `words` 
+  in `projects/<name>/studio.db`); **Fields:** only the ones the story 
+  turns on (e.g. id, t0/t1, text, shown, kept/cut_reason, 
+  speaker_id/speaker_how), not the whole schema; **Written by / read 
+  by:** which Operations touch it. Its links are labelled "writes" and 
+  "reads", so when every step writes back to one store, the pipeline 
+  draws as a star around it: each Operation → writes → the same Data, 
+  and a tour can keep returning to it as each step adds the fields it 
+  owns
 - **Group** (Dec 11) — a set of waypoints of any types gathered on one 
   diagram; a door whose only job is to open it, its description saying what 
   the set has in common (first use: "Models and their uses", the Models and 
@@ -2535,7 +2544,7 @@ Margaret-Anne's intended ontology — not fully implemented yet:
 a convention, not enforced, and existing links have none):
 - an **arrow at the *to* end** for the directed vocabulary above 
   (motivates, supported by, implemented by, leads to, validates, 
-  threatens, performs, uses, feeds);
+  threatens, performs, uses, feeds, reads, writes);
 - a **diamond at the whole's end** for *contains* and *decomposes into* 
   (the Feature or Code Component that holds the parts);
 - **circles at both ends** for *alternative to* (neither end leads);
