@@ -59,3 +59,4 @@ resources/
 backups/teams/
 # Restore files (scripts/restore-production-from-backup.ts) can hold student work too
 backups/restore/
+public/presentation/

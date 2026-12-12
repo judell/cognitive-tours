@@ -1,7 +1,7 @@
 # Publishes the view-only presentation (pages-presentation) to GitHub Pages:
 # the app built with NEXT_PUBLIC_PRESENTATION=true as a static export, reading
-# the committed snapshot public/presentation/data.json. Refresh the snapshot
-# with `npm run snapshot:presentation`, commit it, and push.
+# the data scripts/build-presentation-data.ts generates from maps/ (everything
+# there except local/ is published). Commit maps/<name>/ and push.
 name: Pages presentation
 
 on:
@@ -9,7 +9,7 @@ on:
   push:
     branches: [main]
     paths:
-      - 'public/presentation/**'
+      - 'maps/**'
       - '.github/workflows/pages.yml'
 
 permissions:
@@ -31,6 +31,7 @@ jobs:
           node-version: 20
           cache: npm
       - run: npm ci
+      - run: npx tsx scripts/build-presentation-data.ts
       # `next build` directly: the static export (output 'export', base path
       # /cognitive-tours) is switched on by this variable in next.config.ts.
       - run: npx next build

@@ -125,3 +125,28 @@ export function readMapFolder(dir: string): MapData {
   }
   return data;
 }
+
+/** Every diagramId names a diagram and d-map always exists: add it if missing. Mutates the map. */
+export function ensureRootDiagram(map: MapData, createdAt: string): MapData {
+  if (!map.diagrams.some(d => d.id === MAP_DIAGRAM_ID)) {
+    map.diagrams.push({ id: MAP_DIAGRAM_ID, name: 'Map', createdAt });
+  }
+  return map;
+}
+
+/**
+ * The shape GET /api/data returns, and the presentation's data.json: diagrams
+ * and tours in creation order, as the database used to return them. Shared by
+ * the route and scripts/build-presentation-data.ts so the two can't drift.
+ */
+export function mapResponse(map: MapData): MapData {
+  const byCreated = (a: { id: string; createdAt?: string }, b: { id: string; createdAt?: string }) =>
+    (a.createdAt ?? '').localeCompare(b.createdAt ?? '') || a.id.localeCompare(b.id);
+  return {
+    diagrams: [...map.diagrams].sort(byCreated),
+    waypoints: map.waypoints,
+    appearances: map.appearances,
+    edges: map.edges,
+    tours: [...map.tours].sort(byCreated),
+  };
+}

@@ -20,7 +20,7 @@ A subproject's map is JSON in git, `maps/<name>/`, one file per diagram (`<diagr
 - **A new subproject** is a new name: `map:dev -- <name>` on a folder that doesn't exist starts an empty map (just the root diagram, `d-map`).
 - **Plain `npm run dev`** uses `maps/local/`, a gitignored scratch map; it starts empty too (nothing is seeded since Dec 11, `minimal-only`).
 - **Bringing in a map** from an `/api/data` dump (an upstream site, a backup): `npm run map:import -- <name> <url | backup.json>`, then review with `git diff`.
-- **The presentation snapshot** reads whichever app is on port 3000, so run `map:dev -- <name>` before `snapshot:presentation`.
+- **The presentation data** is built from `maps/` (every folder but `local/`) by `npm run presentation:data`; no app need be running.
 - **Tests** run against `tests/fixtures/map/`, copied fresh into `tests/.map/` as the test server starts; in a scratch copy, `PORT=3021 npx playwright test` (any port but the dev server's).
 - **Update "Last updated" date** at the top of `CLAUDE.md` each session.
 
@@ -37,27 +37,25 @@ The app has one mode since Dec 11 (`minimal-only`): what upstream called the min
 
 ## Publishing the presentations
 
-View-only copies of a map are published to GitHub Pages at 
-`https://<owner>.github.io/cognitive-tours/<name>/`, with an index at 
-`/cognitive-tours/` (see "View-only presentations on GitHub Pages" in 
-`built-sites-and-chrome.md`). Each is a committed snapshot, 
-`public/presentation/<name>/data.json`, and **it is public**: what goes 
-in it is what the world can read.
+View-only copies of every map in `maps/` (except `local/`) are published to 
+GitHub Pages at `https://<owner>.github.io/cognitive-tours/<name>/`, with an 
+index at `/cognitive-tours/` (see "View-only presentations on GitHub Pages" 
+and "Pages builds from maps/" in `built-sites-and-chrome.md`). **It is 
+public**: everything in `maps/<name>/`, notes and file paths included, is 
+what the world can read.
 
 - **One-time:** in the GitHub repo, Settings → Pages → Source: **GitHub 
   Actions**.
-- **Add or refresh a presentation:** with the map on the dev server at 
-  `localhost:3000`, run `npm run snapshot:presentation -- <name>` (or 
-  `-- <name> <url-or-backup.json>` for another source; the name is 
-  lowercase letters, digits and dashes). It strips waypoint `notes` and 
-  `filePath`. Review the diff, commit the file, push `main`: 
-  `.github/workflows/pages.yml` runs on any change under 
-  `public/presentation/**` (or by hand: Actions → Pages presentation → 
-  **Run workflow**) and builds with `NEXT_PUBLIC_PRESENTATION=true 
-  npx next build` into `out/`. A new folder is a new presentation; 
-  delete a folder to take one down.
+- **Add or refresh a presentation:** commit `maps/<name>/` and push `main`. 
+  `.github/workflows/pages.yml` runs on any change under `maps/**` (or by 
+  hand: Actions → Pages presentation → **Run workflow**), runs 
+  `npx tsx scripts/build-presentation-data.ts` (writes the gitignored 
+  `public/presentation/<name>/data.json` for each map) and builds with 
+  `NEXT_PUBLIC_PRESENTATION=true npx next build` into `out/`. A new map 
+  folder is a new presentation; delete the folder to take one down. Review 
+  the `maps/` diff before committing: that is what is published.
 - **Try it locally first:** in a scratch copy (not the repo, whose 
-  `.next` the dev server uses), 
+  `.next` the dev server uses), `npm run presentation:data`, then 
   `NEXT_PUBLIC_PRESENTATION=true npx next build`, then serve a folder 
   holding `cognitive-tours -> out` (e.g. `python3 -m http.server 3014`) 
   and open `http://localhost:3014/cognitive-tours/`.

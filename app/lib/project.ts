@@ -19,8 +19,9 @@ export function pickOpeningTourId(
  * view-only export for GitHub Pages (next.config.ts sets output 'export', the
  * base path below and pageExtensions ['presentation.tsx'], so only the
  * files named *.presentation.tsx under app/ are routes). Each presentation is a folder
- * `public/presentation/<name>/` holding a committed snapshot, `data.json`
- * (scripts/snapshot-presentation.ts), served at `<basePath>/<name>/`; the
+ * `public/presentation/<name>/` holding `data.json`, generated from
+ * `maps/<name>/` at build time (scripts/build-presentation-data.ts; not
+ * committed), served at `<basePath>/<name>/`; the
  * app loads that snapshot instead of /api/data, never refreshes it, refuses
  * every write, and hides every control that would make one.
  */

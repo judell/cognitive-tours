@@ -8,7 +8,7 @@
     "build": "next build",
     "start": "next start",
     "lint": "eslint",
-    "snapshot:presentation": "tsx scripts/snapshot-presentation.ts",
+    "presentation:data": "tsx scripts/build-presentation-data.ts",
     "map:dev": "tsx scripts/map-dev.ts",
     "map:import": "tsx scripts/import-map.ts"
   },

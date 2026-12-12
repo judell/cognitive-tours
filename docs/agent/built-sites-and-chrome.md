@@ -359,3 +359,22 @@ The stack and deployment, the header, per-site settings (open on tour, minimal m
   the Tours menu (`tests/tours-menu.ts`) and zoom to a waypoint with the 
   mouse wheel instead of the search box (`tests/zoom-to.ts`). Restore 
   any of it from 1c3da9e ✅
+
+- **Pages builds from maps/** (Dec 11; `scripts/build-presentation-data.ts` 
+  (new, replaces `snapshot-presentation.ts`), `app/lib/map-files.ts`, 
+  `app/api/data/route.ts`, `.github/workflows/pages.yml`, `.gitignore`, 
+  `package.json`). Before, Pages showed a committed snapshot taken from the 
+  running app (`npm run snapshot:presentation`, notes and paths stripped), 
+  so publishing took four steps and a forgotten snapshot left Pages stale 
+  even after `maps/` was pushed; the stripping protected nothing, since 
+  `maps/` is in the public repo. Now **commit `maps/<name>/` and push** is 
+  the whole step. The script reads every folder in `maps/` but `local/` 
+  with `readMapFolder` and writes `public/presentation/<name>/data.json` 
+  in `/api/data`'s shape, nothing stripped, never writing to `maps/`. The 
+  shaping is shared: `ensureRootDiagram` (adds `d-map` if missing) and 
+  `mapResponse` (diagrams and tours in creation order) in `map-files.ts`, 
+  called by the route (which still writes the `d-map` repair back) and the 
+  script. `public/presentation/` is gitignored and generated; the 
+  workflow runs on `maps/**` and runs the script before `next build`. 
+  `npm run presentation:data` builds it locally. The workflow itself is 
+  proven only by the next push that changes `maps/` ✅

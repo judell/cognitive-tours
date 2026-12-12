@@ -40,7 +40,7 @@ Each of these has cost a session before; the procedures are in `docs/agent/opera
 - **Run tests only in a scratch copy on their own port, never in the repo or on 3000:** `PORT=3021 npx playwright test`. The suite starts its own `next dev` (on a fresh copy of `tests/fixtures/map/`), which would collide with the dev server on 3000 and with the repo's `.next`.
 - **Don't commit `.claude/settings.json`, `AGENTS.md`, `.claude/bram-reference/` or a leftover `dev.db`.** They are Bram's local setup and the pre-ADR-010 local database, not this project's work.
 - **Rotate any credential that has been exposed** (chat, docs, a commit message, a commit): treat it as a real leak.
-- **`public/presentation/<name>/data.json` is published publicly** (GitHub Pages, on every push to `main` that changes it). Snapshot only what may be public, and review its diff before committing.
+- **Everything in `maps/` except `local/` is published publicly** (GitHub Pages, on every push to `main` that changes `maps/`; notes and file paths included). Review the `maps/` diff before committing; `public/presentation/` is generated and gitignored.
 
 ---
 
@@ -227,7 +227,7 @@ tests/                 — Playwright tests against tests/fixtures/map/, copied 
 scripts/
   map-dev.ts           — map:dev: next dev with MAP_DIR=maps/<name>
   import-map.ts        — map:import: an /api/data dump (URL or file) into maps/<name>/
-  snapshot-presentation.ts — the view-only Pages snapshot (notes and paths stripped)
+  build-presentation-data.ts — presentation:data: every maps/<name>/ (not local/) into public/presentation/<name>/data.json for the Pages build (generated, gitignored)
 maps/
   <name>/              — one subproject's map: <diagram id>.json per diagram, committed, read and written by the app (local/ is plain npm run dev's, gitignored)
 docs/adr/              — Architectural Decision Records (001: React Flow; 009: nested diagrams; 010: the map is JSON files)
@@ -346,6 +346,7 @@ One line per built feature, by area, in the order of its file; the entry itself,
 - **A map in the repo, one folder per subproject** (Dec 11)
 - **No database: the app reads and writes the map's JSON files** (Dec 11; ADR 010)
 - **One mode: the minimal map is the app** (Dec 11, `minimal-only`)
+- **Pages builds from maps/** (Dec 11): push `maps/<name>/` and the workflow generates the data; no snapshot step
 
 ---
 
