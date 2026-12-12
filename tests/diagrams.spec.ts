@@ -158,16 +158,15 @@ test('the URL helpers', () => {
   ]);
 });
 
-test('a door has no marker and its card no door row (Dec 10); a double-click descends; the breadcrumb names both; the ancestor link returns with the door selected', async ({ page, request }) => {
+test('a door has a soft down glyph and its card no door row; a double-click descends; the breadcrumb names both; the ancestor link returns with the door selected', async ({ page, request }) => {
   const { diagramName, doorLabel, insideLabel } = await makeChild(request);
   await page.goto('/');
   await expect(page.locator('.react-flow').first()).toBeVisible();
 
-  // The root: the door (no badge since Dec 10, feature-diagrams: a door is
-  // told by what a double-click does), nothing from the child; the breadcrumb shows the root alone, no ancestor link and no Up control.
+  // The root: the door with its soft down glyph (the loud badge went Dec 10, came back softer Dec 11), nothing from the child; the breadcrumb shows the root alone, no ancestor link and no Up control.
   const door = node(page, doorLabel);
   await expect(door).toBeVisible();
-  await expect(door.getByTestId('door-marker')).toHaveCount(0);
+  await expect(door.getByTestId('door-marker')).toHaveCount(1);
   await expect(node(page, insideLabel)).toHaveCount(0);
   await expect(page.getByTestId('breadcrumb-current')).toHaveText('Map');
   await expect(page.getByTestId('breadcrumb-item')).toHaveCount(0);
@@ -185,9 +184,10 @@ test('a door has no marker and its card no door row (Dec 10); a double-click des
   // The child: its waypoint, not the door; both names in the breadcrumb, the
   // current one last and bold; the URL names it; no card is open.
   await expect(node(page, insideLabel)).toBeVisible();
-  // The door is on the child only as its frame box (feature-diagrams, Dec 10), without its marker.
+  // The door is on the child only as its frame box (feature-diagrams, Dec 10), with no down glyph, only the soft up glyph (Dec 11, soft-door-arrows).
   await expect(node(page, doorLabel).getByTestId('frame-box')).toBeVisible();
   await expect(node(page, doorLabel).getByTestId('door-marker')).toHaveCount(0);
+  await expect(node(page, doorLabel).getByTestId('frame-up-marker')).toHaveCount(1);
   await expect(page.getByTestId('waypoint-dialog')).toHaveCount(0);
   const breadcrumb = page.getByTestId('breadcrumb');
   await expect(breadcrumb.getByTestId('breadcrumb-item')).toHaveText(['Map']);
@@ -200,7 +200,7 @@ test('a door has no marker and its card no door row (Dec 10); a double-click des
   expect(await breadcrumb.getByTestId('breadcrumb-current').evaluate(el => el.tagName)).toBe('SPAN');
   await expect(page.getByTestId('breadcrumb-up')).toHaveCount(0);
 
-  // A waypoint that isn't a door: the same card, no door row, and no marker.
+  // A waypoint that isn't a door: the same card, no door row, and no glyph.
   const inside = await open(page, insideLabel);
   await expect(inside.getByTestId('dialog-door-row')).toHaveCount(0);
   await expect(node(page, insideLabel).getByTestId('door-marker')).toHaveCount(0);
@@ -216,6 +216,45 @@ test('a door has no marker and its card no door row (Dec 10); a double-click des
   await expect(page.getByTestId('breadcrumb-current')).toHaveText('Map');
   expect(diagramInUrl(page)).toBeNull();
   await expect(page.getByTestId('breadcrumb-item')).toHaveCount(0);
+});
+
+test('the soft glyphs: a click on a door\'s down glyph descends with no card; a click on the frame box\'s up glyph goes up with the door selected; a plain waypoint has neither', async ({ page, request }) => {
+  const { diagramName, doorLabel, insideLabel } = await makeChild(request);
+  await page.goto('/');
+  await expect(page.locator('.react-flow').first()).toBeVisible();
+  await mapSettled(page);
+
+  const down = node(page, doorLabel).getByTestId('door-marker');
+  await expect(down).toHaveCount(1);
+  await expect(down).toHaveAttribute('aria-label', `Opens ${diagramName}`);
+  await expect(down).toHaveAttribute('title', `Opens ${diagramName}`);
+  // Soft: about 45 % until the node is hovered, then full.
+  await expect(down).toHaveCSS('opacity', /^0\.6/);
+  await node(page, doorLabel).hover();
+  await expect(down).toHaveCSS('opacity', '1');
+
+  await down.click();
+  await expect(node(page, insideLabel)).toBeVisible();
+  await expect.poll(() => diagramInUrl(page)).not.toBeNull();
+  await expect(page.getByTestId('breadcrumb-current')).toHaveText(diagramName);
+  await page.waitForTimeout(400);
+  await expect(page.getByTestId('waypoint-dialog')).toHaveCount(0);
+
+  // The child: the frame box has the up glyph, the plain waypoint neither.
+  await expect(node(page, insideLabel).getByTestId('door-marker')).toHaveCount(0);
+  await expect(node(page, insideLabel).getByTestId('frame-up-marker')).toHaveCount(0);
+  await expect(node(page, doorLabel).getByTestId('door-marker')).toHaveCount(0);
+  const up = node(page, doorLabel).getByTestId('frame-up-marker');
+  await expect(up).toHaveAttribute('aria-label', 'Back up to Map');
+  await expect(up).toHaveAttribute('title', 'Back up to Map');
+  await mapSettled(page);
+  await up.click();
+  await expect(node(page, doorLabel)).toBeVisible();
+  await expect(node(page, insideLabel)).toHaveCount(0);
+  await expect(page.locator('.react-flow__node.selected')).toContainText(doorLabel);
+  await page.waitForTimeout(400);
+  await expect(page.getByTestId('waypoint-dialog')).toHaveCount(0);
+  expect(diagramInUrl(page)).toBeNull();
 });
 
 /** Double-click like a person (as tests/basic.spec.ts does): Playwright's own
@@ -241,9 +280,10 @@ test('double-click on a door descends; on any other waypoint it does nothing', a
   // single click's pause was cancelled by the second click).
   await doubleClick(page, doorLabel);
   await expect(node(page, insideLabel)).toBeVisible();
-  // The door is on the child only as its frame box (feature-diagrams, Dec 10), without its marker.
+  // The door is on the child only as its frame box (feature-diagrams, Dec 10), with no down glyph, only the soft up glyph (Dec 11, soft-door-arrows).
   await expect(node(page, doorLabel).getByTestId('frame-box')).toBeVisible();
   await expect(node(page, doorLabel).getByTestId('door-marker')).toHaveCount(0);
+  await expect(node(page, doorLabel).getByTestId('frame-up-marker')).toHaveCount(1);
   await expect(page.getByTestId('breadcrumb').getByTestId('breadcrumb-item')).toHaveText(['Map']);
   await expect(page.getByTestId('breadcrumb-current')).toHaveText(diagramName);
   await expect.poll(() => diagramInUrl(page)).toBe(diagramId);
@@ -273,9 +313,10 @@ test('?d= deep-links to a diagram; the breadcrumb is computed from the door; the
   // A deep link lands on the child, with the path worked out from the door.
   await page.goto(`/?d=${diagramId}`);
   await expect(node(page, insideLabel)).toBeVisible();
-  // The door is on the child only as its frame box (feature-diagrams, Dec 10), without its marker.
+  // The door is on the child only as its frame box (feature-diagrams, Dec 10), with no down glyph, only the soft up glyph (Dec 11, soft-door-arrows).
   await expect(node(page, doorLabel).getByTestId('frame-box')).toBeVisible();
   await expect(node(page, doorLabel).getByTestId('door-marker')).toHaveCount(0);
+  await expect(node(page, doorLabel).getByTestId('frame-up-marker')).toHaveCount(1);
   await expect(page.getByTestId('breadcrumb').getByTestId('breadcrumb-item')).toHaveText(['Map']);
   await expect(page.getByTestId('breadcrumb-current')).toHaveText(diagramName);
   expect(diagramInUrl(page)).toBe(diagramId);
@@ -385,7 +426,7 @@ test('the form makes a door and a new diagram named after it; a double-click ope
   // The door appears, unbadged (a door is told by what a double-click does),
   // and the server has the diagram and the door into it.
   await expect(node(page, label)).toBeVisible();
-  await expect(node(page, label).getByTestId('door-marker')).toHaveCount(0);
+  await expect(node(page, label).getByTestId('door-marker')).toHaveCount(1);
   const ids = { diagram: '', waypoint: '' };
   await expect.poll(async () => {
     const { diagrams, waypoints } = await data(request);
@@ -495,6 +536,7 @@ test('Delete diagram is refused while the diagram holds anything, and once empty
   await expect(page.locator('.react-flow__node.selected')).toContainText(doorLabel);
   await expect(page.getByTestId('waypoint-dialog')).toHaveCount(0);
   await expect.poll(() => diagramInUrl(page)).toBeNull();
+  // The diagram is gone, so the door stops being one: no glyph.
   await expect(node(page, doorLabel).getByTestId('door-marker')).toHaveCount(0);
   await expect.poll(async () => {
     const { diagrams, waypoints } = await data(request);
@@ -758,6 +800,7 @@ test('the child shows its door as the frame box with the link to it, and a link 
   await expect(frame).toContainText('Feature');
   await expect(frame).toHaveAttribute('data-frame-box', 'true');
   await expect(frame.getByTestId('door-marker')).toHaveCount(0);
+  await expect(frame.getByTestId('frame-up-marker')).toHaveCount(1);
   await expect(page.locator('.react-flow__node', { hasText: doorLabel })).toHaveCount(1);
   const frameBox = (await frame.boundingBox())!;
   const firstBox = (await node(page, firstLabel).boundingBox())!;
@@ -823,7 +866,7 @@ test('the child shows its door as the frame box with the link to it, and a link 
   // not drawn there either: no line, no chip.
   await doubleClick(page, doorLabel);
   await expect(page.getByTestId('breadcrumb-current')).toHaveText('Map');
-  await expect(node(page, doorLabel).getByTestId('door-marker')).toHaveCount(0);
+  await expect(node(page, doorLabel).getByTestId('door-marker')).toHaveCount(1);
   await expect(page.getByTestId('frame-box')).toHaveCount(0);
   await expect(page.getByTestId('external-chip')).toHaveCount(0);
   await expect(page.getByTestId(`rf__edge-${crossId}`)).toHaveCount(0);

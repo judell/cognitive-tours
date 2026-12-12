@@ -1,6 +1,13 @@
 'use client';
 
 import { useEffect, useRef, type ReactNode, type RefObject } from 'react';
+import { ArrowLeft, ArrowRight } from 'lucide-react';
+
+// Prev / Next as arrows in the map's door-glyph style (Dec 11, soft-door-arrows):
+// no border or fill, a notch larger and bolder than the 16 px / 2.25 glyphs.
+// Their accessible names stay "Prev" and "Next"; the title names the neighbour.
+const STEP_ARROW_CLASS =
+  'p-1 mx-1 rounded-md bg-transparent border-0 text-gray-700 opacity-60 hover:opacity-100 hover:bg-gray-100 focus-visible:opacity-100 disabled:opacity-20 disabled:hover:bg-transparent leading-none';
 
 /**
  * The reading surface (Dec 10): a compact card docked in the map area's
@@ -116,25 +123,29 @@ export default function WaypointDialog({ labelledBy, ariaLabel, stop, onClose, e
         {stop && (
           <>
             <span data-testid="dialog-stop-count" className="text-sm font-medium tabular-nums text-gray-700">
-              Stop {stop.stepNumber} of {stop.stepCount}
+              {/* "Stop" is read, not shown: the badge on the map already says it. */}
+              <span className="sr-only">Stop </span>
+              {stop.stepNumber} of {stop.stepCount}
             </span>
             <button
               onClick={stop.onPrev}
               disabled={stop.prevLabel === null}
               title={stop.prevLabel ?? undefined}
+              aria-label="Prev"
               data-testid="dialog-prev"
-              className="px-2.5 py-1 text-sm font-medium border border-gray-300 bg-white rounded-md text-gray-700 hover:bg-gray-100 disabled:opacity-40 disabled:hover:bg-white"
+              className={STEP_ARROW_CLASS}
             >
-              Prev
+              <ArrowLeft size={20} strokeWidth={2.75} aria-hidden />
             </button>
             <button
               onClick={stop.onNext}
               disabled={stop.nextLabel === null}
               title={stop.nextLabel ?? undefined}
+              aria-label="Next"
               data-testid="dialog-next"
-              className="px-2.5 py-1 text-sm font-medium border border-gray-300 bg-white rounded-md text-gray-700 hover:bg-gray-100 disabled:opacity-40 disabled:hover:bg-white"
+              className={STEP_ARROW_CLASS}
             >
-              Next
+              <ArrowRight size={20} strokeWidth={2.75} aria-hidden />
             </button>
           </>
         )}

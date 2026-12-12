@@ -141,8 +141,8 @@ test('selecting a tour opens no stop; the map stays whole, stops are numbered, s
   await expect(page.getByTestId('dialog-prev')).toBeDisabled();
   await expect(page.getByTestId('dialog-next')).toBeEnabled();
   await expect(page.getByTestId('dialog-next')).toHaveAttribute('title', labels[1]);
-  await expect(page.getByTestId('dialog-next')).toHaveText('Next');
-  await expect(page.getByTestId('dialog-prev')).toHaveText('Prev');
+  await expect(page.getByTestId('dialog-next')).toHaveAccessibleName('Next');
+  await expect(page.getByTestId('dialog-prev')).toHaveAccessibleName('Prev');
   await expect(dialog.getByTestId('docent-narrative-bar')).toHaveText('Words for the first stop.');
   // With a narrative to show, Description starts closed; nothing is stored yet.
   await expect(dialog.getByTestId('section-description')).toHaveAttribute('aria-expanded', 'false');

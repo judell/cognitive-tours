@@ -23,7 +23,7 @@ import {
   type NodeTypes,
   type NodeProps,
 } from '@xyflow/react';
-import { Boxes, Check, Eye, Route, SquareDashed } from 'lucide-react';
+import { ArrowDownRight, ArrowUpLeft, Boxes, Check, Eye, Route, SquareDashed } from 'lucide-react';
 import type { Waypoint, WaypointEdge, FilterState, EdgeMarker, HandleId, Tour, WaypointType } from '@/app/lib/types';
 import { HANDLE_IDS, WAYPOINT_TYPES } from '@/app/lib/types';
 import { WAYPOINT_COLORS } from '@/app/lib/waypoint-colors';
@@ -52,7 +52,25 @@ type WaypointNodeData = {
   isFrame?: boolean;
   /** Lives on another diagram and appears on this one (Dec 11); drawn the same. */
   appearsHere?: boolean;
+  /**
+   * A door (Dec 11, soft-door-arrows): the name of the diagram it opens, for
+   * the quiet down glyph in its bottom-right corner; onOpen descends. Unset on
+   * a waypoint that isn't a door, and on the frame box.
+   */
+  opensName?: string;
+  onOpen?: () => void;
+  /** The frame box: the parent diagram's name, for the up glyph in its top-right corner; onUp goes up. */
+  upName?: string;
+  onUp?: () => void;
 };
+
+// The door glyphs (Dec 11, soft-door-arrows): inside the corner, the node's
+// own text colour at about 60 % opacity, no fill or border, full strength when
+// the node is hovered. A nodrag nopan button that stops the click, so neither
+// a drag, a selection nor the card's 250 ms click timer starts.
+const DOOR_GLYPH_CLASS =
+  'nodrag nopan z-10 p-0 m-0 bg-transparent border-0 cursor-pointer text-current opacity-[0.6] group-hover:opacity-100 hover:opacity-100 focus-visible:opacity-100 leading-none';
+const stopGlyphEvent = (e: React.SyntheticEvent) => e.stopPropagation();
 
 /**
  * A waypoint's twelve attachment points: three per side, at 20%, 50% and
@@ -167,7 +185,7 @@ function WaypointNode({ data, selected }: NodeProps & { data: WaypointNodeData }
       // "new" halo, a batch selection, the glowing first stop of a tour just
       // selected, then a tour stop's amber border. The frame box keeps its
       // type's colours under a heavier, dark border.
-      className={`nopan px-3 py-2 rounded-lg ${data.isFrame ? 'border-[3px] !border-slate-700' : 'border-2'} transition-transform text-sm font-medium max-w-[180px] shadow-sm ${colorClass} ${
+      className={`group nopan px-3 py-2 rounded-lg ${data.isFrame ? 'border-[3px] !border-slate-700' : 'border-2'} transition-transform text-sm font-medium max-w-[180px] shadow-sm ${colorClass} ${
         data.isActiveTourStep || data.isCurrentMatch
           ? 'scale-[1.2] ring-[6px] ring-offset-2 ring-blue-500 shadow-xl shadow-blue-500/60'
           : data.isNew
@@ -192,19 +210,59 @@ function WaypointNode({ data, selected }: NodeProps & { data: WaypointNodeData }
         <span
           data-testid="stop-badge"
           aria-label={`Stop ${data.stopNumber}`}
-          className="absolute -top-2 -left-2 w-5 h-5 rounded-full bg-amber-500 text-white text-[11px] font-bold leading-none flex items-center justify-center shadow-sm pointer-events-none"
+          className="absolute -top-2 -right-2 w-5 h-5 rounded-full bg-amber-500 text-white text-[11px] font-bold leading-none flex items-center justify-center shadow-sm pointer-events-none"
         >
           {data.stopNumber}
         </span>
       )}
       <div className="flex items-center gap-1 text-xs mb-0.5">
+        {/* The frame box's up arrow leads the type row, so arrow, type icon
+            and type name share one centre line (Jon: "vertically align"). */}
+        {data.isFrame && data.upName !== undefined && data.onUp && (
+          <button
+            type="button"
+            data-testid="frame-up-marker"
+            aria-label={`Back up to ${data.upName}`}
+            title={`Back up to ${data.upName}`}
+            className={`${DOOR_GLYPH_CLASS} relative -ml-0.5 mr-0.5`}
+            onClick={e => {
+              e.stopPropagation();
+              data.onUp?.();
+            }}
+            onDoubleClick={stopGlyphEvent}
+            onPointerDown={stopGlyphEvent}
+            onMouseDown={stopGlyphEvent}
+          >
+            <ArrowUpLeft size={16} strokeWidth={2.25} aria-hidden />
+          </button>
+        )}
         <WaypointTypeIcon type={data.waypoint.type} />
         <span className="opacity-60">{data.waypoint.type}</span>
       </div>
-      {/* A door into another diagram carries no badge (the amber corner arrow
-          went Dec 10, feature-diagrams: "get rid of orange/white arrows"); a door
-          is told by what a double-click does, and by the frame box inside. */}
       <div className="leading-tight">{data.waypoint.label}</div>
+      {/* The amber corner arrow went Dec 10 ("get rid of orange/white arrows");
+          it is back, softer, Dec 11 (soft-door-arrows): down in a door's
+          bottom-right corner, up at the head of the frame box's type row
+          (the stop badge holds top-right). A click does what the
+          double-click does. */}
+      {data.opensName !== undefined && data.onOpen && (
+        <button
+          type="button"
+          data-testid="door-marker"
+          aria-label={`Opens ${data.opensName}`}
+          title={`Opens ${data.opensName}`}
+          className={`${DOOR_GLYPH_CLASS} absolute bottom-1 right-1`}
+          onClick={e => {
+            e.stopPropagation();
+            data.onOpen?.();
+          }}
+          onDoubleClick={stopGlyphEvent}
+          onPointerDown={stopGlyphEvent}
+          onMouseDown={stopGlyphEvent}
+        >
+          <ArrowDownRight size={16} strokeWidth={2.25} aria-hidden />
+        </button>
+      )}
       {HANDLE_SPOTS.map(h => (
         <Handle key={h.id} type="source" id={h.id} position={h.position} style={h.style} className={HANDLE_CLASS} />
       ))}
@@ -652,6 +710,24 @@ function Graph({
 
   const frameId = frameWaypoint?.id ?? null;
 
+  // The door glyphs' handlers (Dec 11, soft-door-arrows): the double-click's
+  // own, through a ref so the node data stays stable between renders.
+  const glyphRef = useRef({ onDescendThrough, onGoToDiagram, parentId: null as string | null });
+  glyphRef.current = {
+    onDescendThrough,
+    onGoToDiagram,
+    parentId: diagramPath.length > 1 ? diagramPath[diagramPath.length - 2].id : null,
+  };
+  const diagramNameOf = useCallback(
+    (id: string) => diagramTree.find(d => d.id === id)?.name ?? diagramPath.find(d => d.id === id)?.name ?? 'diagram',
+    [diagramTree, diagramPath]
+  );
+  const parentDiagram = diagramPath.length > 1 ? diagramPath[diagramPath.length - 2] : null;
+  const upFromFrame = useCallback(() => {
+    const id = glyphRef.current.parentId;
+    if (id) glyphRef.current.onGoToDiagram?.(id);
+  }, []);
+
   const nodes: Node[] = useMemo(() => {
     const visible = waypoints.filter(w => !hiddenNodeIds.has(w.id));
     const result: Node[] = visible.map(w => {
@@ -680,6 +756,8 @@ function Graph({
               isLastRead: inTour && w.id === lastReadStopId,
               isStartStop: inTour && highlightStartStop && stopIndex === 0,
               appearsHere: appearingIds.has(w.id),
+              opensName: w.opensDiagramId ? diagramNameOf(w.opensDiagramId) : undefined,
+              onOpen: w.opensDiagramId ? () => glyphRef.current.onDescendThrough(w.id) : undefined,
             } satisfies WaypointNodeData,
             selected: multiSelected.has(w.id) || w.id === selectedWaypointId,
             measured: measured.get(w.id),
@@ -734,6 +812,8 @@ function Graph({
             stopNumber: stopIndex >= 0 ? stopIndex + 1 : undefined,
             isLastRead: inTour && frameWaypoint.id === lastReadStopId,
             isStartStop: inTour && highlightStartStop && stopIndex === 0,
+            upName: parentDiagram?.name,
+            onUp: parentDiagram ? upFromFrame : undefined,
           } satisfies WaypointNodeData,
           draggable: false,
           selected: frameWaypoint.id === selectedWaypointId,
@@ -744,7 +824,7 @@ function Graph({
       }
     }
     return result;
-  }, [waypoints, appearingIds, frameWaypoint, selectedWaypointId, multiSelected, measured, activeTourWaypointIds, currentStopId, lastReadStopId, highlightStartStop, hiddenNodeIds, searching, currentMatchId, matchIds, isNewWaypoint, justCreatedIds]);
+  }, [waypoints, appearingIds, frameWaypoint, selectedWaypointId, multiSelected, measured, activeTourWaypointIds, currentStopId, lastReadStopId, highlightStartStop, hiddenNodeIds, searching, currentMatchId, matchIds, isNewWaypoint, justCreatedIds, diagramNameOf, parentDiagram, upFromFrame]);
 
   // Closing the dialog clears the app's selection without a click on the
   // canvas, so React Flow never hears that the node was deselected; drop it

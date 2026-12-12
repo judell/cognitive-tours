@@ -1433,7 +1433,8 @@ create yourself repair your own cognitive debt. AI is a scaffold, not a substitu
   a door is told by what a double-click does and by the frame box inside; 
   `tests/diagrams.spec.ts` now asserts the marker's absence and read the 
   card's door row (`dialog-opens`) instead, until the third round below 
-  removed the row. **The title is editable in 
+  removed the row (Dec 11: the marker came back, much softer; see "Soft 
+  door arrows"). **The title is editable in 
   place** (`WaypointDetail.tsx`): the card's `h2` 
   (`data-testid="waypoint-label"`) becomes a one-line box on click 
   (`label-input`, `edit-label` around it, Save / Cancel; Enter saves, 
@@ -2082,6 +2083,30 @@ create yourself repair your own cognitive debt. AI is a scaffold, not a substitu
   lands in the child on the next stop, Prev returns; descending keeps the 
   tour; Add to tour in the child appends; the Tours menu's "(from …)"; 
   None ends it) ✅
+
+- **Soft door arrows** (Dec 11, `soft-door-arrows`; `WaypointGraph.tsx`). 
+  Jon, Dec 11: "There's no difference between a waypoint that opens into 
+  a diagram and one that doesn't. We had arrows before. They were not 
+  subtle enough." The Dec 10 amber badge is back as a quiet glyph drawn 
+  inside the node: a door shows lucide `ArrowDownRight` (16 px, stroke 
+  2.25; first 13 px at 1.75, then "a bit bolder and larger") in its bottom-right corner (`door-marker`, "Opens <diagram>"), 
+  and the frame box shows `ArrowUpLeft` at the head of its type 
+  row, centred with the type icon and name (`frame-up-marker`, "Back up 
+  to <parent>"). Every stop's numbered badge moved to the top-right 
+  corner to make room (Jon: "back arrows top left, numbers top right"); 
+  older entries here that say top-left predate this. **The card's Prev 
+  and Next are arrows in the same style** (`WaypointDialog.tsx`; lucide 
+  `ArrowLeft` / `ArrowRight`, 20 px, stroke 2.75, no border, 60 % at 
+  rest; accessible names still "Prev" and "Next", titles the 
+  neighbours' labels), and the count reads "1 of 3" ("Stop" kept for 
+  screen readers only, so `dialog-stop-count`'s text is unchanged). The node's own text colour at about 60 % opacity (45 % at first), no fill or 
+  border, full strength on node hover. A click does what a double-click 
+  does (descend through `onDescendThrough`; go up through `onGoToDiagram`, 
+  so the door comes back selected); each is a `nodrag nopan` button that 
+  stops the click, pointer-down and double-click, so no card opens and 
+  nothing is selected or dragged, and `z-10` keeps it above the hover 
+  attachment points. A non-door has neither glyph and the frame box never 
+  the down one. Every site. Covered by `tests/diagrams.spec.ts` ✅
 
 ### What is NOT yet built
 - File content preview in detail panel
