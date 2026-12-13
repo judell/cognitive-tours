@@ -546,7 +546,7 @@ schema Link [ id: string, source: string, target: string, label?: string,
 schema Diagram [ id: string, name: string ]
 schema Appearance [ waypointId: string, diagramId?: string, position: Pt ]
 schema TourStop [ waypointId: string ]
-schema Tour [ id: string, name: string, stops[]: TourStop ]
+schema Tour [ id: string, name: string, description?: string, diagramId?: string, stops[]: TourStop ]
 schema DiagramFile [ diagram: Diagram, waypoints[]: Waypoint, appearances[]: Appearance, edges[]: Link, tours[]?: Tour ]
 schema Shown [ waypoints[]: Waypoint, edges[]: Link ]
 // A waypoint type: its name, its box's fill, and its words' colour where they aren't the usual dark.
@@ -555,16 +555,21 @@ schema WaypointKind [ name: string, fill: string, ink?: string ]
 schema DiagramRow [ id: string, name: string, depth: number ]
 
 // What a delete took away, as the server answers it (server.mjs): a waypoint goes with its
-// appearances, its links and its tour stops, each stop with where it stood in its tour.
-// Undo hands it back to the server whole.
+// appearances, its links and its tour stops, each stop with where it stood in its tour; a
+// deleted tour is `tours`. Undo hands it back to the server whole.
 
 schema RemovedStop [ tourId: string, index: number, stop: TourStop ]
-schema Removed [ waypoints[]: Waypoint, appearances[]: Appearance, edges[]: Link, stops[]: RemovedStop ]
+schema Removed [ waypoints[]: Waypoint, appearances[]: Appearance, edges[]: Link, stops[]: RemovedStop, tours[]?: Tour ]
 schema Undo [ id: string, removed: Removed ]
 
 // A write waiting its turn: the route under api/ and the body it sends.
 
 schema Job [ route: string, body: any ]
+
+// What server.mjs's api/ping answers: the map it writes, and when that map last changed
+// (a number that only grows). A plain file server has no ping; a stub answers { ok }.
+
+schema Ping [ ok: boolean, map?: string, changed?: number ]
 
 // Ids as the React app makes them (w-<ms>-<6 random>), and the order map-files.ts keeps
 // records in, so a record added here sits where the server's copy sits.
@@ -579,11 +584,49 @@ script [ host = browser ] {
     function storeUndo(map: string, json: string): void {
         try { sessionStorage.setItem("ct-undo " + map, json) } catch { }
     }
+    // Each diagram's view (pan and zoom), kept across reloads in this browser's local storage,
+    // under one key per map folder and diagram. Storage that refuses means no view kept.
+    function keptView(key: string): string {
+        try { return localStorage.getItem("ct-view " + key) ?? "" } catch { return "" }
+    }
+    function storeView(key: string, json: string): void {
+        try { localStorage.setItem("ct-view " + key, json) } catch { }
+    }
     // The page's own address: a query parameter (?repo=, ?map=, ?branch=), and whether it is
     // served from GitHub Pages, where there is no ../maps/ beside it.
     function pageQuery(name: string): string { return new URLSearchParams(window.location.search).get(name) ?? "" }
     function onGitHubPages(): boolean { return window.location.hostname.endsWith("github.io") }
+    // Bram's doorway (/__shell/doorway.js, which index.html loads where Bram serves the page):
+    // stage a prompt declared in .bram.json in Bram's message box, with page data, and say how it
+    // went: "staged", "missing" (no doorway here), or "rejected:<reason>" (unreachable,
+    // unknown-prompt, …).
+    function stageDoorway(prompt: string, map: string, done: (outcome: string) => void): void {
+        const d = (window as unknown as { BramDoorway?: { stage?: (p: string, o: object) => Promise<unknown> } }).BramDoorway
+        if (d == null || typeof d.stage != "function") { done("missing"); return }
+        try {
+            Promise.resolve(d.stage(prompt, { context: { map: map } })).then(
+                () => done("staged"),
+                (e: unknown) => done("rejected:" + String((e as { reason?: string, message?: string })?.reason ?? (e as { message?: string })?.message ?? e)))
+        } catch (e) { done("rejected:" + String((e as { message?: string })?.message ?? e)) }
     }
+    // The fallback's words, on the clipboard where the browser allows it; quietly not where it doesn't.
+    function copyText(t: string): void {
+        try { navigator.clipboard?.writeText(t).catch(() => { }) } catch { }
+    }
+    // The page's uncaught errors and unhandled rejections, each handed to `each` as its kind
+    // ("uncaught", "rejection"), its message and where it came from (file:line:col, or the
+    // stack's first frame). A throw inside `each` is swallowed, so a report can't raise another.
+    function watchErrors(each: (kind: string, message: string, where: string) => void): void {
+        const tell = (kind: string, message: string, where: string) => { try { each(kind, message, where) } catch { } }
+        const frame = (stack: string | undefined) => (stack ?? "").split("\n").map((l) => l.trim()).find((l) => l.startsWith("at ")) ?? ""
+        window.addEventListener("error", (e: ErrorEvent) => {
+            tell("uncaught", e.message || "error", e.filename ? e.filename + ":" + e.lineno + ":" + e.colno : frame(e.error?.stack))
+            })
+        window.addEventListener("unhandledrejection", (e: PromiseRejectionEvent) => {
+            const r = e.reason
+            tell("rejection", r instanceof Error ? r.message : String(r), r instanceof Error ? frame(r.stack) : "")
+            })
+    }    }
 
 script {
     function newId(prefix: string): string { return prefix + "-" + Date.now() + "-" + Math.random().toString(36).slice(2, 8) }
@@ -610,8 +653,12 @@ class Writer extends Node [
     loaded: boolean = false,            // some write has been answered
     failed: boolean = false,
     failure: string = "",
+    busy: boolean = { job != null || queue.length > 0 },
+    sent: number = 0,                   // writes sent so far: a reload that spans one is out of date
     answered(j: Job, reply: object) { },
+    refused(j: Job, why: string) { },    // a write that failed: refused, or no answer
     send(route: string, body: object) {
+        sent = sent + 1
         queue = [...queue, ({ route: route, body: body })]
         if (job == null) next()
         },
@@ -625,39 +672,272 @@ class Writer extends Node [
         req.fetch()
         },
     req: DataSource [ method = "POST",
+        // A reply of 200 that says { ok: false } is a refusal too.
         onLoad() {
             const j = classroot.job
+            const reply = this.value as { ok?: boolean, error?: string }
             classroot.loaded = true
-            classroot.failed = false
-            if (j != null) classroot.answered(j, this.value as object)
+            classroot.failed = reply?.ok == false
+            if (classroot.failed) {
+                classroot.failure = reply.error ?? "refused"
+                if (j != null) classroot.refused(j, "ok: false: " + classroot.failure)
+                }
+            else if (j != null) classroot.answered(j, this.value as object)
             classroot.next()
             },
         onError() {
+            const j = classroot.job
+            const said = (this.errorBody as { error?: string } | null)?.error ?? ""
+            classroot.loaded = true             // answered, or given up on: "Not saved" says so
             classroot.failed = true
             classroot.failure = "" + this.failure
+            if (j != null) classroot.refused(j, this.failure + (this.statusCode > 0 ? " " + this.statusCode : "") + (said != "" ? ": " + said : ""))
             classroot.next()
             }
         ]
     ]
 
-// A crumb in the trail: a diagram's name, a link to it but for the last.
+// Lines for server.mjs's log (POST api/log { category, op, fields }; declare/README.md's "Log
+// vocabulary"): [viewer] op=boot once, a write that failed, the page's uncaught errors, and
+// [reload] for each re-read. Only where the map can be saved (`on`); view-only, nothing is
+// sent. Lines wait their turn, one request at a time, and wait for `on` while the ping is out
+// (`started()` runs once when it first holds). A line that can't be sent is dropped and never
+// reported, so logging can't loop. Each kind has its own budget a page load (`limits`), so a
+// long run of re-reads can't use up the room for errors.
 
-class Crumb [ layout: SimpleLayout [ axis = x, spacing = 6, align = center ],
-    here: boolean = { :id == app.diagramId },
-    Text [ visible = { classroot.rowIndex > 0 }, text = "›" ],
-    Text [ text = :name, fontWeight = { classroot.here ? "bold" : "normal" },
-        link = { classroot.here ? "" : "#" + :id } ]
+class Logger extends Node [
+    on: boolean = false,
+    waiting: object[] = [],
+    sending: boolean = false,
+    booted: boolean = false,
+    limits: Record<string, number> = { { error: 20, write: 40, reload: 200 } },
+    spent: Record<string, number> = { { } },
+    pageErrors: number = { this.spent["error"] ?? 0 },
+    started() { },
+    // One line, if its kind (error, write, reload; anything else is unlimited) has room left.
+    say(kind: string, category: string, op: string, fields: object) {
+        const used = spent[kind] ?? 0
+        if (limits[kind] != null && used >= limits[kind]) return
+        spent = ({ ...spent, [kind]: used + 1 })
+        waiting = [...waiting, ({ category: category, op: op, fields: fields })]
+        next()
+        },
+    pageError(op: string, message: string, where: string) { say("error", "viewer", op, ({ message: message, where: where })) },
+    next() {
+        if (sending || !on || waiting.length == 0) return
+        sending = true
+        req.body = waiting[0]
+        waiting = waiting.slice(1)
+        req.fetch()
+        },
+    trackChanges = ["on"],
+    onChange() {
+        if (on && !booted) { booted = true; started() }
+        next()
+        },
+    req: DataSource [ url = "api/log", method = "POST",
+        onLoad() { classroot.sending = false; classroot.next() },
+        onError() { classroot.sending = false; classroot.next() }
+        ]
     ]
 
-class WaypointBox extends FlowNode [ width = 196, padding = 12, snap = 0,
+// Every file the viewer has, read again, for a change made elsewhere (server.mjs's api/ping
+// says when): the folder's list first, for diagrams made since, then each file in turn.
+// `read(ids)` starts it; `done` hears the files, in the order given and the new ones after,
+// all at once, so the screen changes in one step. A file that answers 404 has gone and is
+// left out; any other failure abandons the read (`failed`), and nothing changes.
+
+class Reloader extends Node [
+    base: string = "",
+    reading: boolean = false,
+    left: string[] = [],
+    got: DiagramFile[] = [],
+    done(files: DiagramFile[]) { },
+    failed() { },
+    read(ids: string[]) {
+        if (reading) return
+        reading = true
+        left = ids
+        got = []
+        listing.fetch()
+        },
+    next() {
+        if (left.length == 0) { reading = false; done(got); return }
+        req.url = base + left[0] + ".json"
+        left = left.slice(1)
+        req.fetch()
+        },
+    stop() { reading = false; left = []; got = []; failed() },
+    listing: DataSource [ url = "api/diagrams",
+        onLoad() {
+            const listed = ((this.value as { diagrams?: string[] }).diagrams ?? [])
+            classroot.left = [...classroot.left, ...listed.filter((id) => !classroot.left.includes(id))]
+            classroot.next()
+            },
+        onError() { classroot.next() }          // no list: read what is loaded
+        ],
+    req: DataSource [ schema = DiagramFile,
+        onLoad() { classroot.got = [...classroot.got, structuredClone(this.value)]; classroot.next() },
+        onError() { if (this.failure == "rejected") classroot.next(); else classroot.stop() }
+        ]
+    ]
+
+// A crumb in the trail: a diagram's name, a link to it but for the last. Where the map can be
+// saved, the last is a field that renames the diagram shown: Return or leaving it saves, Escape
+// takes the edit back, and an empty name isn't saved. It is as wide as what it shows.
+
+class Crumb [ layout: SimpleLayout [ axis = x, spacing = 6, align = center ],
+    diagram: string = { :id ?? "" },
+    named: string = { :name ?? "" },
+    here: boolean = { classroot.diagram == app.diagramId },
+    renamable: boolean = { classroot.here && app.editable },
+    Text [ visible = { classroot.rowIndex > 0 }, text = "›" ],
+    Text [ visible = { !classroot.renamable }, text = :name, fontWeight = { classroot.here ? "bold" : "normal" },
+        link = { classroot.here ? "" : "#" + :id } ],
+    // `visible`, not `exists`: the published engine (declare-boot.js) throws when a field built
+    // by `exists` inside a replicated row is discarded as the trail changes (tested Dec 13).
+    name: TextInput [ visible = { classroot.renamable }, fontWeight = bold, padding = [2, 6, 2, 6],
+        width = { Math.min(360, Math.max(60, Math.ceil(measureText(this.shown, providedTextStyle({ fontWeight: "bold" })).width) + 16)) },
+        accessibilityLabel = "Diagram name", commitOn = "end",
+        value = { classroot.named },
+        commit(v: string) { app.renameDiagram(classroot.diagram, v.trim()) }
+        ]
+    ]
+
+// The New diagram form, in a popover by the Diagrams button: a name and the door's type, then
+// Create (or Return). It exists only while open, so each opening starts fresh, with Feature
+// as the door's type (the React app's default); Create can't be pressed until there is a name.
+
+class DiagramForm [ width = 300,
+    name: string = "",
+    doorType: string = "Feature",
+    blank: boolean = { classroot.name.trim() == "" },
+    submit() { if (!blank) app.makeDiagram(name.trim(), doorType) },
+    layout: SimpleLayout [ axis = y, spacing = 10 ],
+    Text [ fontWeight = semibold, text = "New diagram" ],
+    field: TextInput [ width = 100%, placeholder = "Name", accessibilityLabel = "Name of the new diagram",
+        value = { classroot.name },
+        commit(v: string) { classroot.name = v },
+        onEnter() { classroot.submit() }
+        ],
+    row: View [ width = 100%, layout: SimpleLayout [ axis = x, spacing = 8, align = center ],
+        Text [ text = "Door type" ],
+        typePick: Quiet [ label = { classroot.doorType }, menu = { app.doorTypeMenu },
+            accessibilityLabel = { "Door type: " + classroot.doorType } ],
+        Spacer [ ],
+        create: Quiet [ label = "Create", primary = true, disabled = { classroot.blank }, onClick() { classroot.submit() } ]
+        ]
+    ]
+
+// The New tour form, by the Tours button: a name, then Create (or Return). The tour belongs to
+// the diagram shown and starts with no stops.
+
+class TourForm [ width = 300,
+    name: string = "",
+    blank: boolean = { classroot.name.trim() == "" },
+    submit() { if (!blank) app.makeTour(name.trim()) },
+    layout: SimpleLayout [ axis = y, spacing = 10 ],
+    Text [ fontWeight = semibold, text = { "New tour on " + (app.fileOf(app.diagramId)?.diagram.name ?? "this diagram") } ],
+    field: TextInput [ width = 100%, placeholder = "Name", accessibilityLabel = "Name of the new tour",
+        value = { classroot.name },
+        commit(v: string) { classroot.name = v },
+        onEnter() { classroot.submit() }
+        ],
+    row: View [ width = 100%, layout: SimpleLayout [ axis = x, spacing = 8, align = center ],
+        Spacer [ ],
+        create: Quiet [ label = "Create", primary = true, disabled = { classroot.blank }, onClick() { classroot.submit() } ]
+        ]
+    ]
+
+// A quiet mark to press, drawn in the style of lucide's icons (their 24-unit grid, round ends):
+// ArrowDownRight, a door's way through; ArrowUpLeft, the way up a level; ArrowLeft and
+// ArrowRight, a tour's Prev and Next; and the toolbar's Boxes (Diagrams), Route (Tours), Plus,
+// Minus, Maximize (Fit) and GitCommitHorizontal (Commit). No fill or border; the ink at 60 %
+// until the pointer is on it, on what it belongs to (`lit`) or it has the keyboard's focus;
+// faint when disabled. A press is the mark's own: the box under it opens no card, and a drag
+// that starts on it moves nothing. With a `menu`, a press opens it, below.
+
+class Glyph extends Control [ width = { size + 8 }, height = { size + 8 }, cornerRadius = 6,
+    shape: "down-right" | "up-left" | "left" | "right" | "boxes" | "route" | "plus" | "minus" | "fit" | "commit" = "right",
+    press() { if (this.menu != null) this.openMenu() },
+    size: number = 16,
+    weight: number = 2.25,
+    ink: Color = black,
+    lit: boolean = false,
+    fill = null,
+    opacity = { disabled ? 0.25 : lit || hovered || focusVisible ? 1 : 0.6 },
+    onDrag(e: PointerEvent) { },
+    draw(d: DrawContext) {
+        d.translate(4, 4)
+        d.scale(size / 24, size / 24)
+        d.strokeStyle = ink
+        d.lineWidth = weight
+        d.lineCap = "round"
+        d.lineJoin = "round"
+        d.beginPath()
+        if (shape == "down-right") { d.moveTo(7, 7); d.lineTo(17, 17); d.moveTo(7, 17); d.lineTo(17, 17); d.lineTo(17, 7) }
+        else if (shape == "up-left") { d.moveTo(17, 17); d.lineTo(7, 7); d.moveTo(7, 17); d.lineTo(7, 7); d.lineTo(17, 7) }
+        else if (shape == "left") { d.moveTo(19, 12); d.lineTo(5, 12); d.moveTo(12, 19); d.lineTo(5, 12); d.lineTo(12, 5) }
+        else if (shape == "right") { d.moveTo(5, 12); d.lineTo(19, 12); d.moveTo(12, 5); d.lineTo(19, 12); d.lineTo(12, 19) }
+        else if (shape == "boxes") { d.roundRect(2.5, 13, 8.5, 8, 1.5); d.roundRect(13, 13, 8.5, 8, 1.5); d.roundRect(7.75, 3, 8.5, 8, 1.5) }
+        else if (shape == "route") {
+            d.moveTo(9, 19); d.lineTo(17.5, 19); d.arc(17.5, 15.5, 3.5, Math.PI / 2, -Math.PI / 2, true)
+            d.lineTo(6.5, 12); d.arc(6.5, 8.5, 3.5, Math.PI / 2, 3 * Math.PI / 2); d.lineTo(15, 5)
+            d.moveTo(9, 19); d.arc(6, 19, 3, 0, 2 * Math.PI)
+            d.moveTo(21, 5); d.arc(18, 5, 3, 0, 2 * Math.PI)
+            }
+        else if (shape == "plus") { d.moveTo(5, 12); d.lineTo(19, 12); d.moveTo(12, 5); d.lineTo(12, 19) }
+        else if (shape == "minus") { d.moveTo(5, 12); d.lineTo(19, 12) }
+        else if (shape == "fit") {
+            d.moveTo(8, 3); d.lineTo(3, 3); d.lineTo(3, 8); d.moveTo(16, 3); d.lineTo(21, 3); d.lineTo(21, 8)
+            d.moveTo(3, 16); d.lineTo(3, 21); d.lineTo(8, 21); d.moveTo(16, 21); d.lineTo(21, 21); d.lineTo(21, 16)
+            }
+        else { d.moveTo(15, 12); d.arc(12, 12, 3, 0, 2 * Math.PI); d.moveTo(3, 12); d.lineTo(9, 12); d.moveTo(15, 12); d.lineTo(21, 12) }
+        d.stroke()
+        }
+    ]
+
+// The viewer's buttons, quieter than the library's Button (Jon, Dec 13: "dial down the size and
+// emphasis"): 28 high, a 13 px label at medium weight, no fill at rest and a light one under the
+// pointer, little padding; a chevron when it opens a menu. `primary` keeps the accent for the
+// one action a form exists for (Create). Its action is its `onClick`, as a Button's is.
+
+class Quiet extends Control [ height = 28, cornerRadius = 6, padding = [0, 8, 0, 8],
+    label: string = "",
+    primary: boolean = false,
+    iconSize = 12,
+    accessibilityLabel = { label },
+    onClick() { if (command != "") Commands.run(command) },
+    press() { flashPress(); if (this.menu != null) this.openMenu(); onClick() },
+    ink: Color = { primary ? provided("theme").accentTextColor : provided("theme").text },
+    fill = { primary ? provided("theme").accent : null },
+    State [ applied = { parent.hovered }, fill = { primary ? provided("theme").accentHovered : provided("theme").controlHovered } ],
+    State [ applied = { parent.pressed || parent.menuOpen }, fill = { primary ? provided("theme").accentPressed : provided("theme").controlPressed } ],
+    opacity = { disabled ? provided("theme").disabledOpacity : 1 },
+    layout: SimpleLayout [ axis = x, spacing = 4, align = center ],
+    cap: TextLabel [ maxLines = 1, fontSize = 13, fontWeight = medium, shrinks = true, textColor = { classroot.ink },
+        visible = { classroot.label != "" }, text = { classroot.label } ],
+    trail: IconHost [ kind = { classroot._rightIcon }, ink = { classroot.ink } ]
+    ]
+
+class WaypointBox extends FlowNode [ width = { app.waypointWidth(:label, :type, !!:opensDiagramId) }, snap = 0,
+    // A door keeps room in its bottom-right corner for its arrow.
+    padding = { :opensDiagramId ? [12, 8, 6, 12] : 12 },
     nodeId = :id,
     draggable = { app.editable },
     kind: string = { :type },
     fill = { Color.from(app.kindOf(kind)?.fill ?? "#e2e8f0") },
-    textColor = { Color.from(app.kindOf(kind)?.ink ?? "#201c27") },
+    ink: Color = { Color.from(app.kindOf(kind)?.ink ?? "#201c27") },
+    textColor = { ink },
     onInit() { x = :position.x; y = :position.y },
+    // A box is placed from its record once, then by the drag. A position that changes in the
+    // record (a move made elsewhere, re-read) moves it, unless it is in the hand.
+    pos: Pt = { :position },
+    trackChanges = ["pos"],
+    onChange() { if (!pressed && (x != pos.x || y != pos.y)) { x = pos.x; y = pos.y } },
     current: boolean = { app.touring && app.tour.stepId == :id },
-    stopNumber: number = { app.touring ? app.tour.steps.findIndex((s) => s.id == :id) + 1 : 0 },
+    // Numbered while a tour is read, and while one is picked to be edited.
+    stopNumber: number = { app.touring || app.tourEditable ? app.tour.steps.findIndex((s) => s.id == :id) + 1 : 0 },
     stroke = { current ? Stroke(3, "#3156aa") : stopNumber > 0 ? Stroke(2, "#f59e0b") : Stroke(1, provided("theme").line) },
     onClick() {
         if (app.touring && app.tour.steps.some((s) => s.id == :id)) app.tour.jump(:id)
@@ -667,7 +947,6 @@ class WaypointBox extends FlowNode [ width = 196, padding = 12, snap = 0,
         super.onDragEnd(e)
         if (!e.canceled && (x != _x0 || y != _y0)) app.moved(:id, x, y)
         },
-    onDoubleClick(e: PointerEvent) { const to = :opensDiagramId; if (to) app.location = to },
     draw(d: DrawContext) {
         const link = app.selected
         if (!link || (link.from != this && link.to != this)) return
@@ -679,7 +958,14 @@ class WaypointBox extends FlowNode [ width = 196, padding = 12, snap = 0,
         },
     Text [ width = 100%, fontSize = 12, fontWeight = bold, text = { classroot.kind } ],
     Text [ width = 100%, fontSize = 15, text = :label ],
-    Text [ visible = { !!:opensDiagramId }, fontSize = 12, textColor = #3156aa, text = "Double-click to open ›" ],
+    // A door: its arrow, in the bottom-right corner, goes through it (Jon, Dec 13: not a
+    // double-click). The rest of the box opens its card as any box's does.
+    door: Glyph [ visible = { !!:opensDiagramId }, shape = "down-right",
+        x = end,
+        ink = { classroot.ink }, lit = { classroot.hovered },
+        accessibilityLabel = { "Opens " + app.diagramName(:opensDiagramId ?? "") },
+        press() { app.goThrough(classroot.nodeId) } ],
+    // Its number on a tour: top right (Jon, Dec 11: "back arrows top left, numbers top right").
     badge: View [ ignoreLayout = true, visible = { classroot.stopNumber > 0 }, x = { classroot.width - 14 }, y = -10,
         width = 24, height = 24, cornerRadius = 12, fill = { classroot.current ? 0x3156aa : 0xf59e0b },
         accessibilityRole = image, accessibilityLabel = { "Stop " + classroot.stopNumber },
@@ -740,10 +1026,7 @@ class MapLink extends FlowEdge [
     sourceChoice: string = "", targetChoice: string = "",
     fromPort = { sourceChoice || :sourceHandle },
     toPort = { targetChoice || :targetHandle },
-    pressLabel() {
-        app.selected = app.selected == this ? null : this
-        if (app.selected) this.raise()
-        },
+    pressLabel() { app.selectLink(this) },
     startGrip: LinkHandle [ edge = { classroot }, sourceEnd = true ],
     endGrip: LinkHandle [ edge = { classroot } ],
     visible = { from != null && to != null },
@@ -776,15 +1059,32 @@ class MapLink extends FlowEdge [
     ]
 
 App [ appName = "Cognitive Tours · Overview", theme = SanFrancisco,
+    // The link selected by its pill: its card takes the waypoint card's place. `linkId` is the
+    // last link selected, kept when the card closes, so a label field still open as it closes
+    // saves to its own link.
     selected: MapLink? = null,
+    linkId: string = "",
+    selectLink(l: MapLink?) {
+        const s = l == null || selected == l ? null : l
+        selected = s
+        if (s == null) return
+        linkId = s.edgeId
+        s.raise()
+        cardId = ""
+        editingText = false
+        afterSettle(() => app.placeCard())
+        },
+    escape() { if (selected != null) selected = null; else closeCard() },
     // The open card names its waypoint; the record is read from the diagram shown, so an
     // edit shows in the card at once.
     cardId: string = "",
     cardRecord: Waypoint? = { (app.shown.value?.waypoints ?? []).find((w) => w.id == app.cardId) ?? null },
     editingText: boolean = false,       // the card's description is open in a field
-    openCard(id: string) { cardId = id; editingText = false },
+    openCard(id: string) { cardId = id; editingText = false; selected = null },
     sideDock: boolean = { width >= 720 },
-    closeCard() { cardId = ""; editingText = false; touring = false },
+    // Closing the card ends a tour being read, and with it the tour's pick; a card closed while
+    // a tour is being put together leaves that tour picked.
+    closeCard() { if (touring) tourId = ""; cardId = ""; editingText = false; touring = false },
     cardShown: Waypoint? = { app.touring ? app.stopRecord : app.cardRecord },
     // The card takes the corner that covers the least of the diagram: boxes and link labels.
     // It chooses when it opens, when the diagram changes or is refitted, and when the window
@@ -792,8 +1092,9 @@ App [ appName = "Cognitive Tours · Overview", theme = SanFrancisco,
 
     cardCorner: number = 0,             // 0 bottom right, 1 bottom left, 2 top right, 3 top left
     placeCard() {
-        if (!cardShown) return
-        card.raise()
+        if (!cardShown && selected == null) return
+        const panel: View = selected != null ? linkCard : card
+        panel.raise()
         const z = canvas.zoom, gap = 12
         const boxes = canvas.surface.childViews.filter((v) => v.visible).map((v) => {
             const tag = (v as FlowEdge).tag
@@ -802,41 +1103,82 @@ App [ appName = "Cognitive Tours · Overview", theme = SanFrancisco,
                 r: x + Math.max(v.width, (tag?.x ?? 0) + (tag?.width ?? 0)) * z,
                 b: y + Math.max(v.height, (tag?.y ?? 0) + (tag?.height ?? 0)) * z })
             })
-        // The stack's controls must stay reachable: a corner over them is taken only if every corner is.
-        const sl = stack.x, st = stack.y, sr = stack.x + stack.width, sb = stack.y + stack.height
+        // The toolbar must stay reachable: a corner over it is taken only if every corner is.
+        const sl = tools.x, st = tools.y, sr = tools.x + tools.width, sb = tools.y + tools.height
         let least = Infinity
         for (const corner of [0, 1, 2, 3]) {
-            const l = corner % 2 == 0 ? width - card.width - 2 * gap : 0, t = corner < 2 ? height - card.height - 2 * gap : canvas.y
-            const r = l + card.width + 2 * gap, b = t + card.height + 2 * gap
+            const l = corner % 2 == 0 ? width - panel.width - 2 * gap : 0, t = corner < 2 ? height - panel.height - 2 * gap : canvas.y
+            const r = l + panel.width + 2 * gap, b = t + panel.height + 2 * gap
             const onStack = Math.min(r, sr) > Math.max(l, sl) && Math.min(b, sb) > Math.max(t, st)
             const cover = (onStack ? 1e12 : 0) + boxes.reduce((n, x) => n + Math.max(0, Math.min(r, x.r) - Math.max(l, x.l)) * Math.max(0, Math.min(b, x.b) - Math.max(t, x.t)), 0)
             if (cover < least) { least = cover; cardCorner = corner }
             }
         },
-    keyBindings = { [...(cardShown ? [({ key: "Escape", command: "closeCard" })] : []),
+    keyBindings = { [...(cardShown || selected ? [({ key: "Escape", command: "escape" })] : []),
         ...(touring ? [({ key: "ArrowRight", command: "nextStop" }), ({ key: "ArrowLeft", command: "prevStop" })] : []),
         ...(selected && editable ? [({ key: "Delete", command: "deleteSelected" }), ({ key: "Backspace", command: "deleteSelected" })] : []),
         ...(editable ? [({ key: "Ctrl+Z", command: "undo", label: "Undo delete", enabled: undoStack.length > 0 })] : [])] },
-    card: Card [ visible = { app.cardShown != null }, padding = 12,
+    card: Card [ visible = { app.cardShown != null && app.selected == null }, padding = 12,
         x = { app.cardCorner % 2 == 0 ? app.width - this.width - 12 : 12 },
         y = { app.cardCorner < 2 ? app.height - this.height - 12 : app.canvas.y + 12 },
         width = { app.sideDock ? Math.min(380, app.width * 0.34) : app.width - 24 },
         trackChanges = ["visible"],
         onChange() { afterSettle(() => app.placeCard()) },
-        header: View [ width = 100%, layout: SimpleLayout [ axis = x, align = center, spacing = 8 ],
+        // The type, then Delete and Close at the right. On a card too narrow for the type's
+        // name beside them (a long type, a window just wide enough to dock the card at the
+        // side), the type takes a line of its own and the buttons go under it, at the right.
+        header: View [ width = 100%,
+            crowded: boolean = { app.retypable && this.typePick.width + 8 + this.acts.need > this.width },
+            layout: SimpleLayout [ axis = { app.card.header.crowded ? "y" : "x" }, align = { app.card.header.crowded ? "start" : "center" },
+                spacing = { app.card.header.crowded ? 6 : 8 } ],
             // The type: a pop-up of every type where it can be changed, plain words elsewhere.
             Text [ visible = { !app.retypable }, flexes = true, fontWeight = semibold, text = { app.cardShown?.type ?? "" } ],
-            typePick: Button [ visible = { app.retypable }, label = { app.cardShown?.type ?? "" }, menu = { app.typeMenu },
+            typePick: Quiet [ visible = { app.retypable }, label = { app.cardShown?.type ?? "" }, menu = { app.typeMenu },
                 accessibilityLabel = { "Type: " + (app.cardShown?.type ?? "") } ],
-            Spacer [ visible = { app.retypable } ],
-            Button [ label = "Delete", visible = { app.editable && !app.touring },
-                onClick() { const c = app.cardShown; if (c) app.deleteWaypoint(c.id) } ],
-            Button [ label = { app.touring ? "End tour" : "Close" }, onClick() { app.closeCard() } ]
+            acts: View [ flexes = true,
+                need: number = { (this.del.visible ? this.del.width + 8 : 0) + this.close.width },
+                State [ applied = { app.card.header.crowded }, flexes = false, width = 100% ],
+                layout: SimpleLayout [ axis = x, align = center, spacing = 8 ],
+                Spacer [ ],
+                del: Quiet [ label = "Delete", visible = { app.editable && !app.touring },
+                    onClick() { const c = app.cardShown; if (c) app.deleteWaypoint(c.id) } ],
+                close: Quiet [ label = { app.touring ? "End tour" : "Close" }, onClick() { app.closeCard() } ]
+                ]
             ],
         stepper: View [ visible = { app.touring }, width = 100%, layout: SimpleLayout [ axis = x, align = center, spacing = 8 ],
-            Button [ label = "‹ Back", disabled = { app.tour.stepIndex == 0 }, onClick() { app.prevStop() } ],
-            Text [ flexes = true, textAlign = center, text = { app.tour.title } ],
-            Button [ label = "Next ›", primary = true, disabled = { !app.tour.actionEnabled }, onClick() { app.nextStop() } ]
+            // Prev and Next: arrows in the doors' style, each telling its neighbour's title; the
+            // count between them ("Stop" said to a screen reader only). The arrow keys step too.
+            prev: Glyph [ shape = "left", size = 20, weight = 2.75, ink = { provided("theme").text },
+                accessibilityLabel = "Prev", tooltipLabel = { app.stopTitle(app.tour.stepIndex - 1) },
+                disabled = { app.tour.stepIndex == 0 }, press() { app.prevStop() } ],
+            count: Text [ flexes = true, textAlign = center, text = { app.tour.title },
+                accessibilityLabel = { "Stop " + app.tour.title } ],
+            next: Glyph [ shape = "right", size = 20, weight = 2.75, ink = { provided("theme").text },
+                accessibilityLabel = "Next", tooltipLabel = { app.stopTitle(app.tour.stepIndex + 1) },
+                disabled = { !app.tour.actionEnabled }, press() { app.nextStop() } ]
+            ],
+        // The tour picked, where the map can be saved: its name and description, edited where
+        // they are shown (Return or leaving the name saves it, an empty name isn't saved; leaving
+        // the description saves it), and the waypoint shown added to it, at the end, or taken
+        // out of it.
+        tourPart: View [ exists = { app.tourEditable }, width = 100%, padding = [6, 0, 6, 0],
+            stroke = { [Stroke(1, provided("theme").line), null, Stroke(1, provided("theme").line), null] },
+            layout: SimpleLayout [ axis = y, spacing = 4 ],
+            tourName: TextInput [ width = 100%, fontWeight = semibold, fill = null, stroke = null,
+                accessibilityLabel = "Tour name", commitOn = "end",
+                value = { app.pickedTour?.name ?? "" },
+                commit(v: string) { app.renameTour(v.trim()) }
+                ],
+            tourAbout: TextInput [ width = 100%, multiline = true, wrap = true,
+                height = { Math.min(Math.max(contentHeight, 36), 120) },
+                accessibilityLabel = "Tour description", placeholder = "What this tour is about", commitOn = "end",
+                value = { app.pickedTour?.description ?? "" },
+                commit(v: string) { app.describeTour(v) }
+                ],
+            stops: View [ layout: SimpleLayout [ axis = x, spacing = 8, align = center ],
+                addStop: Quiet [ visible = { app.canAddStop }, label = "Add to tour", onClick() { app.addStop() } ],
+                removeStop: Quiet [ visible = { app.isStop }, label = "Remove from tour", onClick() { app.removeStop() } ]
+                ]
             ],
         body: View [ width = 100%, scrolls = y,
             height = { Math.min(content.height, app.height * (app.sideDock ? 0.65 : 0.26)) },
@@ -846,16 +1188,20 @@ App [ appName = "Cognitive Tours · Overview", theme = SanFrancisco,
             // in a field; leaving the field saves it.
 
             content: View [ width = 100%, layout: SimpleLayout [ axis = y, spacing = 8 ],
-                Text [ visible = { !app.editable }, width = 100%, fontWeight = bold, fontSize = 18,
+                // Quiet words (Jon, Dec 13: "quieter text on the modals as well"): a 16 px
+                // semibold title, the description at 14 px in the muted colour, both flush left.
+                Text [ visible = { !app.editable }, width = 100%, fontWeight = semibold, fontSize = 16,
                     text = { app.cardShown?.label ?? "" } ],
                 title: TextInput [ exists = { app.editable }, width = 100%, multiline = true, enterSubmits = true, wrap = true,
-                    fontWeight = bold, fontSize = 18, fill = null, stroke = null, accessibilityLabel = "Title",
+                    fontWeight = semibold, fontSize = 16, fill = null, stroke = null, padding = [2, 0, 2, 0], accessibilityLabel = "Title",
                     commitOn = "end",
                     value = { app.cardShown?.label ?? "" },
                     commit(v: string) { const c = app.cardShown; if (c) app.retitle(c.id, v.trim()) },
                     onEnter() { }
                     ],
-                Markdown [ visible = { !app.editingText }, width = 100%, text = { app.cardShown?.description || "No description yet." } ],
+                Markdown [ visible = { !app.editingText }, width = 100%, fontSize = 14, codeSize = 13,
+                    textColor = { provided("theme").textMuted },
+                    text = { app.cardShown?.description || "No description yet." } ],
                 words: TextInput [ exists = { app.editingText }, width = 100%, multiline = true, wrap = true,
                     height = { Math.min(Math.max(contentHeight, 96), 320) },
                     accessibilityLabel = "Description", placeholder = "Description, in Markdown",
@@ -864,14 +1210,189 @@ App [ appName = "Cognitive Tours · Overview", theme = SanFrancisco,
                     commit(v: string) { const c = app.cardShown; if (c) app.describe(c.id, v) },
                     onInit() { afterSettle(() => Focus.focus(this)) }
                     ],
-                Button [ visible = { app.editable && !app.touring }, label = { app.editingText ? "Done" : "Edit description" },
-                    onClick() { app.editingText = !app.editingText } ]
+                Quiet [ visible = { app.editable && !app.touring }, label = { app.editingText ? "Done" : "Edit description" },
+                    onClick() { app.editingText = !app.editingText } ],
+                // The other diagrams it is on, and, where the map can be saved: on its home
+                // diagram, Show on… (the diagrams it isn't on yet); shown here from elsewhere,
+                // Remove from this diagram (the appearance, not the waypoint; undoable).
+                // The diagram it opens (a door): on its home diagram, where the map can be saved,
+                // a pop-up of the diagrams it could open, and Nothing; elsewhere plain words.
+                opens: Quiet [ visible = { app.doorPickable }, menu = { app.doorMenu },
+                    label = { app.opensName == "" ? "Opens…" : "Opens: " + app.opensName },
+                    accessibilityLabel = { app.opensName == "" ? "Opens a diagram" : "Opens: " + app.opensName } ],
+                opensText: Text [ visible = { !app.doorPickable && app.opensName != "" }, width = 100%, fontSize = 13,
+                    textColor = { provided("theme").textMuted }, text = { "Opens " + app.opensName } ],
+                alsoOn: Text [ visible = { app.alsoOn != "" }, width = 100%, fontSize = 13,
+                    textColor = { provided("theme").textMuted }, text = { "Also on: " + app.alsoOn } ],
+                places: View [ visible = { app.editable && !app.touring && (app.showOnRows.length > 0 || app.appearsHere) },
+                    layout: SimpleLayout [ axis = x, spacing = 8, align = center ],
+                    showOn: Quiet [ visible = { app.showOnRows.length > 0 }, label = "Show on…", menu = { app.showOnMenu } ],
+                    removeHere: Quiet [ visible = { app.appearsHere }, label = "Remove from this diagram",
+                        onClick() { app.removeAppearance() } ]
+                    ]
                 ]
             ]
         ],
+    // The link card, in the waypoint card's place, for the link selected by its pill. Where the
+    // map can be saved: its label (Return or leaving the field saves it; empty takes the label
+    // off), the symbol at each end, the line, and Delete; each change is one set-link. View-only
+    // it shows the label and nothing to edit.
+    selectedLink: Link? = { app.files.flatMap((f) => f.edges).find((e) => e.id == app.linkId) ?? null },
+    titleOfId(id: string) -> string { return app.files.flatMap((f) => f.waypoints).find((w) => w.id == id)?.label ?? id },
+    markers: string[] = ["none", "arrow", "diamond", "circle", "socket", "bar"],
+    markerName(m: string) -> string {
+        return ({ none: "None", arrow: "Arrow", diamond: "Diamond", circle: "Circle", socket: "Socket", bar: "Bar" } as Record<string, string>)[m] ?? m
+        },
+    markerMenu: Menu [
+        atStart: boolean = { this.opener == app.linkCard.ends.start.startPick },
+        mark: string = { (this.atStart ? app.selectedLink?.startMarker : app.selectedLink?.endMarker) ?? "none" },
+        items = { app.markers.map((m) => ({ id: m, group: "marker", checked: this.mark == m,
+            label: m == "socket" ? "Socket (runs on)" : m == "bar" ? "Bar (does not depend on)" : app.markerName(m) })) },
+        picked(id: string) { app.setLinkStyle(this.atStart ? "startMarker" : "endMarker", id) }
+        ],
+    linkCard: Card [ visible = { app.selected != null }, padding = 12,
+        x = { app.cardCorner % 2 == 0 ? app.width - this.width - 12 : 12 },
+        y = { app.cardCorner < 2 ? app.height - this.height - 12 : app.canvas.y + 12 },
+        width = { app.sideDock ? Math.min(380, app.width * 0.34) : app.width - 24 },
+        trackChanges = ["visible"],
+        onChange() { afterSettle(() => app.placeCard()) },
+        header: View [ width = 100%, layout: SimpleLayout [ axis = x, align = center, spacing = 8 ],
+            Text [ flexes = true, fontWeight = semibold, text = "Link" ],
+            Quiet [ label = "Delete", visible = { app.editable }, onClick() { app.deleteSelected() } ],
+            Quiet [ label = "Close", onClick() { app.selected = null } ]
+            ],
+        between: Text [ width = 100%, fontSize = 13, textColor = { provided("theme").textMuted },
+            text = { app.selectedLink == null ? "" : app.titleOfId(app.selectedLink.source) + " → " + app.titleOfId(app.selectedLink.target) } ],
+        said: Text [ visible = { !app.editable }, width = 100%, fontWeight = semibold, fontSize = 15,
+            text = { app.selectedLink?.label || "No label" } ],
+        label: TextInput [ visible = { app.editable }, width = 100%, placeholder = "Label", accessibilityLabel = "Label",
+            commitOn = "end",
+            value = { app.selectedLink?.label ?? "" },
+            commit(v: string) { app.setLinkLabel(v.trim()) }
+            ],
+        // Each end's word and pop-up go together; on a narrow card End goes under Start.
+        ends: View [ visible = { app.editable }, width = 100%, layout: WrappingLayout [ spacing = 12, rowSpacing = 6, align = center ],
+            start: View [ layout: SimpleLayout [ axis = x, align = center, spacing = 8 ],
+                Text [ text = "Start" ],
+                startPick: Quiet [ label = { app.markerName(app.selectedLink?.startMarker ?? "none") }, menu = { app.markerMenu },
+                    accessibilityLabel = { "Start symbol: " + app.markerName(app.selectedLink?.startMarker ?? "none") } ]
+                ],
+            end: View [ layout: SimpleLayout [ axis = x, align = center, spacing = 8 ],
+                Text [ text = "End" ],
+                endPick: Quiet [ label = { app.markerName(app.selectedLink?.endMarker ?? "none") }, menu = { app.markerMenu },
+                    accessibilityLabel = { "End symbol: " + app.markerName(app.selectedLink?.endMarker ?? "none") } ]
+                ]
+            ],
+        line: Segmented [ visible = { app.editable }, accessibilityLabel = "Line",
+            items = { [({ id: "solid", label: "Solid" }), ({ id: "dashed", label: "Dashed" }), ({ id: "dotted", label: "Dotted" })] },
+            value = { app.selectedLink?.lineStyle ?? "solid" },
+            commit(v: string) { app.setLinkStyle("lineStyle", v) }
+            ]
+        ],
+    // A waypoint on other diagrams (appearances). The card's waypoint: its home, whether it is
+    // shown here from elsewhere, the other diagrams it is on, and those it could be shown on —
+    // every diagram but its home, the one it opens (it is the frame there) and those it is on.
+    cardHome: string = { app.cardShown == null ? "" : app.files.find((f) => f.waypoints.some((w) => w.id == app.cardShown?.id))?.diagram.id ?? "" },
+    appearsHere: boolean = { app.cardShown != null && app.cardHome != app.diagramId
+        && (app.fileOf(app.diagramId)?.appearances ?? []).some((a) => a.waypointId == app.cardShown?.id) },
+    onDiagrams: string[] = { app.cardShown == null ? [] : [app.cardHome, ...app.files.filter((f) => f.appearances.some((a) => a.waypointId == app.cardShown?.id)).map((f) => f.diagram.id)] },
+    alsoOn: string = { app.onDiagrams.filter((d) => d != "" && d != app.diagramId).map((d) => app.fileOf(d)?.diagram.name ?? d).join(", ") },
+    showOnRows: DiagramRow[] = { app.cardShown == null || app.cardHome != app.diagramId ? []
+        : app.tree.filter((r) => !app.onDiagrams.includes(r.id) && r.id != (app.cardShown?.opensDiagramId ?? "")) },
+    showOnMenu: Menu [
+        items = { app.showOnRows.map((r) => ({ id: r.id, label: " ".repeat(r.depth) + r.name })) },
+        picked(id: string) { app.showOn(id) }
+        ],
+    // Match WaypointBox's two text styles and horizontal padding. The door glyph has its own row.
+    waypointWidth(label: string, kind: string, door: boolean) -> number {
+        const title = measureText(label, providedTextStyle({ fontSize: 15 })).width
+        const heading = measureText(kind, providedTextStyle({ fontSize: 12, fontWeight: "bold" })).width
+        return Math.min(196, Math.ceil(Math.max(title, heading)) + (door ? 20 : 24))
+        },
+    // Center a new appearance among the destination's boxes, including other appearances.
+    middleOf(target: string, added: Waypoint) -> Pt {
+        const boxes = diagram(target).waypoints
+        if (boxes.length == 0) return ({ x: 0, y: 0 })
+        const x0 = Math.min(...boxes.map((w) => w.position.x))
+        const x1 = Math.max(...boxes.map((w) => w.position.x + waypointWidth(w.label, w.type, !!w.opensDiagramId)))
+        const y0 = Math.min(...boxes.map((w) => w.position.y)), y1 = Math.max(...boxes.map((w) => w.position.y + 80))
+        const width = waypointWidth(added.label, added.type, !!added.opensDiagramId)
+        return ({ x: Math.round((x0 + x1 - width) / 2), y: Math.round((y0 + y1) / 2 - 30) })
+        },
+    // A waypoint as a door (Opens…): what the card's waypoint opens, and the diagrams it could
+    // open, on its home diagram where the map can be saved. Left out: its home, and every
+    // diagram above its home in the tree (Overview among them), whose door here would make a
+    // cycle; and a diagram a door on another diagram already opens, since a diagram sits under
+    // one diagram in the tree. (server.mjs, like the React app, refuses only an unknown diagram
+    // and the home.) A pick puts the door in the atlas at once, takes away the waypoint's
+    // appearance on the diagram it now opens (it is the frame box there), and sends set-door.
+    cardOpens: string = { app.cardShown?.opensDiagramId ?? "" },
+    opensName: string = { app.cardOpens == "" ? "" : app.fileOf(app.cardOpens)?.diagram.name ?? app.cardOpens },
+    doorPickable: boolean = { app.editable && !app.touring && app.cardShown != null && app.cardHome == app.diagramId },
+    doorRows: DiagramRow[] = { app.doorPickable ? app.tree.filter((r) => app.doorAllowed(r.id)) : [] },
+    doorAllowed(id: string) -> boolean {
+        const c = cardShown, home = cardHome
+        if (c == null || id == home || trailTo(home).some((d) => d.id == id)) return false
+        return !files.some((f) => f.diagram.id != home && f.waypoints.some((w) => w.id != c.id && w.opensDiagramId == id))
+        },
+    doorMenu: Menu [
+        items = { [({ id: "", label: "Nothing", group: "door", checked: app.cardOpens == "" }), ({ divider: true }),
+            ...app.doorRows.map((r) => ({ id: r.id, label: "  ".repeat(r.depth) + r.name, group: "door", checked: app.cardOpens == r.id }))] },
+        picked(id: string) { app.setDoor(id) }
+        ],
+    setDoor(target: string) {
+        const c = cardShown
+        if (c == null || !doorPickable || cardOpens == target || (target != "" && !doorRows.some((r) => r.id == target))) return
+        const i = homeIndex(c.id)
+        const w = i < 0 ? -1 : files[i].waypoints.findIndex((v) => v.id == c.id)
+        if (w < 0) return
+        atlas.set(["files", i, "waypoints", w, "opensDiagramId"], target == "" ? null : target)
+        const k = target == "" ? -1 : files.findIndex((f) => f.diagram.id == target)
+        if (k >= 0 && files[k].appearances.some((a) => a.waypointId == c.id)) {
+            atlas.set(["files", k, "appearances"], files[k].appearances.filter((a) => a.waypointId != c.id))
+            }
+        save.send("set-door", ({ waypointId: c.id, opensDiagramId: target == "" ? null : target }))
+        },
+    showOn(target: string) {
+        const c = cardShown, i = files.findIndex((f) => f.diagram.id == target)
+        if (c == null || i < 0 || !showOnRows.some((r) => r.id == target)) return
+        const a: Appearance = ({ waypointId: c.id, diagramId: target, position: middleOf(target, c) })
+        atlas.set(["files", i, "appearances"], insertSorted(files[i].appearances, a, byAppearance))
+        save.send("add-appearance", ({ waypointId: c.id, diagramId: target, position: a.position }))
+        toast.say("Shown on “" + files[i].diagram.name + "”")
+        },
+    removeAppearance() {
+        const c = cardShown, i = files.findIndex((f) => f.diagram.id == diagramId)
+        if (c == null || i < 0 || !appearsHere) return
+        const gone = files[i].appearances.filter((a) => a.waypointId == c.id)
+        atlas.set(["files", i, "appearances"], files[i].appearances.filter((a) => a.waypointId != c.id))
+        closeCard()
+        remember(c.id + "@" + diagramId, ({ waypoints: [], appearances: gone, edges: [], stops: [] }), "Removed “" + c.label + "” from this diagram")
+        save.send("remove-appearance", ({ waypointId: c.id, diagramId: diagramId }))
+        },
+
+    // The selected link's place in the atlas: its file and its index there, or -1s.
+    linkAt() -> number[] {
+        const i = files.findIndex((f) => f.edges.some((e) => e.id == linkId))
+        return i < 0 ? [-1, -1] : [i, files[i].edges.findIndex((e) => e.id == linkId)]
+        },
+    setLinkLabel(text: string) {
+        const [i, k] = linkAt()
+        if (i < 0 || (files[i].edges[k].label ?? "") == text) return
+        const next: Link = ({ ...files[i].edges[k] })
+        if (text == "") delete next.label; else next.label = text
+        atlas.set(["files", i, "edges", k], next)
+        save.send("set-link", ({ edgeId: linkId, label: text }))
+        },
+    setLinkStyle(key: "startMarker" | "endMarker" | "lineStyle", value: string) {
+        const [i, k] = linkAt()
+        if (i < 0 || (files[i].edges[k][key] ?? (key == "lineStyle" ? "solid" : "none")) == value) return
+        atlas.set(["files", i, "edges", k, key], value)
+        save.send("set-link", ({ edgeId: linkId, [key]: value }))
+        },
     ports: string[] = ["top-left", "top", "top-right", "right-top", "right", "right-bottom",
         "bottom-right", "bottom", "bottom-left", "left-bottom", "left", "left-top"],
-    tabOrder() { return [top, canvas, stack, card, toast, diagramsMenu, toursMenu, typeMenu] },
+    tabOrder() { return [top, tools, canvas, card, linkCard, toast, markerMenu, showOnMenu, doorMenu, diagramsMenu, toursMenu, typeMenu, newDiagram, doorTypeMenu, newTour] },
     fill = { provided("theme").background },
 
     // Which diagram is shown is the URL's: a door or a crumb writes it, Back undoes it.
@@ -879,7 +1400,39 @@ App [ appName = "Cognitive Tours · Overview", theme = SanFrancisco,
     location = "d-map",
     diagramId: string = { app.location || "d-map" },
     trackChanges = ["diagramId", "ready"],
-    onChange() { cardId = ""; editingText = false; selected = null; afterSettle(() => { app.canvas.fitToContent(32); app.placeCard() }) },
+    onChange() { cardId = ""; editingText = false; selected = null; afterSettle(() => { app.showView(); app.placeCard() }) },
+
+    // Each diagram's view, remembered (keptView, storeView): a diagram shown — on load, through
+    // a door, a crumb, the menu, Back — comes back as the person last left it, or is fitted
+    // when there is none. A tour fits each diagram it shows, as it starts and as it goes. Only
+    // a view the person makes is kept (a drag, the wheel, a pinch, + and −, Fit), half a second
+    // after it stops; a fit the viewer makes on its own isn't, so a diagram nobody has moved
+    // still fits the window it is shown in.
+    viewKey(id: string) -> string { return base + " " + id },
+    showView() {
+        if (touring || !restoreView()) canvas.fitToContent(32)
+        },
+    restoreView() -> boolean {
+        const kept = keptView(viewKey(diagramId))
+        if (kept == "") return false
+        let v: { panX?: number, panY?: number, zoom?: number } = {}
+        try { v = JSON.parse(kept) } catch { return false }
+        if (!Number.isFinite(v.panX) || !Number.isFinite(v.panY) || !Number.isFinite(v.zoom) || (v.zoom ?? 0) <= 0) return false
+        canvas.zoom = Math.max(canvas.minZoom, Math.min(canvas.maxZoom, v.zoom ?? 1))
+        canvas.panX = v.panX ?? 0
+        canvas.panY = v.panY ?? 0
+        return true
+        },
+    viewMoves: number = 0,
+    viewMoved() {
+        viewMoves = viewMoves + 1
+        const n = viewMoves, id = diagramId
+        afterDelay(500, () => { if (n == app.viewMoves && id == app.diagramId) app.keepView() })
+        },
+    keepView() {
+        if (!ready) return
+        storeView(viewKey(diagramId), JSON.stringify({ panX: canvas.panX, panY: canvas.panY, zoom: canvas.zoom }))
+        },
 
     // Every diagram in the map, loaded one file at a time into one dataset. The folder's list
     // of files says which there are: server.mjs's api/diagrams here, GitHub's contents API for
@@ -894,11 +1447,14 @@ App [ appName = "Cognitive Tours · Overview", theme = SanFrancisco,
             : "https://api.github.com/repos/" + app.repo + "/contents/maps/" + app.mapName + "?ref=" + app.branch } ],
     listed: string[] = { app.listing.loaded && !app.listing.failed ? app.idsIn(app.listing.value as object) : [] },
     listingDone: boolean = { app.listing.loaded || app.listing.failed },
-    // The ids in a listing: server.mjs answers { diagrams: [id, …] }, GitHub an array of entries.
+    // The ids in a listing: server.mjs answers { map, diagrams: [id, …] }, GitHub an array of
+    // entries. A server writing another map than this page's lists nothing of this one.
     idsIn(v: object) -> string[] {
+        const local = v as { map?: string, diagrams?: string[] }
+        if (!Array.isArray(v) && (local.map ?? app.mapName) != app.mapName) return []
         const names = Array.isArray(v)
             ? (v as { name?: string, type?: string }[]).filter((e) => e.type == "file").map((e) => e.name ?? "")
-            : ((v as { diagrams?: string[] }).diagrams ?? []).map((id) => id + ".json")
+            : (local.diagrams ?? []).map((id) => id + ".json")
         return names.filter((n) => n.endsWith(".json") && !n.startsWith(".")).map((n) => n.slice(0, -5))
         },
     wanted: string = { [app.diagramId, ...app.listed, ...app.files.flatMap((f) => f.waypoints.map((w) => w.opensDiagramId ?? ""))]
@@ -907,17 +1463,90 @@ App [ appName = "Cognitive Tours · Overview", theme = SanFrancisco,
     // Where the map's files are. `?repo=<owner>/<name>&map=<folder>&branch=` reads a map from
     // its home repo, through raw.githubusercontent.com (no API call, no token); on GitHub
     // Pages with no `?repo=` that is this repo's studio map. Otherwise the files are read in
-    // place, beside this page: ../maps/studio/, where server.mjs writes them.
+    // place, beside this page: ../maps/<map>/ (?map=, default studio), which server.mjs serves
+    // from the folder it writes, wherever that is.
     repo: string = { pageQuery("repo") || (onGitHubPages() ? "judell/cognitive-tours" : "") },
     mapName: string = { pageQuery("map") || "studio" },
     branch: string = { pageQuery("branch") || "main" },
-    base: string = { app.repo == "" ? "../maps/studio/"
+    base: string = { app.repo == "" ? "../maps/" + app.mapName + "/"
         : "https://raw.githubusercontent.com/" + app.repo + "/" + app.branch + "/maps/" + app.mapName + "/" },
 
     // Editing is offered only where it can be saved: server.mjs answers api/ping, and the map
-    // is the one it writes (not one read from GitHub). Anywhere else the viewer is view-only.
-    ping: DataSource [ url = "api/ping", autoFetch = true ],
-    editable: boolean = { app.repo == "" && app.ping.loaded && !app.ping.failed },
+    // is the one it writes (its `map`; not one read from GitHub). Anywhere else the viewer is
+    // view-only.
+    ping: DataSource [ url = "api/ping", autoFetch = true, schema = Ping,
+        onLoad() { app.seenChange = this.value?.changed ?? 0 }
+        ],
+    editable: boolean = { app.repo == "" && app.ping.loaded && !app.ping.failed && (app.ping.value?.map ?? app.mapName) == app.mapName },
+
+    // Writes made elsewhere (Claude through server.mjs's routes, git, another tab) show here.
+    // While the tab is visible and the map editable, the viewer asks api/ping every two
+    // seconds when the map last changed. `seenChange` is the last change it knows of: the
+    // ping's at the start, then each of its own writes' (their replies say when the map
+    // changed just before and just after), then each re-read's. A change past it that the
+    // viewer didn't make leaves the map `stale`, and every file is read again and put in
+    // the atlas in place: the diagram shown, the open card, the tour's place and the undo
+    // list stay as they are. Nothing is re-read while a write is on its way or a field of
+    // the card's description is open or any field is being typed in (`holdReload()`); it is,
+    // once they're done.
+    seenChange: number = 0,
+    stale: boolean = false,
+    // A field with an edit open — the card's title, the trail's name, a tour's words — is the
+    // focused view, a text field, being typed in. A method, asked when a read is due: only the
+    // poll reads it, so as a constraint it would go unwatched and answer late.
+    holdReload() -> boolean {
+        const f = app.focusedView as TextInput?
+        return save.busy || editingText || (f?.editing ?? false) == true
+        },
+    pollClock: Time [ tick = 2000, running = { app.editable },
+        onTick() { app.poll.fetch() }
+        ],
+    poll: DataSource [ url = "api/ping", schema = Ping,
+        onLoad() { app.polled(this.value?.changed ?? 0) }
+        ],
+    // Why the map is stale, for the [reload] line of the re-read that follows: "changed" (the
+    // ping's `changed` moved), "before-write" (another write came before one of this tab's),
+    // "retry" (the last re-read was dropped or failed).
+    staleWhy: string = "",
+    polled(changed: number) {
+        if (!save.busy && changed > seenChange) { seenChange = changed; stale = true; if (staleWhy == "") staleWhy = "changed" }
+        if (stale && !holdReload() && !reload.reading) {
+            stale = false
+            reloadSent = save.sent
+            reloadWhy = staleWhy == "" ? "changed" : staleWhy
+            staleWhy = ""
+            reloadAt = Date.now()
+            reload.read(files.map((f) => f.diagram.id))
+            }
+        },
+    reloadSent: number = 0,
+    reloadWhy: string = "",
+    reloadAt: number = 0,
+    // One [reload] line per re-read, when it ends: done, dropped or failed.
+    reloadLine(op: string, fields: object) {
+        logger.say("reload", "reload", op, ({ reason: reloadWhy, ms: Date.now() - reloadAt, ...fields }))
+        },
+    reload: Reloader [ base = { app.base },
+        done(fresh: DiagramFile[]) { app.reloaded(fresh) },
+        failed() { app.stale = true; app.staleWhy = "retry"; app.reloadLine("failed", ({ })) }
+        ],
+    // A re-read that spans a write of this tab's, or ends while a field is open, is out of
+    // date or in the way: it is dropped, and the map read again at the next ask.
+    reloaded(fresh: DiagramFile[]) {
+        if (holdReload() || save.sent != reloadSent) {
+            reloadLine("dropped", ({ files: fresh.length, by: save.sent != reloadSent ? "write" : "hold" }))
+            stale = true
+            staleWhy = "retry"
+            return
+            }
+        reloadLine("done", ({ files: fresh.length, added: fresh.filter((f) => !files.some((g) => g.diagram.id == f.diagram.id)).length }))
+        atlas.set(["files"], fresh)
+        const here = fresh.find((f) => f.diagram.id == diagramId)
+        const onHere = (id: string) => here != null && (here.waypoints.some((w) => w.id == id) || here.appearances.some((a) => a.waypointId == id))
+        if (cardId != "" && !onHere(cardId)) { cardId = ""; editingText = false }
+        const s = selected
+        if (s != null && !fresh.some((f) => f.edges.some((e) => e.id == s.edgeId))) selected = null
+        },
     loader: DataSource [ url = { app.wanted == "" ? "" : app.base + app.wanted + ".json" }, autoFetch = true, schema = DiagramFile,
         onLoad() { app.atlas.set("/files/-", structuredClone(this.value)) }
         ],
@@ -926,7 +1555,19 @@ App [ appName = "Cognitive Tours · Overview", theme = SanFrancisco,
     // atlas takes it at once, so the move outlasts a trip to another diagram; the local
     // server takes the request. A waypoint that only appears here moves its appearance.
 
-    save: Writer [ answered(j: Job, reply: object) { app.heard(j, reply) } ],
+    save: Writer [ answered(j: Job, reply: object) { app.heard(j, reply) },
+        refused(j: Job, why: string) { app.logger.say("write", "viewer", "write-failed", ({ route: j.route, why: why })) }
+        ],
+    // What happens here that a diagnosis needs goes to server.mjs's log, where the map can be
+    // saved: one boot line, failed writes, the page's uncaught errors, and each re-read.
+    logger: Logger [ on = { app.editable },
+        started() {
+            const env = RuntimeMetrics.report().environment
+            app.logger.say("boot", "viewer", "boot", ({ map: app.mapName, editable: app.editable, engine: env.version,
+                renderer: env.renderer, window: app.width + "x" + app.height, diagram: app.diagramId }))
+            }
+        ],
+    onInit() { watchErrors((kind: string, message: string, where: string) => { app.logger.pageError(kind, message, where) }) },
     moved(id: string, x: number, y: number) {
         const i = files.findIndex((f) => f.diagram.id == diagramId)
         const w = i < 0 ? -1 : files[i].waypoints.findIndex((v) => v.id == id)
@@ -1001,8 +1642,9 @@ App [ appName = "Cognitive Tours · Overview", theme = SanFrancisco,
     addWaypoint(x: number, y: number) {
         const i = files.findIndex((f) => f.diagram.id == diagramId)
         if (i < 0) return
-        const w: Waypoint = ({ id: newId("w"), label: "New waypoint", type: "Feature",
-            position: ({ x: Math.round(x - 98), y: Math.round(y - 30) }), diagramId: diagramId, opensDiagramId: null })
+        const label = "New waypoint", kind = "Feature"
+        const w: Waypoint = ({ id: newId("w"), label: label, type: kind,
+            position: ({ x: Math.round(x - waypointWidth(label, kind, false) / 2), y: Math.round(y - 30) }), diagramId: diagramId, opensDiagramId: null })
         atlas.set(["files", i, "waypoints"], insertSorted(files[i].waypoints, w, byId))
         save.send("add-waypoint", ({ id: w.id, label: w.label, type: w.type, position: w.position, diagramId: diagramId }))
         touring = false
@@ -1022,6 +1664,14 @@ App [ appName = "Cognitive Tours · Overview", theme = SanFrancisco,
             targetHandle: across ? (dx >= 0 ? "left" : "right") : (dy >= 0 ? "top" : "bottom") })
         atlas.set(["files", i, "edges"], insertSorted(files[i].edges, e, byId))
         save.send("add-link", e)
+        // Its card opens with the label field ready, as React's label prompt did; the link's
+        // view exists once this settle has closed, and the field once the card shows.
+        afterSettle(() => {
+            const v = app.canvas.edgeById(e.id)
+            if (v == null) return
+            app.selectLink(v)
+            afterSettle(() => Focus.focus(app.linkCard.label))
+            })
         },
 
     // A delete takes away everything that names the waypoint, in every file loaded, and keeps
@@ -1084,13 +1734,17 @@ App [ appName = "Cognitive Tours · Overview", theme = SanFrancisco,
     restored(from: DiagramFile[], r: Removed) -> DiagramFile[] {
         const next = from.map((f) => ({ ...f }))
         const at = (d: string) => Math.max(0, next.findIndex((f) => f.diagram.id == d))
+        for (const t of r.tours ?? []) {
+            const i = at(t.diagramId ?? "d-map")
+            if (!(next[i].tours ?? []).some((v) => v.id == t.id)) next[i] = ({ ...next[i], tours: insertSorted(next[i].tours ?? [], t, byId) })
+            }
         for (const w of r.waypoints) {
             const i = at(w.diagramId ?? "d-map")
             if (!next[i].waypoints.some((v) => v.id == w.id)) next[i] = ({ ...next[i], waypoints: insertSorted(next[i].waypoints, w, byId) })
             }
         for (const a of r.appearances) {
             const i = next.findIndex((f) => f.diagram.id == a.diagramId)
-            if (i >= 0) next[i] = ({ ...next[i], appearances: insertSorted(next[i].appearances, a, byAppearance) })
+            if (i >= 0 && !next[i].appearances.some((v) => v.waypointId == a.waypointId)) next[i] = ({ ...next[i], appearances: insertSorted(next[i].appearances, a, byAppearance) })
             }
         for (const e of r.edges) {
             const i = Math.max(0, next.findIndex((f) => f.waypoints.some((w) => w.id == e.source)))
@@ -1109,9 +1763,17 @@ App [ appName = "Cognitive Tours · Overview", theme = SanFrancisco,
         return next
         },
     heard(j: Job, reply: object) {
+        // The map's change by this write is known; one made by another before it is not.
+        const when = reply as { before?: number, changed?: number }
+        if (when.changed != null) {
+            if ((when.before ?? 0) > seenChange) { stale = true; staleWhy = "before-write" }
+            seenChange = Math.max(seenChange, when.changed)
+            }
         const removed = (reply as { removed?: Removed }).removed
-        const body = j.body as { waypointId?: string, edgeId?: string }
-        const id = j.route == "delete-waypoint" ? body.waypointId : j.route == "delete-link" ? body.edgeId : null
+        const body = j.body as { waypointId?: string, edgeId?: string, tourId?: string, diagramId?: string }
+        const id = j.route == "delete-waypoint" ? body.waypointId : j.route == "delete-link" ? body.edgeId
+            : j.route == "delete-tour" ? body.tourId
+            : j.route == "remove-appearance" ? (body.waypointId ?? "") + "@" + (body.diagramId ?? "") : null
         if (removed == null || id == null) return
         undoStack = undoStack.map((u) => (u.id == id ? ({ id: u.id, removed: removed }) : u))
         keepUndo()
@@ -1129,7 +1791,10 @@ App [ appName = "Cognitive Tours · Overview", theme = SanFrancisco,
         const all = app.files.flatMap((g) => g.waypoints)
         const own = f.waypoints.map((w) => ({ ...w, key: id + "/" + w.id }))
         const seen = f.appearances.flatMap((a) => all.filter((w) => w.id == a.waypointId).map((w) => ({ ...w, position: a.position, key: id + "/" + w.id })))
-        return ({ waypoints: [...own, ...seen], edges: f.edges })
+        // Copies, as the waypoints are: the published engine (declare-boot.js) doesn't carry a
+        // change made to an atlas record into a row bound to that same record through this
+        // derived dataset (a link's new label or symbol stayed unshown; tested Dec 13).
+        return ({ waypoints: [...own, ...seen], edges: f.edges.map((e) => ({ ...e })) })
         },
 
     // The trail: up through the diagrams whose doors lead here. A diagram no door opens
@@ -1137,6 +1802,14 @@ App [ appName = "Cognitive Tours · Overview", theme = SanFrancisco,
     // somewhere to go (the React app's diagramPathTo).
 
     trail: Dataset [ schema = [ rows[]: Diagram ], contents = { { rows: app.trailTo(app.diagramId) } } ],
+    // Going through a door (its arrow) and back up a level (the arrow at the trail's head):
+    // each a change of the URL, so Back undoes it.
+    diagramName(id: string) -> string { return app.fileOf(id)?.diagram.name ?? id },
+    goThrough(id: string) {
+        const to = files.flatMap((f) => f.waypoints).find((w) => w.id == id)?.opensDiagramId ?? ""
+        if (to != "" && fileOf(to) != null) location = to
+        },
+    upId: string = { (app.trail.value?.rows ?? []).length > 1 ? app.trail.value.rows[app.trail.value.rows.length - 2].id : "" },
     parentOf(id: string) -> string { return app.files.find((f) => f.waypoints.some((w) => w.opensDiagramId == id))?.diagram.id ?? "" },
     trailTo(id: string) -> Diagram[] {
         const rows: Diagram[] = []
@@ -1190,10 +1863,90 @@ App [ appName = "Cognitive Tours · Overview", theme = SanFrancisco,
     tourId: string = "",
     tours: Tour[] = { app.files.flatMap((f) => f.tours ?? []) },
     tourRecord: Tour? = { app.tours.find((t) => t.id == app.tourId) ?? app.tours[0] ?? null },
+
+    // The pick: the tour the Tours menu checks. Where the map can be saved it stays picked
+    // while you put it together (a waypoint opened off the tour, the card closed), until the
+    // tour is read and ended, deleted, or let go (the top bar's Done with tour). View-only, a
+    // tour is picked only while it is being read.
+    pickedTour: Tour? = { app.tours.find((t) => t.id == app.tourId && (app.touring || app.editable)) ?? null },
+    tourEditable: boolean = { app.editable && app.pickedTour != null },
+    isStop: boolean = { app.cardShown != null && (app.pickedTour?.stops ?? []).some((s) => s.waypointId == app.cardShown?.id) },
+    canAddStop: boolean = { app.tourEditable && app.cardShown != null && !app.isStop },
+
+    // A new tour belongs to the diagram shown, has no stops, and becomes the pick.
+    makingTour: boolean = false,
+    newTour: Popover [ anchorTo = { app.tools.tours }, placement = "below", shown = { app.makingTour },
+        commit(open: boolean) { app.makingTour = open },
+        accessibilityLabel = "New tour", takesFocus = true,
+        form: TourForm [ exists = { app.makingTour } ]
+        ],
+    makeTour(name: string) {
+        const i = files.findIndex((f) => f.diagram.id == diagramId)
+        if (i < 0 || name == "") return
+        const t: Tour = ({ id: newId("t"), name: name, description: "", diagramId: diagramId, stops: [] })
+        atlas.set(["files", i, "tours"], insertSorted(files[i].tours ?? [], t, byId))
+        save.send("add-tour", ({ id: t.id, name: name, diagramId: diagramId }))
+        makingTour = false
+        touring = false
+        tourId = t.id
+        },
+    // Every change to a tour is one set-tour: the atlas first, then the request.
+    tourAt(id: string) -> number[] {
+        const i = files.findIndex((f) => (f.tours ?? []).some((t) => t.id == id))
+        return i < 0 ? [-1, -1] : [i, (files[i].tours ?? []).findIndex((t) => t.id == id)]
+        },
+    renameTour(name: string) {
+        const t = pickedTour
+        if (t == null || name == "" || t.name == name) return
+        const [i, k] = tourAt(t.id)
+        atlas.set(["files", i, "tours", k, "name"], name)
+        save.send("set-tour", ({ tourId: t.id, name: name }))
+        },
+    describeTour(text: string) {
+        const t = pickedTour
+        if (t == null || (t.description ?? "") == text) return
+        const [i, k] = tourAt(t.id)
+        atlas.set(["files", i, "tours", k, "description"], text)
+        save.send("set-tour", ({ tourId: t.id, description: text }))
+        },
+    setStops(t: Tour, stops: TourStop[]) {
+        const [i, k] = tourAt(t.id)
+        if (i < 0) return
+        atlas.set(["files", i, "tours", k, "stops"], stops)
+        save.send("set-tour", ({ tourId: t.id, stops: stops }))
+        },
+    addStop() {
+        const t = pickedTour, c = cardShown
+        if (t != null && c != null && canAddStop) setStops(t, [...t.stops, ({ waypointId: c.id })])
+        },
+    // Taken out while it is being read, the stop's card stays open, off the tour, to add again.
+    removeStop() {
+        const t = pickedTour, c = cardShown
+        if (t == null || c == null) return
+        setStops(t, t.stops.filter((s) => s.waypointId != c.id))
+        if (touring) { touring = false; cardId = c.id }
+        },
+    // A deleted tour goes on the undo list, as a deleted waypoint does.
+    deleteTour() {
+        const t = pickedTour
+        if (t == null) return
+        const [i, k] = tourAt(t.id)
+        const was = (files[i].tours ?? [])[k]
+        atlas.set(["files", i, "tours"], (files[i].tours ?? []).filter((x) => x.id != t.id))
+        if (touring) closeCard()
+        tourId = ""
+        remember(t.id, ({ waypoints: [], appearances: [], edges: [], stops: [], tours: [was] }), "Deleted tour “" + t.name + "”")
+        save.send("delete-tour", ({ tourId: t.id }))
+        },
     tour: StepMachine [ steps = { app.stepsOf(app.tourRecord) },
-        titleOf(s: Step) -> string { return "Stop " + (steps.indexOf(s) + 1) + " of " + steps.length },
+        titleOf(s: Step) -> string { return (steps.indexOf(s) + 1) + " of " + steps.length },
         entered(s: Step) { if (app.touring) app.showStop(s.id) }
         ],
+    // The title of the tour's stop at index i, for Prev's and Next's tooltips; "" past either end.
+    stopTitle(i: number) -> string {
+        const s = tour.steps[i]
+        return s == null ? "" : files.flatMap((f) => f.waypoints).find((w) => w.id == s.id)?.label ?? ""
+        },
     stepsOf(t: Tour?) -> Step[] {
         const stops = t?.stops ?? []
         return stops.map((s, i) => ({ id: s.waypointId, title: "", message: "", phase: i, completeAfterMs: 0,
@@ -1203,7 +1956,7 @@ App [ appName = "Cognitive Tours · Overview", theme = SanFrancisco,
     // The machine's steps follow the tour picked, after this settle, so it starts over then.
     startTour(id: string) {
         tourId = id; touring = true; cardId = ""; editingText = false
-        afterSettle(() => app.tour.restart())
+        afterSettle(() => { app.canvas.fitToContent(32); app.tour.restart() })
         },
     nextStop() { tour.advance() },
     prevStop() { const s = tour.steps[tour.stepIndex - 1]; if (s) tour.jump(s.id) },
@@ -1217,10 +1970,17 @@ App [ appName = "Cognitive Tours · Overview", theme = SanFrancisco,
         y = { app.top.y + app.top.height + 8 }, width = 100%, height = { app.height - this.y },
         trackChanges = ["width", "height"],
         onChange() { afterSettle(() => app.placeCard()) },
+        // A view the person makes (a drag, the wheel, a pinch) is kept for this diagram.
+        onDragEnd(e: DragEndEvent) { if (!e.canceled) app.viewMoved() },
+        onWheel(e: WheelEvent) { super.onWheel(e); app.viewMoved() },
+        onPinch(e: PinchEvent) { super.onPinch(e); app.viewMoved() },
         onClick() { app.closeCard(); app.selected = null },
         onDoubleClick(e: PointerEvent) { if (app.editable) app.addWaypoint((e.x - this.panX) / this.zoom, (e.y - this.panY) / this.zoom) },
         nodeById(id: string) -> FlowNode? {
             return (surface.childViews as FlowNode[]).find(n => n.nodeId == id) ?? null
+            },
+        edgeById(id: string) -> MapLink? {
+            return ((surface.childViews as View[]).find((v) => (v as MapLink).edgeId == id) as MapLink | undefined) ?? null
             },
         WaypointBox [ datapath = :waypoints[], identityKey = :key ],
         // A link with no words still has a pill to press, so any link can be selected.
@@ -1232,51 +1992,127 @@ App [ appName = "Cognitive Tours · Overview", theme = SanFrancisco,
         textAlign = center, wrap = true, fontSize = 16,
         text = { "Couldn't read " + (app.repo != "" ? "map “" + app.mapName + "” from " + app.repo + " (" + app.branch + ")"
             : "the map") + ": " + app.base + app.wanted + ".json" } ],
-    top: View [ x = 12, y = 12, height = { app.stack.diagrams.height },
-        layout: SimpleLayout [ axis = x, spacing = 20, align = center ],
+    // The top bar: at the left the way up, the trail, what was saved and what to do next (cut
+    // short before it reaches the toolbar); at the right the toolbar.
+    top: View [ x = 12, y = 12, height = 32, width = { app.width - app.tools.width - 36 }, clip = true,
+        layout: SimpleLayout [ axis = x, spacing = 16, align = center ],
+        // Up a level, at the top left (the React app's arrow at the head of the frame box; this
+        // viewer draws no frame box, so it heads the trail): there on every diagram but Overview.
+        up: Glyph [ visible = { app.upId != "" }, shape = "up-left", ink = { provided("theme").text },
+            accessibilityLabel = { "Back up to " + app.diagramName(app.upId) },
+            press() { if (app.upId != "") app.location = app.upId } ],
         crumbs: View [ datapath = { app.trail.value }, layout: SimpleLayout [ axis = x, spacing = 6, align = center ],
             Crumb [ datapath = :rows[] ]
             ],
-        Text [ fontSize = 14, visible = { app.save.loading || app.save.loaded },
+        Text [ fontSize = 13, wrap = false, visible = { app.save.loading || app.save.loaded },
             textColor = { app.save.failed ? 0xb42318 : 0x067647 },
             text = { app.save.loading ? "Saving…" : app.save.failed ? "Not saved (" + app.save.failure + ")" : "Saved" } ],
-        Button [ visible = { app.editable && app.selected != null }, label = "Delete link", onClick() { app.deleteSelected() } ],
-        Button [ visible = { app.editable && app.undoStack.length > 0 }, label = "Undo delete", onClick() { app.undo() } ],
-        Text [ fontSize = 14, textColor = gray,
-            text = { !app.editable ? (app.repo != "" ? "View only: " + app.repo + " · " + app.mapName : "View only")
-                : app.selected ? "Drag a ring to a blue port on the same box." : "Double-click the diagram to add a waypoint; select a link label to change it." } ]
+        Quiet [ visible = { app.editable && app.undoStack.length > 0 }, label = "Undo delete", onClick() { app.undo() } ],
+        Quiet [ visible = { app.tourEditable && !app.touring }, label = "Done with tour", onClick() { app.tourId = "" } ],
+        Text [ flexes = true, fontSize = 13, wrap = false, maxLines = 1, textColor = gray, text = { app.hint() } ]
         ],
+    // The top bar's line: where the map comes from when it can't be saved, else what to do next.
+    hint() -> string {
+        if (!editable) return repo != "" ? "View only: " + repo + " · " + mapName : "View only"
+        if (selected) return "Drag a ring to a blue port on the same box."
+        if (tourEditable && !touring) return "Tour “" + (pickedTour?.name ?? "") + "”: open a waypoint to add it."
+        return "Double-click the diagram to add a waypoint; select a link label to change it."
+        },
 
-    // The stack, bottom left, view-only as well as editable: the Diagrams and Tours menus, and
-    // the zoom. Zoom in and out keep the middle of the diagram where it is; Fit frames it all.
+    // The toolbar, top right, view-only as well as editable (Jon, Dec 13: icons, in a row in the
+    // header): the Diagrams and Tours menus (each opens below its mark), zoom in and out about
+    // the middle of the view, Fit to frame it all, and, where the map can be saved, Commit,
+    // which hands you to the agent to commit the map (commitMap).
 
-    stack: View [ x = 12, y = { app.height - this.height - 12 },
-        layout: SimpleLayout [ axis = y, spacing = 6 ],
-        diagrams: Button [ label = "Diagrams", menu = { app.diagramsMenu } ],
-        tours: Button [ label = "Tours", menu = { app.toursMenu } ],
-        zoom: View [ layout: SimpleLayout [ axis = x, spacing = 6 ],
-            zoomIn: Button [ label = "+", accessibilityLabel = "Zoom in", onClick() { app.zoomBy(1.25) } ],
-            zoomOut: Button [ label = "−", accessibilityLabel = "Zoom out", onClick() { app.zoomBy(0.8) } ],
-            fit: Button [ label = "Fit", accessibilityLabel = "Fit diagram", onClick() { app.canvas.fitToContent(32); app.placeCard() } ]
-            ]
+    tools: View [ x = { app.width - this.width - 12 }, y = 12, height = 32,
+        layout: SimpleLayout [ axis = x, spacing = 2, align = center ],
+        diagrams: Glyph [ shape = "boxes", size = 20, weight = 2, ink = { provided("theme").text }, menu = { app.diagramsMenu },
+            accessibilityLabel = "Diagrams", tooltipLabel = "Diagrams" ],
+        tours: Glyph [ shape = "route", size = 20, weight = 2, ink = { provided("theme").text }, menu = { app.toursMenu },
+            accessibilityLabel = "Tours", tooltipLabel = "Tours" ],
+        zoomIn: Glyph [ shape = "plus", size = 20, weight = 2, ink = { provided("theme").text },
+            accessibilityLabel = "Zoom in", tooltipLabel = "Zoom in", press() { app.zoomBy(1.25) } ],
+        zoomOut: Glyph [ shape = "minus", size = 20, weight = 2, ink = { provided("theme").text },
+            accessibilityLabel = "Zoom out", tooltipLabel = "Zoom out", press() { app.zoomBy(0.8) } ],
+        fit: Glyph [ shape = "fit", size = 20, weight = 2, ink = { provided("theme").text },
+            accessibilityLabel = "Fit diagram", tooltipLabel = "Fit diagram",
+            press() { app.canvas.fitToContent(32); app.viewMoved(); app.placeCard() } ],
+        commit: Glyph [ visible = { app.editable }, shape = "commit", size = 20, weight = 2, ink = { provided("theme").text },
+            accessibilityLabel = "Commit the map", tooltipLabel = "Commit the map: ask the agent", press() { app.commitMap() } ]
         ],
-    zoomBy(factor: number) { canvas.zoomAbout(canvas.width / 2, canvas.height / 2, factor) },
+    zoomBy(factor: number) { canvas.zoomAbout(canvas.width / 2, canvas.height / 2, factor); viewMoved() },
+    // Commit: Bram's window comes forward with "commit my map" in its message box (the
+    // commit-map prompt in .bram.json, with the map's folder as page data), for the commit-map
+    // skill. Where there is no doorway (the page not in Bram) or it refuses, a toast says what
+    // to ask, and the words go on the clipboard where the browser allows. Logged either way.
+    commitMap() { stageDoorway("commit-map", "maps/" + mapName, (outcome: string) => { app.doorwayDone(outcome) }) },
+    doorwayOutcome: string = "",
+    doorwayDone(outcome: string) {
+        doorwayOutcome = outcome
+        logger.say("doorway", "viewer", "doorway", ({ prompt: "commit-map", outcome: outcome }))
+        if (outcome == "staged") return
+        copyText("commit my map")
+        toast.say("Ask Claude: commit my map")
+        },
 
     // Every diagram, indented by its depth in the tree, the one shown checked. A pick goes
     // there through the URL, so Back comes back.
 
+    // Where the map can be saved, New diagram\u2026 at its foot opens the form beside the button.
     diagramsMenu: Menu [
-        items = { app.tree.map((r) => ({ id: r.id, label: "\u2003".repeat(r.depth) + r.name, group: "diagram",
-            checked: r.id == app.diagramId })) },
-        picked(id: string) { app.location = id }
+        items = { [...app.tree.map((r) => ({ id: r.id, label: "\u2003".repeat(r.depth) + r.name, group: "diagram",
+            checked: r.id == app.diagramId })),
+            ...(app.editable ? [({ divider: true }), ({ id: "new-diagram", label: "New diagram\u2026" })] : [])] },
+        picked(id: string) { if (id == "new-diagram") app.makingDiagram = true; else app.location = id }
         ],
+
+    // A new diagram: the form, the door's type menu, and the one write that makes both. The
+    // door goes in the middle of the view, labelled with the name, nothing pushed aside; the
+    // new file goes straight into the atlas, and the viewer goes through the door.
+    makingDiagram: boolean = false,
+    newDiagram: Popover [ anchorTo = { app.tools.diagrams }, placement = "below", shown = { app.makingDiagram },
+        commit(open: boolean) { app.makingDiagram = open },
+        accessibilityLabel = "New diagram", takesFocus = true,
+        form: DiagramForm [ exists = { app.makingDiagram } ]
+        ],
+    diagramForm: DiagramForm? = { app.newDiagram.form },
+    doorTypeMenu: Menu [
+        items = { app.kindList.map((k) => ({ id: k.name, label: k.name, group: "type", checked: app.diagramForm?.doorType == k.name })) },
+        picked(id: string) { const f = app.diagramForm; if (f != null) f.doorType = id }
+        ],
+    makeDiagram(name: string, type: string) {
+        const i = files.findIndex((f) => f.diagram.id == diagramId)
+        if (i < 0 || name == "" || kindOf(type) == null) return
+        const d: Diagram = ({ id: newId("d"), name: name })
+        const at: Pt = ({ x: Math.round((canvas.width / 2 - canvas.panX) / canvas.zoom - waypointWidth(name, type, true) / 2),
+            y: Math.round((canvas.height / 2 - canvas.panY) / canvas.zoom - 30) })
+        const door: Waypoint = ({ id: newId("w"), label: name, type: type, position: at, diagramId: diagramId, opensDiagramId: d.id })
+        const next = files.map((f, k) => (k == i ? ({ ...f, waypoints: insertSorted(f.waypoints, door, byId) }) : f))
+        atlas.set(["files"], [...next, ({ diagram: d, waypoints: [], appearances: [], edges: [], tours: [] })])
+        save.send("add-diagram", ({ diagram: d,
+            door: ({ id: door.id, label: name, type: type, position: at, diagramId: diagramId }) }))
+        makingDiagram = false
+        touring = false
+        location = d.id
+        },
+    renameDiagram(id: string, name: string) {
+        const i = files.findIndex((f) => f.diagram.id == id)
+        if (i < 0 || name == "" || files[i].diagram.name == name) return
+        atlas.set(["files", i, "diagram", "name"], name)
+        save.send("rename-diagram", ({ diagramId: id, name: name }))
+        },
 
     // Every tour, under its diagram's name, in the tree's order. A pick starts that tour.
 
     toursMenu: Menu [
         items = { app.tourItems() },
-        picked(id: string) { if (id.startsWith("tour:")) app.startTour(id.slice(5)) }
+        picked(id: string) {
+            if (id.startsWith("tour:")) app.startTour(id.slice(5))
+            else if (id == "new-tour") app.makingTour = true
+            else if (id == "delete-tour") app.deleteTour()
+            }
         ],
+    // Where the map can be saved, New tour\u2026 and Delete tour (the one picked) at its foot.
     tourItems() -> MenuItemRecord[] {
         const out: MenuItemRecord[] = []
         for (const r of app.tree) {
@@ -1284,8 +2120,11 @@ App [ appName = "Cognitive Tours · Overview", theme = SanFrancisco,
             if (tours.length == 0) continue
             out.push(({ id: "in:" + r.id, label: r.name, enabled: false }))
             for (const t of tours) out.push(({ id: "tour:" + t.id, label: "\u2003" + t.name, group: "tour",
-                checked: app.touring && app.tourId == t.id }))
+                checked: app.pickedTour?.id == t.id }))
             }
-        return out.length > 0 ? out : [({ id: "none", label: "No tours yet", enabled: false })]
+        if (out.length == 0) out.push(({ id: "none", label: "No tours yet", enabled: false }))
+        if (app.editable) out.push(({ divider: true }), ({ id: "new-tour", label: "New tour\u2026" }),
+            ({ id: "delete-tour", label: "Delete tour", enabled: app.pickedTour != null }))
+        return out
         }
     ]

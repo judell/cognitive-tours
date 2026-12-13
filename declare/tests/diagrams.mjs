@@ -1,0 +1,180 @@
+// Proof 8: diagrams made and renamed in the viewer. Diagrams → New diagram… opens a form by the
+// button: a name and a door type, then Create. One write (add-diagram) carries the new diagram
+// and its door; the door appears in the middle of the view, labelled with the name, and the viewer
+// goes through it (the URL's location), so Back comes back to the door. The tree and the trail
+// have the new diagram at once. The last crumb is a field: Return saves a new name (rename-diagram),
+// Escape takes it back, an empty name isn't saved. (That nothing is re-read while it is being
+// typed in is checked in live.mjs.)
+// Requests go to stubs (stub/api/<route>), so the map files in maps/studio/ are left as they were.
+//   node ~/declarelang/tools/verify.mjs ~/cognitive-tours/declare/app.declare --assert ~/cognitive-tours/declare/tests/diagrams.mjs --fixtures ~/cognitive-tours/declare/tests/stub
+//   Run through a link inside ~/declarelang (ln -s ~/cognitive-tours ~/declarelang/my-apps/ct-repo; see declare/README.md).
+// What server.mjs does with each request is checked on its own: tests/routes.mjs.
+
+import { createHash } from "node:crypto";
+import { readFileSync, readdirSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const here = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "maps", "studio");
+const maps = () => Object.fromEntries(readdirSync(here).filter((f) => f.endsWith(".json")).sort()
+  .map((f) => [f, createHash("sha256").update(readFileSync(join(here, f))).digest("hex")]));
+
+export default async ({ drive, expect, page }) => {
+  // A door's arrow, through its box (a path step by the label's words names the label, not the box).
+  const doorOf = (label) => page.evaluate((label) => {
+    const kids = window.__declare.find("app").canvas.surface.childViews;
+    return "app.canvas.surface." + kids.findIndex((v) => v.nodeId && v.visible && v.childViews.some((t) => t.text == label)) + ".door";
+  }, label);
+  const before = maps();
+  await drive.settleData();
+  await drive.settleMotion();
+  // Writes: every request that isn't a read, less the lines the viewer sends server.mjs's log (api/log).
+  const writes = async () => (await drive.requests()).filter((r) => r.method != "GET" && !r.path.endsWith("/declare/api/log"));
+  const route = (r) => r.path.split("/declare/api/")[1];
+  const lastWrite = async () => (await writes()).at(-1);
+  const fileOf = (id) => page.evaluate((id) => {
+    const f = window.__declare.find("app").files.find((f) => f.diagram.id == id);
+    return f ? JSON.parse(JSON.stringify(f)) : null;
+  }, id);
+  const crumbs = async () => (await drive.read("app.trail.value.rows")).map((r) => r.name);
+  const crumbField = async () => {
+    const n = (await drive.read("app.trail.value.rows")).length;
+    return `app.top.crumbs.${n - 1}.name`;
+  };
+  expect(await drive.read("app.editable")).toBe(true);
+  expect(await drive.read("app.diagramId")).toBe("d-map");
+
+  // ── 1. The Diagrams menu ends with New diagram…, which opens the form; Escape closes it, sending nothing.
+  await drive.click("app.tools.diagrams");
+  await drive.settleMotion();
+  const items = await drive.read("app.diagramsMenu.items");
+  expect(items.at(-1)).toMatchObject({ id: "new-diagram", label: "New diagram…" });
+  expect(items.at(-2).divider).toBe(true);
+  await page.getByRole("menuitem", { name: "New diagram…" }).click();
+  await drive.settleMotion();
+  expect(await drive.read("app.makingDiagram")).toBe(true);
+  await expect.visible("app.newDiagram.form");
+  expect(await page.evaluate(() => { const a = window.__declare.find("app"); return a.focusedView === a.newDiagram.form.field; })).toBe(true);
+  expect(await drive.read("app.newDiagram.form.row.create.disabled")).toBe(true);
+  expect(await drive.read("app.newDiagram.form.doorType")).toBe("Feature");
+  await drive.key("Escape");
+  await drive.settleMotion();
+  expect(await drive.read("app.makingDiagram")).toBe(false);
+  expect((await writes()).length).toBe(0);
+
+  // ── 2. A name and a door type, then Create: one write, the door mid-view, and through it.
+  await drive.click("app.tools.diagrams");
+  await drive.settleMotion();
+  await page.getByRole("menuitem", { name: "New diagram…" }).click();
+  await drive.settleMotion();
+  await drive.click("app.newDiagram.form.field");
+  await drive.type("  Signal flow ");
+  await drive.settleMotion();
+  expect(await drive.read("app.newDiagram.form.row.create.disabled")).toBe(false);
+  await drive.click("app.newDiagram.form.row.typePick");
+  await drive.settleMotion();
+  expect((await drive.read("app.doorTypeMenu.items")).map((i) => i.label).length).toBe(15);
+  await page.getByRole("menuitemradio", { name: "Group", exact: true }).click();
+  await drive.settleMotion();
+  expect(await drive.read("app.newDiagram.form.doorType")).toBe("Group");
+  const view = await page.evaluate(() => { const c = window.__declare.find("app").canvas; return { panX: c.panX, panY: c.panY, zoom: c.zoom, w: c.width, h: c.height }; });
+  await drive.click("app.newDiagram.form.row.create");
+  await drive.settleData();
+  await drive.settleMotion();
+  let sent = await writes();
+  expect(sent.length).toBe(1);
+  expect(route(sent[0])).toBe("add-diagram");
+  expect(sent[0].status).toBe(200);
+  const { diagram, door } = sent[0].body;
+  expect(diagram.id).toMatch(/^d-\d+-[a-z0-9]{1,6}$/);
+  expect(diagram.name).toBe("Signal flow");
+  expect(door.id).toMatch(/^w-\d+-[a-z0-9]{1,6}$/);
+  expect(door).toMatchObject({ label: "Signal flow", type: "Group", diagramId: "d-map" });
+  expect(Object.keys(door).sort()).toEqual(["diagramId", "id", "label", "position", "type"]);
+  expect(Math.abs(door.position.y - ((view.h / 2 - view.panY) / view.zoom - 30))).toBeLessThan(1);
+  expect(await drive.read("app.makingDiagram")).toBe(false);
+  expect(await drive.read("app.location")).toBe(diagram.id);
+  expect(await drive.read("app.diagramId")).toBe(diagram.id);
+  expect(await fileOf(diagram.id)).toEqual({ diagram: { id: diagram.id, name: "Signal flow" }, waypoints: [], appearances: [], edges: [], tours: [] });
+  expect((await fileOf("d-map")).waypoints.find((w) => w.id == door.id))
+    .toEqual({ ...door, opensDiagramId: diagram.id });
+  // The tree and the trail have it at once: under Overview, whose door opens it.
+  expect((await drive.read("app.tree")).find((r) => r.id == diagram.id)).toEqual({ id: diagram.id, name: "Signal flow", depth: 1 });
+  expect(await crumbs()).toEqual(["Overview", "Signal flow"]);
+  await expect(page.getByRole("link", { name: "Overview" })).toBeVisible();
+  expect(await drive.read(`${await crumbField()}.value`)).toBe("Signal flow");
+  expect(await drive.read("app.ready")).toBe(true);
+
+  // Back comes back to the door, drawn where it was put; a double-click goes in again.
+  await page.goBack();
+  await drive.settleMotion();
+  expect(await drive.read("app.diagramId")).toBe("d-map");
+  const box = await page.evaluate((id) => { const b = window.__declare.find("app").canvas.nodeById(id); return b ? { x: b.x, y: b.y } : null; }, door.id);
+  expect(box).toEqual(door.position);
+  const width = await page.evaluate((id) => window.__declare.find("app").canvas.nodeById(id).width, door.id);
+  expect(width).toBeLessThan(196);
+  expect(Math.abs(box.x + width / 2 - (view.w / 2 - view.panX) / view.zoom)).toBeLessThan(1);
+  await drive.click(await doorOf("Signal flow"));
+  await drive.settleMotion();
+  expect(await drive.read("app.diagramId")).toBe(diagram.id);
+
+  // ── 3. Renamed from the trail: Return saves it, trimmed; the tree, the menu and the trail follow.
+  const field = await crumbField();
+  await drive.selectAll(field);
+  await drive.type("Signals ");
+  await drive.key("Enter");
+  await drive.settleData();
+  await drive.settleMotion();
+  sent = await writes();
+  expect(sent.length).toBe(2);
+  expect(route(sent[1])).toBe("rename-diagram");
+  expect(sent[1].body).toEqual({ diagramId: diagram.id, name: "Signals" });
+  expect((await fileOf(diagram.id)).diagram.name).toBe("Signals");
+  expect(await crumbs()).toEqual(["Overview", "Signals"]);
+  expect((await drive.read("app.tree")).find((r) => r.id == diagram.id).name).toBe("Signals");
+  expect((await drive.read("app.diagramsMenu.items")).find((i) => i.id == diagram.id).label).toBe(" Signals");
+  // The door keeps its own label (a rename is the diagram's, as in the React app).
+  expect((await fileOf("d-map")).waypoints.find((w) => w.id == door.id).label).toBe("Signal flow");
+
+  // Escape takes an edit back; an empty name isn't saved: neither sends anything.
+  await drive.selectAll(field);
+  await drive.type("Not this");
+  await drive.key("Escape");
+  await drive.settleData();
+  expect((await writes()).length).toBe(2);
+  expect(await drive.read(`${field}.value`)).toBe("Signals");
+  await drive.selectAll(field);
+  await drive.key("Backspace");
+  await drive.key("Enter");
+  await drive.settleData();
+  await drive.settleMotion();
+  expect((await writes()).length).toBe(2);
+  expect((await fileOf(diagram.id)).diagram.name).toBe("Signals");
+  expect(await drive.read(`${field}.shown`)).toBe("Signals");
+
+  // ── 4. Return in the name field creates too; a new diagram can be made from inside another.
+  await drive.click("app.tools.diagrams");
+  await drive.settleMotion();
+  await page.getByRole("menuitem", { name: "New diagram…" }).click();
+  await drive.settleMotion();
+  expect(await drive.read("app.newDiagram.form.name")).toBe("");             // a fresh form
+  expect(await drive.read("app.newDiagram.form.doorType")).toBe("Feature");
+  await drive.click("app.newDiagram.form.field");
+  await drive.type("Deeper");
+  await drive.key("Enter");
+  await drive.settleData();
+  await drive.settleMotion();
+  sent = await writes();
+  expect(sent.length).toBe(3);
+  expect(route(sent[2])).toBe("add-diagram");
+  expect(sent[2].body.door).toMatchObject({ label: "Deeper", type: "Feature", diagramId: diagram.id });
+  const deeper = sent[2].body.diagram.id;
+  expect(await drive.read("app.diagramId")).toBe(deeper);
+  expect(await crumbs()).toEqual(["Overview", "Signals", "Deeper"]);
+  expect((await drive.read("app.tree")).find((r) => r.id == deeper).depth).toBe(2);
+
+  expect(sent.every((r) => r.status == 200)).toBe(true);
+  expect(await drive.read("app.save.failed")).toBe(false);
+  // The map files are untouched.
+  expect(maps()).toEqual(before);
+};

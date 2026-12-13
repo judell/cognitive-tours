@@ -1,6 +1,6 @@
 // Proof 4: editing, as a person does it. A title, a description and a type edited in the card;
 // a waypoint made by double-clicking the diagram, then linked by dragging its grip onto another
-// box; that link deleted and the delete undone; a waypoint with links and tour stops deleted and
+// box, whose card then opens with its label field ready; that link deleted and the delete undone; a waypoint with links and tour stops deleted and
 // that undone. Each edit sends one request, to its own route, with what the server needs; the
 // screen follows at once; an undo puts the atlas back exactly as it was. Requests go to stubs
 // (stub/api/<route>), so the map files in maps/studio/ are left as they were.
@@ -26,7 +26,8 @@ const title = "app.card.body.content.title";
 export default async ({ drive, expect, page }) => {
   const before = maps();
   await drive.settleData();
-  const writes = async () => (await drive.requests()).filter((r) => r.method != "GET");
+  // Writes: every request that isn't a read, less the lines the viewer sends server.mjs's log (api/log).
+  const writes = async () => (await drive.requests()).filter((r) => r.method != "GET" && !r.path.endsWith("/declare/api/log"));
   const route = (r) => r.path.split("/declare/api/")[1];
   const lastWrite = async () => (await writes()).at(-1);
   const atlas = () => page.evaluate(() => JSON.parse(JSON.stringify(window.__declare.find("app").files)));
@@ -42,6 +43,8 @@ export default async ({ drive, expect, page }) => {
   }, id);
 
   // ── 1. A title edited in place: Return saves it, once, and the box and the card follow.
+  const boxWidth = (id) => page.evaluate((id) => window.__declare.find("app").canvas.nodeById(id).width, id);
+  expect(await boxWidth(PODCAST)).toBe(196);
   await drive.click(podcast);
   await drive.settleMotion();
   expect(await drive.read("app.cardId")).toBe(PODCAST);
@@ -56,6 +59,7 @@ export default async ({ drive, expect, page }) => {
   expect(sent[0].status).toBe(200);
   expect((await record(PODCAST)).label).toBe("Make a podcast");
   await expect.text(await onCanvas(PODCAST), "Make a podcast");
+  expect(await boxWidth(PODCAST)).toBeLessThan(196);
 
   // Escape takes an edit back, and an empty title is not saved: neither sends anything.
   await drive.selectAll(title);
@@ -98,7 +102,9 @@ export default async ({ drive, expect, page }) => {
   const made = sent[2].body;
   expect(made.id).toMatch(/^w-\d+-[a-z0-9]{1,6}$/);
   expect(made).toMatchObject({ label: "New waypoint", type: "Feature", diagramId: "d-map" });
-  expect(Math.abs(made.position.x - ((16 - view.panX) / view.zoom - 98))).toBeLessThan(1);
+  const initialWidth = await boxWidth(made.id);
+  expect(initialWidth).toBeLessThan(196);
+  expect(Math.abs(made.position.x + initialWidth / 2 - (16 - view.panX) / view.zoom)).toBeLessThan(1);
   expect(Math.abs(made.position.y - ((16 - view.panY) / view.zoom - 30))).toBeLessThan(1);
   expect(await record(made.id)).toMatchObject({ label: "New waypoint", position: made.position });
   // Its card is open with the title ready to type over.
@@ -108,6 +114,7 @@ export default async ({ drive, expect, page }) => {
   await drive.key("Enter");
   await drive.settleData();
   expect(await lastWrite()).toMatchObject({ body: { waypointId: made.id, label: "Grip test" } });
+  expect(await boxWidth(made.id)).toBeLessThan(initialWidth);
 
   // ── 4. A link made by dragging the new box's grip onto the nearest other box.
   const aim = await page.evaluate((id) => {
@@ -115,7 +122,12 @@ export default async ({ drive, expect, page }) => {
     const boxes = c.surface.childViews.filter((v) => v.nodeId && v.visible);
     const from = boxes.find((b) => b.nodeId == id);
     const mid = (b) => ({ x: b.x + b.width / 2, y: b.y + b.height / 2 });
-    const to = boxes.filter((b) => b != from).sort((p, q) =>
+    // The nearest box a person could drop on: one whose middle the open card doesn't cover.
+    const k = app.card, covered = (b) => {
+      const sx = c.x + c.panX + mid(b).x * c.zoom, sy = c.y + c.panY + mid(b).y * c.zoom;
+      return sx >= k.x && sx <= k.x + k.width && sy >= k.y && sy <= k.y + k.height;
+    };
+    const to = boxes.filter((b) => b != from && !covered(b)).sort((p, q) =>
       Math.hypot(mid(p).x - mid(from).x, mid(p).y - mid(from).y) - Math.hypot(mid(q).x - mid(from).x, mid(q).y - mid(from).y))[0];
     const grip = { x: from.x + from.width, y: from.y + from.height / 2 };
     return { target: to.nodeId, dx: (mid(to).x - grip.x) * c.zoom, dy: (mid(to).y - grip.y) * c.zoom };
@@ -132,11 +144,17 @@ export default async ({ drive, expect, page }) => {
   expect(["top", "right", "bottom", "left"]).toContain(link.targetHandle);
   expect(await page.evaluate((id) => window.__declare.find("app").canvas.surface.childViews.some((v) => v.edgeId == id && v.from && v.to), link.id)).toBe(true);
 
-  // ── 5. That link selected by its pill and deleted, then Undo (⌘Z) puts it back.
-  const withLink = await atlas();
-  await drive.click((await onCanvas(link.id)) + ".tag");
+  // The new link is selected, its card open in the waypoint card's place, the label field ready.
   await drive.settleMotion();
-  await drive.click('app.top."Delete link"');
+  expect(await drive.read("app.selected.edgeId")).toBe(link.id);
+  await expect.visible("app.linkCard");
+  await expect.hidden("app.card");
+  expect(await page.evaluate(() => { const a = window.__declare.find("app"); return a.focusedView === a.linkCard.label; })).toBe(true);
+
+  // ── 5. That link deleted from its card (the pill selects it; see links.mjs), then Undo (⌘Z)
+  //       puts it back.
+  const withLink = await atlas();
+  await drive.click('app.linkCard.header."Delete"');
   await drive.settleData();
   expect(route(await lastWrite())).toBe("delete-link");
   expect((await lastWrite()).body).toEqual({ edgeId: link.id });
@@ -225,7 +243,7 @@ export default async ({ drive, expect, page }) => {
   await drive.settleData();
   expect((await writes()).length).toBe(n);
   // On a tour the type is plain words again.
-  await drive.click("app.stack.tours");
+  await drive.click("app.tools.tours");
   await drive.settleMotion();
   await page.getByRole("menuitemradio").first().click();
   await drive.settleData();
