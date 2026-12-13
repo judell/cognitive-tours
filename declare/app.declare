@@ -1146,7 +1146,7 @@ App [ appName = "Cognitive Tours · Overview", theme = SanFrancisco,
             layout: SimpleLayout [ axis = { app.card.header.crowded ? "y" : "x" }, align = { app.card.header.crowded ? "start" : "center" },
                 spacing = { app.card.header.crowded ? 6 : 8 } ],
             // The type: a pop-up of every type where it can be changed, plain words elsewhere.
-            Text [ visible = { !app.retypable }, flexes = true, fontWeight = semibold, text = { app.cardShown?.type ?? "" } ],
+            Text [ visible = { !app.retypable }, flexes = true, fontSize = 13, textColor = { provided("theme").textMuted }, text = { app.cardShown?.type ?? "" } ],
             typePick: Quiet [ visible = { app.retypable }, label = { app.cardShown?.type ?? "" }, menu = { app.typeMenu },
                 accessibilityLabel = { "Type: " + (app.cardShown?.type ?? "") } ],
             acts: View [ flexes = true,
@@ -1156,45 +1156,24 @@ App [ appName = "Cognitive Tours · Overview", theme = SanFrancisco,
                 Spacer [ ],
                 del: Quiet [ label = "Delete", visible = { app.editable && !app.touring },
                     onClick() { const c = app.cardShown; if (c) app.deleteWaypoint(c.id) } ],
-                close: Quiet [ label = { app.touring ? "End tour" : "Close" }, onClick() { app.closeCard() } ]
+                close: Quiet [ ink = { provided("theme").textMuted }, label = { app.touring ? "End tour" : "Close" }, onClick() { app.closeCard() } ]
                 ]
             ],
         stepper: View [ visible = { app.touring }, width = 100%, layout: SimpleLayout [ axis = x, align = center, spacing = 8 ],
             // Prev and Next: arrows in the doors' style, each telling its neighbour's title; the
             // count between them ("Stop" said to a screen reader only). The arrow keys step too.
-            prev: Glyph [ shape = "left", size = 20, weight = 2.75, ink = { provided("theme").text },
+            prev: Glyph [ shape = "left", size = 17, weight = 2, ink = { provided("theme").textMuted },
                 accessibilityLabel = "Prev", tooltipLabel = { app.stopTitle(app.tour.stepIndex - 1) },
                 disabled = { app.tour.stepIndex == 0 }, press() { app.prevStop() } ],
-            count: Text [ flexes = true, textAlign = center, text = { app.tour.title },
+            count: Text [ flexes = true, fontSize = 13, textColor = { provided("theme").textMuted }, textAlign = center, text = { app.tour.title },
                 accessibilityLabel = { "Stop " + app.tour.title } ],
-            next: Glyph [ shape = "right", size = 20, weight = 2.75, ink = { provided("theme").text },
+            next: Glyph [ shape = "right", size = 17, weight = 2, ink = { provided("theme").textMuted },
                 accessibilityLabel = "Next", tooltipLabel = { app.stopTitle(app.tour.stepIndex + 1) },
                 disabled = { !app.tour.actionEnabled }, press() { app.nextStop() } ]
             ],
-        // The tour picked, where the map can be saved: its name and description, edited where
-        // they are shown (Return or leaving the name saves it, an empty name isn't saved; leaving
-        // the description saves it), and the waypoint shown added to it, at the end, or taken
-        // out of it.
-        tourPart: View [ exists = { app.tourEditable }, width = 100%, padding = [6, 0, 6, 0],
-            stroke = { [Stroke(1, provided("theme").line), null, Stroke(1, provided("theme").line), null] },
-            layout: SimpleLayout [ axis = y, spacing = 4 ],
-            tourName: TextInput [ width = 100%, fontWeight = semibold, fill = null, stroke = null,
-                accessibilityLabel = "Tour name", commitOn = "end",
-                value = { app.pickedTour?.name ?? "" },
-                commit(v: string) { app.renameTour(v.trim()) }
-                ],
-            // contentHeight counts only the padding here. Include the wrapped text.
-            tourAbout: TextInput [ width = 100%, multiline = true, wrap = true, padding = 10,
-                height = { Math.min(Math.max(this._native.textHeight + 20, 36), 120) },
-                accessibilityLabel = "Tour description", placeholder = "What this tour is about", commitOn = "end",
-                value = { app.pickedTour?.description ?? "" },
-                commit(v: string) { app.describeTour(v) }
-                ],
-            stops: View [ layout: SimpleLayout [ axis = x, spacing = 8, align = center ],
-                addStop: Quiet [ visible = { app.canAddStop }, label = "Add to tour", onClick() { app.addStop() } ],
-                removeStop: Quiet [ visible = { app.isStop }, label = "Remove from tour", onClick() { app.removeStop() } ]
-                ]
-            ],
+        tourTitle: Text [ visible = { app.touring }, width = 100%, fontSize = 13,
+            textColor = { provided("theme").textMuted }, text = { app.pickedTour?.name ?? "" },
+            tooltipLabel = { app.tourTip(app.pickedTour?.description ?? "") } ],
         body: View [ width = 100%, scrolls = y,
             height = { Math.min(content.height, app.height * (app.sideDock ? 0.65 : 0.26)) },
             // The words are edited where they are shown. The title is a field that looks like
@@ -1203,19 +1182,17 @@ App [ appName = "Cognitive Tours · Overview", theme = SanFrancisco,
             // in a field; leaving the field saves it.
 
             content: View [ width = 100%, layout: SimpleLayout [ axis = y, spacing = 8 ],
-                // Quiet words (Jon, Dec 13: "quieter text on the modals as well"): a 16 px
-                // semibold title, the description at 14 px in the muted colour, both flush left.
-                Text [ visible = { !app.editable }, width = 100%, fontWeight = semibold, fontSize = 16,
+                Text [ visible = { !app.editable }, width = 100%, fontWeight = medium, fontSize = 15,
                     text = { app.cardShown?.label ?? "" } ],
                 title: TextInput [ exists = { app.editable }, width = 100%, multiline = true, enterSubmits = true, wrap = true,
-                    fontWeight = semibold, fontSize = 16, fill = null, stroke = null, padding = [2, 0, 2, 0], accessibilityLabel = "Title",
+                    fontWeight = medium, fontSize = 15, fill = null, stroke = null, padding = [2, 0, 2, 0], accessibilityLabel = "Title",
                     commitOn = "end",
                     value = { app.cardShown?.label ?? "" },
                     commit(v: string) { const c = app.cardShown; if (c) app.retitle(c.id, v.trim()) },
                     onEnter() { }
                     ],
                 Markdown [ visible = { !app.editingText }, width = 100%, fontSize = 14, codeSize = 13,
-                    textColor = { provided("theme").textMuted },
+                    textColor = { provided("theme").text },
                     text = { app.cardShown?.description || "No description yet." } ],
                 words: TextInput [ exists = { app.editingText }, width = 100%, multiline = true, wrap = true,
                     height = { Math.min(Math.max(contentHeight, 96), 320) },
@@ -1245,6 +1222,28 @@ App [ appName = "Cognitive Tours · Overview", theme = SanFrancisco,
                     removeHere: Quiet [ visible = { app.appearsHere }, label = "Remove from this diagram",
                         onClick() { app.removeAppearance() } ]
                     ]
+                ]
+            ],
+        tourPart: View [ exists = { app.tourEditable }, width = 100%, padding = [6, 0, 0, 0],
+            stroke = { [Stroke(1, provided("theme").line), null, null, null] },
+            layout: SimpleLayout [ axis = y, spacing = 4 ],
+            tourName: TextInput [ visible = { !app.touring || app.editingTour }, width = 100%, fontSize = 13, fill = null, stroke = null,
+                accessibilityLabel = "Tour name", commitOn = "end",
+                value = { app.pickedTour?.name ?? "" },
+                commit(v: string) { app.renameTour(v.trim()) }
+                ],
+            // contentHeight counts only the padding here. Include the wrapped text.
+            tourAbout: TextInput [ visible = { !app.touring || app.editingTour }, fontSize = 13, width = 100%, multiline = true, wrap = true, padding = 10,
+                height = { Math.min(Math.max(this._native.textHeight + 20, 36), 120) },
+                accessibilityLabel = "Tour description", placeholder = "What this tour is about", commitOn = "end",
+                value = { app.pickedTour?.description ?? "" },
+                commit(v: string) { app.describeTour(v) }
+                ],
+            stops: View [ layout: SimpleLayout [ axis = x, spacing = 8, align = center ],
+                Quiet [ visible = { app.touring }, label = { app.editingTour ? "Done" : "Edit tour" },
+                    ink = { provided("theme").textMuted }, onClick() { app.editingTour = !app.editingTour } ],
+                addStop: Quiet [ visible = { app.canAddStop }, label = "Add to tour", onClick() { app.addStop() } ],
+                removeStop: Quiet [ ink = { provided("theme").textMuted }, visible = { app.isStop }, label = "Remove from tour", onClick() { app.removeStop() } ]
                 ]
             ]
         ],
@@ -1885,6 +1884,21 @@ App [ appName = "Cognitive Tours · Overview", theme = SanFrancisco,
     // its own or appearing, is shown there; any other takes the viewer to its home diagram.
 
     touring: boolean = false,
+    editingTour: boolean = false,
+    // The tooltip sizes itself to explicit lines.
+    tourTip(description: string) -> string {
+        return description.split("\n").map((paragraph) => {
+            let line = "", result = ""
+            for (const word of paragraph.split(" ")) {
+                if (line != "" && line.length + 1 + word.length > 44) {
+                    result += line + "\n"
+                    line = ""
+                    }
+                line += (line == "" ? "" : " ") + word
+                }
+            return result + line
+            }).join("\n")
+        },
     // The tour picked from the Tours menu; until one is, the machine holds the map's first tour
     // (nothing shows it until a tour starts).
     tourId: string = "",
@@ -1982,7 +1996,7 @@ App [ appName = "Cognitive Tours · Overview", theme = SanFrancisco,
     stopRecord: Waypoint? = { (app.shown.value?.waypoints ?? []).find((w) => w.id == app.tour.stepId) ?? null },
     // The machine's steps follow the tour picked, after this settle, so it starts over then.
     startTour(id: string) {
-        tourId = id; touring = true; cardId = ""; editingText = false
+        tourId = id; touring = true; editingTour = false; cardId = ""; editingText = false
         afterSettle(() => { app.canvas.fitToContent(32); app.tour.restart() })
         },
     nextStop() { tour.advance() },
