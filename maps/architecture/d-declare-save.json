@@ -1,0 +1,20 @@
+{
+"diagram": {"id":"d-declare-save","name":"Saving an edit (Declare)","createdAt":"2026-12-13T07:08:56.240Z"},
+"waypoints": [
+{"id":"w-1797150000031-dsdrag","label":"Drag a box","type":"Operation","position":{"x":-440,"y":-120},"diagramId":"d-declare-save","opensDiagramId":null,"description":"**In:** pointer moves. **Out:** one `onDragEnd` when the drag finishes; a cancelled drag sends nothing.\n\n**Run by:** the toolkit's node in the browser."},
+{"id":"w-1797150000032-dspost","label":"POST api/move","type":"Operation","position":{"x":-140,"y":-120},"diagramId":"d-declare-save","opensDiagramId":null,"description":"**In:** `{ diagramId, waypointId, x, y }`. **Out:** one request; the loaded map changes at once, so the screen follows.\n\n**Run by:** the viewer's writer, one request at a time, in order."},
+{"id":"w-1797150000033-dswrite","label":"Check and rewrite the file","type":"Operation","position":{"x":160,"y":-120},"diagramId":"d-declare-save","opensDiagramId":null,"description":"**In:** the request. **Out:** the diagram's file rewritten byte-compatibly, or a refusal that changes nothing.\n\n**Run by:** `server.mjs`."},
+{"id":"w-1797150000034-dsjournal","label":"Write a journal line","type":"Operation","position":{"x":160,"y":120},"diagramId":"d-declare-save","opensDiagramId":null,"description":"**In:** the edit. **Out:** one line in `maps/<name>/.journal.jsonl`, git-ignored: when, which diagram, what kind of edit, which record.\n\n**Run by:** `server.mjs`."},
+{"id":"w-1797150000035-dsreread","label":"Other viewers re-read","type":"Operation","position":{"x":-139.5530028373266,"y":39.78361443883985},"diagramId":"d-declare-save","opensDiagramId":null,"description":"**In:** the map folder's change stamp, asked every 2 seconds. **Out:** the files re-read in place; the open card, tour and undo list stay.\n\n**Run by:** any open viewer that didn't make the edit (an agent's, for instance)."},
+{"id":"w-1797150000036-dscommit","label":"Commit the map","type":"Operation","position":{"x":-440,"y":120},"diagramId":"d-declare-save","opensDiagramId":null,"description":"**In:** the uncommitted map diff and the journal. **Out:** a few commits that mean something, agreed with you first.\n\n**Run by:** the commit-map skill, when you say \"commit my map\"."}
+],
+"appearances": [],
+"edges": [
+{"id":"e-1797150000067-ds1","source":"w-1797150000031-dsdrag","target":"w-1797150000032-dspost","sourceHandle":"right","targetHandle":"left","label":"feeds","startMarker":"none","endMarker":"arrow","lineStyle":"solid"},
+{"id":"e-1797150000068-ds2","source":"w-1797150000032-dspost","target":"w-1797150000033-dswrite","sourceHandle":"right","targetHandle":"left","label":"feeds","startMarker":"none","endMarker":"arrow","lineStyle":"solid"},
+{"id":"e-1797150000069-ds3","source":"w-1797150000033-dswrite","target":"w-1797150000034-dsjournal","sourceHandle":"bottom","targetHandle":"top","label":"feeds","startMarker":"none","endMarker":"arrow","lineStyle":"solid"},
+{"id":"e-1797150000070-ds4","source":"w-1797150000034-dsjournal","target":"w-1797150000035-dsreread","sourceHandle":"left","targetHandle":"right","label":"feeds","startMarker":"none","endMarker":"arrow","lineStyle":"dotted"},
+{"id":"e-1797150000071-ds5","source":"w-1797150000034-dsjournal","target":"w-1797150000036-dscommit","sourceHandle":"left","targetHandle":"right","label":"read by","startMarker":"none","endMarker":"arrow","lineStyle":"solid"}
+],
+"tours": []
+}

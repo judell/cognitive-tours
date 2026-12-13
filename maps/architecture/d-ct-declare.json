@@ -1,0 +1,24 @@
+{
+"diagram": {"id":"d-ct-declare","name":"Cognitive Tours on Declare","createdAt":"2026-12-13T07:08:56.226Z"},
+"waypoints": [
+{"id":"w-1797150000005-dsave","label":"Saving an edit (Declare)","type":"Operation","position":{"x":-307.8673155737705,"y":6.5173786254728725},"diagramId":"d-ct-declare","opensDiagramId":"d-declare-save","description":"**In:** a change on the canvas. **Out:** the map file rewritten and one journal line.\n\n**Run by:** the viewer, then `server.mjs`. Opens the steps."},
+{"id":"w-1797150000006-dpages","label":"Publishing (Declare)","type":"Feature","position":{"x":186.1436396595208,"y":-168.26662988650693},"diagramId":"d-ct-declare","opensDiagramId":"d-declare-pub","description":"The same viewer on GitHub Pages, view-only, reading any map from its home repo: `?repo=<owner>/<name>&map=<folder>`. Opens how it gets there."},
+{"id":"w-1797150000026-dcanvas","label":"Draw and edit the map","type":"Feature","position":{"x":-420,"y":-200},"diagramId":"d-ct-declare","opensDiagramId":null,"description":"`declare/app.declare` with the flow toolkit inside it: the diagram shown, the breadcrumb, the card and a tour's steps are derived from the loaded files, so no handler keeps them in step. Edits titles, descriptions, types, links, doors and appearances."},
+{"id":"w-1797150000027-dtours","label":"Read and write tours","type":"Feature","position":{"x":-100,"y":-200},"diagramId":"d-ct-declare","opensDiagramId":null,"description":"The toolkit's step machine over the stops, across diagrams; a Tours menu that makes, renames and deletes tours; Add to tour on the card."},
+{"id":"w-1797150000028-dadrserver","label":"A small server that only writes","type":"ADR","position":{"x":-47.44703656998738,"y":117.5204523959647},"diagramId":"d-ct-declare","opensDiagramId":null,"description":"`server.mjs`, about 370 lines of plain Node and no dependencies: one POST route per kind of edit, each rewriting the file in the same byte format and writing one journal line. Local only; Pages stays view-only."},
+{"id":"w-1797150000029-driskurl","label":"The engine loads from an unpinned URL","type":"Risk","position":{"x":-420,"y":320},"diagramId":"d-ct-declare","opensDiagramId":null,"description":"`declare-boot.js` comes from David's site with no version in the URL. On Dec 12, 0.8.0 replaced 0.7 under the same address overnight, while the tests still ran 0.7.2; two behaviours differed."},
+{"id":"w-1797150000030-driskyoung","label":"A young language and toolkit","type":"Risk","position":{"x":-100,"y":320},"diagramId":"d-ct-declare","opensDiagramId":null,"description":"Declare is new and in no model's training data; an agent must read its docs before writing it. The flow toolkit is days old and lives pasted into the viewer."}
+],
+"appearances": [
+{"waypointId":"w-1797150000010-adr4","diagramId":"d-ct-declare","position":{"x":240,"y":80}}
+],
+"edges": [
+{"id":"e-1797150000062-d3","source":"w-1797150000026-dcanvas","target":"w-1797150000005-dsave","sourceHandle":"bottom","targetHandle":"top","label":"performs","startMarker":"none","endMarker":"arrow","lineStyle":"solid"},
+{"id":"e-1797150000063-d4","source":"w-1797150000027-dtours","target":"w-1797150000026-dcanvas","sourceHandle":"left","targetHandle":"right","label":"drawn on","startMarker":"none","endMarker":"arrow","lineStyle":"solid"},
+{"id":"e-1797150000064-d5","source":"w-1797150000028-dadrserver","target":"w-1797150000005-dsave","sourceHandle":"left","targetHandle":"right","label":"leads to","startMarker":"none","endMarker":"arrow","lineStyle":"solid"},
+{"id":"e-1797150000065-d6","source":"w-1797150000029-driskurl","target":"w-1797150000026-dcanvas","sourceHandle":"top","targetHandle":"bottom","label":"threatens","startMarker":"none","endMarker":"arrow","lineStyle":"dashed"}
+],
+"tours": [
+{"id":"t-1797150000075-declare","name":"How it works on Declare","description":"The same path on Declare: the canvas, one saved edit to a commit, publishing with no build, and what to watch.","createdAt":"2026-12-13T07:08:56.430Z","updatedAt":"2026-12-13T07:08:56.431Z","diagramId":"d-ct-declare","stops":[{"waypointId":"w-1797150000026-dcanvas"},{"waypointId":"w-1797150000027-dtours"},{"waypointId":"w-1797150000028-dadrserver"},{"waypointId":"w-1797150000005-dsave"},{"waypointId":"w-1797150000031-dsdrag"},{"waypointId":"w-1797150000032-dspost"},{"waypointId":"w-1797150000033-dswrite"},{"waypointId":"w-1797150000034-dsjournal"},{"waypointId":"w-1797150000035-dsreread"},{"waypointId":"w-1797150000036-dscommit"},{"waypointId":"w-1797150000006-dpages"},{"waypointId":"w-1797150000037-dppush"},{"waypointId":"w-1797150000038-dpserve"},{"waypointId":"w-1797150000039-dpread"},{"waypointId":"w-1797150000029-driskurl"},{"waypointId":"w-1797150000030-driskyoung"}]}
+]
+}

@@ -1,0 +1,18 @@
+{
+"diagram": {"id":"d-react-save","name":"Saving an edit (React)","createdAt":"2026-12-13T07:08:56.231Z"},
+"waypoints": [
+{"id":"w-1797150000017-rsdrag","label":"Drag a box","type":"Operation","position":{"x":-337.7596669823232,"y":-220.50112452651513},"diagramId":"d-react-save","opensDiagramId":null,"description":"**In:** pointer moves. **Out:** React Flow's `onNodesChange`, fired on every frame of the drag.\n\n**Run by:** React Flow in the browser."},
+{"id":"w-1797150000018-rsdebounce","label":"Debounce per node","type":"Operation","position":{"x":-187.8655303030303,"y":-72.64092092803031},"diagramId":"d-react-save","opensDiagramId":null,"description":"**In:** a stream of position changes. **Out:** one save per node once the changes stop.\n\n**Run by:** a per-node timer map in `CognitiveToursApp.tsx`."},
+{"id":"w-1797150000019-rsput","label":"PUT /api/waypoints/:id","type":"Operation","position":{"x":130.43738162878788,"y":-200.26663115530303},"diagramId":"d-react-save","opensDiagramId":null,"description":"**In:** the waypoint's new position. **Out:** an HTTP request to the Next server.\n\n**Run by:** the browser."},
+{"id":"w-1797150000020-rsroute","label":"Check the map’s rules","type":"Operation","position":{"x":109.9712555239899,"y":75.72674005681819},"diagramId":"d-react-save","opensDiagramId":null,"description":"**In:** the request. **Out:** a changed record, or a refusal.\n\n**Run by:** a route handler in `app/api/` (517 lines in all), with the shared rules in `db-mappers.ts`."},
+{"id":"w-1797150000021-rswrite","label":"Queue and write the file","type":"Operation","position":{"x":-241.56506470959596,"y":101.82271938131314},"diagramId":"d-react-save","opensDiagramId":null,"description":"**In:** the changed map. **Out:** the diagram's file rewritten, one record per line, sorted (`map-files.ts`).\n\n**Run by:** `map-store.ts`, which reads the folder on every request and queues writes."}
+],
+"appearances": [],
+"edges": [
+{"id":"e-1797150000053-rs1","source":"w-1797150000017-rsdrag","target":"w-1797150000018-rsdebounce","sourceHandle":"right","targetHandle":"left","label":"feeds","startMarker":"none","endMarker":"arrow","lineStyle":"solid"},
+{"id":"e-1797150000054-rs2","source":"w-1797150000018-rsdebounce","target":"w-1797150000019-rsput","sourceHandle":"right","targetHandle":"left","label":"feeds","startMarker":"none","endMarker":"arrow","lineStyle":"solid"},
+{"id":"e-1797150000055-rs3","source":"w-1797150000019-rsput","target":"w-1797150000020-rsroute","sourceHandle":"bottom","targetHandle":"top","label":"feeds","startMarker":"none","endMarker":"arrow","lineStyle":"solid"},
+{"id":"e-1797150000056-rs4","source":"w-1797150000020-rsroute","target":"w-1797150000021-rswrite","sourceHandle":"left","targetHandle":"right","label":"feeds","startMarker":"none","endMarker":"arrow","lineStyle":"solid"}
+],
+"tours": []
+}

@@ -1,0 +1,20 @@
+{
+"diagram": {"id":"d-map","name":"Overview","createdAt":"2026-12-13T04:43:00.866Z"},
+"waypoints": [
+{"id":"w-1797150000001-react","label":"Cognitive Tours on React","type":"Product","position":{"x":-347.89599553941764,"y":-111.9077105835077},"diagramId":"d-map","opensDiagramId":"d-ct-react","description":"The app as it stood on Dec 11: Next.js 16 serving React 19 and React Flow, an API of route handlers over the map's JSON files, and a second build of the same app for the view-only site on Pages.\n\nAbout 7,400 lines of app code and a 501 MB `node_modules`."},
+{"id":"w-1797150000002-declare","label":"Cognitive Tours on Declare","type":"Product","position":{"x":58.451273186116936,"y":-86.72913158091224},"diagramId":"d-map","opensDiagramId":"d-ct-declare","description":"The app now: one page that loads the Declare engine from a URL and runs `declare/app.declare`, a dependency-free `server.mjs` that only writes, and GitHub Pages serving the same page view-only, reading a map from its home repo.\n\nNo build, no `npm install`, no framework server."},
+{"id":"w-1797150000007-goaldebt","label":"Repair cognitive debt","type":"Goal","position":{"x":-69.2827026822124,"y":-234.77757096040946},"diagramId":"d-map","opensDiagramId":null,"description":"Understanding can't be outsourced. Making a map and touring it yourself is how you come to understand software, yours or someone else's."},
+{"id":"w-1797150000008-goalparts","label":"The fewest moving parts","type":"Goal","position":{"x":-397.72357734744946,"y":44.33278874812149},"diagramId":"d-map","opensDiagramId":null,"description":"Issue #1. Every part the map doesn't need is a part to install, upgrade, explain and debug. Strip until only what the map needs is left; bring things back on demand."},
+{"id":"w-1797150000010-adr4","label":"Replace React with Declare (issue #4)","type":"ADR","position":{"x":-170.47820798499927,"y":198.6734428129322},"diagramId":"d-map","opensDiagramId":null,"description":"Decided once the Declare viewer passed the editing test: it reads the same files, edits them through a small server, and runs on Pages with no build.\n\nMeasured on the same map: a sixth of React's event listeners (117 against 689), under a third of its main-thread work opening a door (27 ms against 89), and a deepest call stack of 30 frames against 168."},
+{"id":"w-1797150000011-riskwin","label":"Where Declare doesn’t win","type":"Risk","position":{"x":131.76287965270373,"y":237.2688383318676},"diagramId":"d-map","opensDiagramId":null,"description":"Time to first map is a tie; Declare holds more memory at load (8.3 MB against 6.7); it runs three layout passes per drag frame where React runs one; the download is a modest win."}
+],
+"appearances": [],
+"edges": [
+{"id":"e-1797150000043-o4","source":"w-1797150000001-react","target":"w-1797150000002-declare","sourceHandle":"right","targetHandle":"left","label":"alternative to","startMarker":"bar","endMarker":"bar","lineStyle":"solid"},
+{"id":"e-1797150000044-o5","source":"w-1797150000008-goalparts","target":"w-1797150000010-adr4","sourceHandle":"bottom","targetHandle":"top","label":"motivates","startMarker":"none","endMarker":"arrow","lineStyle":"solid"},
+{"id":"e-1797150000045-o6","source":"w-1797150000010-adr4","target":"w-1797150000002-declare","sourceHandle":"right","targetHandle":"left","label":"leads to","startMarker":"none","endMarker":"arrow","lineStyle":"solid"},
+{"id":"e-1797150000046-o7","source":"w-1797150000011-riskwin","target":"w-1797150000010-adr4","sourceHandle":"left","targetHandle":"right","label":"threatens","startMarker":"none","endMarker":"arrow","lineStyle":"dashed"},
+{"id":"e-1797150000060-d1","source":"w-1797150000010-adr4","target":"w-1797150000026-dcanvas","sourceHandle":"left","targetHandle":"right","label":"leads to","startMarker":"none","endMarker":"arrow","lineStyle":"solid"}
+],
+"tours": []
+}
