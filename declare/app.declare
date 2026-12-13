@@ -1183,8 +1183,9 @@ App [ appName = "Cognitive Tours · Overview", theme = SanFrancisco,
                 value = { app.pickedTour?.name ?? "" },
                 commit(v: string) { app.renameTour(v.trim()) }
                 ],
-            tourAbout: TextInput [ width = 100%, multiline = true, wrap = true,
-                height = { Math.min(Math.max(contentHeight, 36), 120) },
+            // contentHeight counts only the padding here. Include the wrapped text.
+            tourAbout: TextInput [ width = 100%, multiline = true, wrap = true, padding = 10,
+                height = { Math.min(Math.max(this._native.textHeight + 20, 36), 120) },
                 accessibilityLabel = "Tour description", placeholder = "What this tour is about", commitOn = "end",
                 value = { app.pickedTour?.description ?? "" },
                 commit(v: string) { app.describeTour(v) }
