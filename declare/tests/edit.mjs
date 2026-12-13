@@ -151,7 +151,25 @@ export default async ({ drive, expect, page }) => {
   await expect.hidden("app.card");
   expect(await page.evaluate(() => { const a = window.__declare.find("app"); return a.focusedView === a.linkCard.label; })).toBe(true);
 
-  // ── 5. That link deleted from its card (the pill selects it; see links.mjs), then Undo (⌘Z)
+  // An unlabelled link has no pill. Clicking its curve reopens the editor and both grips.
+  await drive.key("Escape");
+  await drive.settleMotion();
+  await expect.hidden("app.linkCard");
+  const path = await onCanvas(link.id);
+  await expect.hidden(path + ".tag");
+  const point = await page.evaluate((id) => {
+    const c = window.__declare.find("app").canvas;
+    const e = c.edgeById(id), p = e.at(0.5);
+    return [c.x + c.panX + (e.x + p.x) * c.zoom, c.y + c.panY + (e.y + p.y) * c.zoom];
+  }, link.id);
+  await page.mouse.click(...point);
+  await drive.settleMotion();
+  expect(await drive.read("app.selected.edgeId")).toBe(link.id);
+  await expect.visible("app.linkCard");
+  await expect.visible(path + ".startGrip");
+  await expect.visible(path + ".endGrip");
+
+  // ── 5. That link deleted from its card, then Undo (⌘Z)
   //       puts it back.
   const withLink = await atlas();
   await drive.click('app.linkCard.header."Delete"');

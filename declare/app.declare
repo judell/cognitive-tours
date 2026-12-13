@@ -1027,6 +1027,19 @@ class MapLink extends FlowEdge [
     fromPort = { sourceChoice || :sourceHandle },
     toPort = { targetChoice || :targetHandle },
     pressLabel() { app.selectLink(this) },
+    // Measure against short chords of the drawn cubic, including gaps in dashed lines.
+    distanceTo(px: number, py: number) -> number {
+        const steps = Math.max(12, Math.ceil(Math.sqrt(reach * app.canvas.zoom) * 2))
+        let p = at(0), best = Infinity
+        for (let i = 1; i <= steps; i++) {
+            const q = at(i / steps)
+            const dx = q.x - p.x, dy = q.y - p.y
+            const t = Math.max(0, Math.min(1, ((px - p.x) * dx + (py - p.y) * dy) / (dx * dx + dy * dy || 1)))
+            best = Math.min(best, Math.hypot(px - p.x - t * dx, py - p.y - t * dy))
+            p = q
+            }
+        return best
+        },
     startGrip: LinkHandle [ edge = { classroot }, sourceEnd = true ],
     endGrip: LinkHandle [ edge = { classroot } ],
     visible = { from != null && to != null },
@@ -1059,7 +1072,7 @@ class MapLink extends FlowEdge [
     ]
 
 App [ appName = "Cognitive Tours · Overview", theme = SanFrancisco,
-    // The link selected by its pill: its card takes the waypoint card's place. `linkId` is the
+    // The link selected by its curve or label takes the waypoint card's place. `linkId` is the
     // last link selected, kept when the card closes, so a label field still open as it closes
     // saves to its own link.
     selected: MapLink? = null,
@@ -1233,7 +1246,7 @@ App [ appName = "Cognitive Tours · Overview", theme = SanFrancisco,
                 ]
             ]
         ],
-    // The link card, in the waypoint card's place, for the link selected by its pill. Where the
+    // The link card, in the waypoint card's place, for the selected link. Where the
     // map can be saved: its label (Return or leaving the field saves it; empty takes the label
     // off), the symbol at each end, the line, and Delete; each change is one set-link. View-only
     // it shows the label and nothing to edit.
@@ -1974,8 +1987,26 @@ App [ appName = "Cognitive Tours · Overview", theme = SanFrancisco,
         onDragEnd(e: DragEndEvent) { if (!e.canceled) app.viewMoved() },
         onWheel(e: WheelEvent) { super.onWheel(e); app.viewMoved() },
         onPinch(e: PinchEvent) { super.onPinch(e); app.viewMoved() },
-        onClick() { app.closeCard(); app.selected = null },
-        onDoubleClick(e: PointerEvent) { if (app.editable) app.addWaypoint((e.x - this.panX) / this.zoom, (e.y - this.panY) / this.zoom) },
+        // Hit-test only background clicks so nodes, labels, grips and drag-to-pan keep priority.
+        curveAt(e: PointerEvent) -> MapLink? {
+            const px = (e.x - this.panX) / this.zoom, py = (e.y - this.panY) / this.zoom
+            let nearest: MapLink | null = null, gap = 7 / this.zoom
+            for (const v of surface.childViews) {
+                const link = v as MapLink
+                if (!link.edgeId || !link.visible) continue
+                const lx = px - link.x, ly = py - link.y
+                if (lx < -gap || ly < -gap || lx > link.width + gap || ly > link.height + gap) continue
+                const distance = link.distanceTo(lx, ly)
+                if (distance <= gap) { nearest = link; gap = distance }
+                }
+            return nearest
+            },
+        onClick(e: PointerEvent) {
+            const link = curveAt(e)
+            if (link) link.pressLabel()
+            else { app.closeCard(); app.selected = null }
+            },
+        onDoubleClick(e: PointerEvent) { if (app.editable && !curveAt(e)) app.addWaypoint((e.x - this.panX) / this.zoom, (e.y - this.panY) / this.zoom) },
         nodeById(id: string) -> FlowNode? {
             return (surface.childViews as FlowNode[]).find(n => n.nodeId == id) ?? null
             },
@@ -1983,8 +2014,7 @@ App [ appName = "Cognitive Tours · Overview", theme = SanFrancisco,
             return ((surface.childViews as View[]).find((v) => (v as MapLink).edgeId == id) as MapLink | undefined) ?? null
             },
         WaypointBox [ datapath = :waypoints[], identityKey = :key ],
-        // A link with no words still has a pill to press, so any link can be selected.
-        MapLink [ datapath = :edges[], edgeId = :id, label = { (:label ?? "") || "·" },
+        MapLink [ datapath = :edges[], edgeId = :id, label = { :label ?? "" },
             from = { app.canvas.nodeById(:source) }, to = { app.canvas.nodeById(:target) } ]
         ],
     // A map that can't be read (a misspelled repo or map, a missing diagram) says so.
