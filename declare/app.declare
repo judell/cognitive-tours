@@ -1202,32 +1202,76 @@ App [ appName = "Cognitive Tours · Overview", theme = SanFrancisco,
         cardId = ""; editingText = false
         },
     cardShown: Waypoint? = { app.cardRecord ?? (app.touring ? app.stopRecord : null) },
-    // The card takes the corner that covers the least of the diagram: boxes and link labels.
-    // It chooses when it opens, when the diagram changes or is refitted, and when the window
-    // resizes; otherwise it stays where it is, and the diagram never moves to make room.
+    // The waypoint's card sits as close to its waypoint as it can while covering as little of
+    // the diagram as it can, tour or not; it needn't be in a corner (Jon, Dec 13). It never
+    // covers its own waypoint or the toolbar unless nothing else fits. On a tour (not paused on
+    // another waypoint) what isn't on the tour counts for little: the stops and the links
+    // between two stops count in full. A link's card, and any card in a window too narrow to
+    // dock beside the map, takes the corner that covers the least.
+    // It chooses when it opens, at each tour stop, when the diagram changes, is refitted or is
+    // moved, and when the window resizes; the diagram never moves to make room.
 
-    cardCorner: number = 0,             // 0 bottom right, 1 bottom left, 2 top right, 3 top left
+    panelX: number = 12,
+    panelY: number = 12,
     placeCard() {
         if (!cardShown && selected == null) return
         const panel: View = selected != null ? linkCard : card
         panel.raise()
-        const z = canvas.zoom, gap = 12
+        const z = canvas.zoom, gap = 12, pw = panel.width, ph = panel.height
+        const onTour = touring && !previewing
+        const stops = onTour ? tour.steps.map((s) => s.id) : []
+        const targetId = selected == null ? (cardShown?.id ?? "") : ""
+        const weightOf = (v: View) => {
+            if (v instanceof WaypointBox) {
+                const id = (v as WaypointBox).nodeId
+                return id == targetId ? -1 : !onTour || stops.includes(id) ? 1 : 0.1
+                }
+            if (v instanceof FlowEdge) {
+                const e = v as FlowEdge
+                return !onTour || (stops.includes(e.from?.nodeId ?? "") && stops.includes(e.to?.nodeId ?? "")) ? 1 : 0.1
+                }
+            return 1
+            }
         const boxes = canvas.surface.childViews.filter((v) => v.visible).map((v) => {
             const tag = (v as FlowEdge).tag
             const x = canvas.x + canvas.panX + v.x * z, y = canvas.y + canvas.panY + v.y * z
             return ({ l: x + Math.min(0, tag?.x ?? 0) * z, t: y + Math.min(0, tag?.y ?? 0) * z,
                 r: x + Math.max(v.width, (tag?.x ?? 0) + (tag?.width ?? 0)) * z,
-                b: y + Math.max(v.height, (tag?.y ?? 0) + (tag?.height ?? 0)) * z })
+                b: y + Math.max(v.height, (tag?.y ?? 0) + (tag?.height ?? 0)) * z, w: weightOf(v) })
             })
-        // The toolbar must stay reachable: a corner over it is taken only if every corner is.
+        const target = boxes.find((x) => x.w < 0) ?? null
+        // Where the card may go: the canvas, inside a margin.
+        const minX = gap, maxX = Math.max(gap, width - pw - gap)
+        const minY = canvas.y + gap, maxY = Math.max(canvas.y + gap, height - ph - gap)
+        const clampX = (x: number) => Math.min(maxX, Math.max(minX, x))
+        const clampY = (y: number) => Math.min(maxY, Math.max(minY, y))
+        const spots: Pt[] = [({ x: maxX, y: maxY }), ({ x: minX, y: maxY }), ({ x: maxX, y: minY }), ({ x: minX, y: minY })]
+        if (target != null && sideDock) {
+            // Beside the waypoint on each side, slid along that side in a few steps.
+            for (let i = 0; i <= 6; i++) {
+                // f = 0 lines the card's top (or left) up with the waypoint's; 1, its bottom (right).
+                const f = i / 6
+                const ys = target.t + (target.b - target.t - ph) * f
+                const xs = target.l + (target.r - target.l - pw) * f
+                spots.push(({ x: target.r + gap, y: ys }), ({ x: target.l - gap - pw, y: ys }),
+                    ({ x: xs, y: target.b + gap }), ({ x: xs, y: target.t - gap - ph }))
+                }
+            }
+        // The toolbar must stay reachable, and the card's own waypoint seen: each costs more than
+        // any amount of diagram covered. Then the diagram covered, then the distance.
         const sl = tools.x, st = tools.y, sr = tools.x + tools.width, sb = tools.y + tools.height
         let least = Infinity
-        for (const corner of [0, 1, 2, 3]) {
-            const l = corner % 2 == 0 ? width - panel.width - 2 * gap : 0, t = corner < 2 ? height - panel.height - 2 * gap : canvas.y
-            const r = l + panel.width + 2 * gap, b = t + panel.height + 2 * gap
+        for (const s of spots) {
+            const l = clampX(s.x), t = clampY(s.y), r = l + pw, b = t + ph
             const onStack = Math.min(r, sr) > Math.max(l, sl) && Math.min(b, sb) > Math.max(t, st)
-            const cover = (onStack ? 1e12 : 0) + boxes.reduce((n, x) => n + Math.max(0, Math.min(r, x.r) - Math.max(l, x.l)) * Math.max(0, Math.min(b, x.b) - Math.max(t, x.t)), 0)
-            if (cover < least) { least = cover; cardCorner = corner }
+            const cover = boxes.reduce((n, x) => {
+                const a = Math.max(0, Math.min(r + 4, x.r) - Math.max(l - 4, x.l)) * Math.max(0, Math.min(b + 4, x.b) - Math.max(t - 4, x.t))
+                return n + (x.w < 0 ? (a > 0 ? 1e9 : 0) : x.w * a)
+                }, 0)
+            const far = target == null ? 0
+                : Math.max(0, target.l - r, l - target.r) + Math.max(0, target.t - b, t - target.b)
+            const cost = (onStack ? 1e12 : 0) + cover + 40 * far
+            if (cost < least) { least = cost; panelX = l; panelY = t }
             }
         },
     keyBindings = { [...(cardShown || selected ? [({ key: "Escape", command: "escape" })] : []),
@@ -1235,10 +1279,11 @@ App [ appName = "Cognitive Tours · Overview", theme = SanFrancisco,
         ...(selected && editable ? [({ key: "Delete", command: "deleteSelected" }), ({ key: "Backspace", command: "deleteSelected" })] : []),
         ...(editable ? [({ key: "Ctrl+Z", command: "undo", label: "Undo delete", enabled: undoStack.length > 0 })] : [])] },
     card: Card [ visible = { app.cardShown != null && app.selected == null }, padding = 12,
-        x = { app.cardCorner % 2 == 0 ? app.width - this.width - 12 : 12 },
-        y = { app.cardCorner < 2 ? app.height - this.height - 12 : app.canvas.y + 12 },
+        x = { app.panelX }, y = { app.panelY },
         width = { app.sideDock ? Math.min(380, app.width * 0.34) : app.width - 24 },
-        trackChanges = ["visible"],
+        // It sits by its waypoint, so it is placed again whenever it shows another one.
+        shownId: string = { app.cardShown?.id ?? "" },
+        trackChanges = ["visible", "shownId"],
         onChange() { afterSettle(() => app.placeCard()) },
         // The type, then Delete and Close at the right. On a card too narrow for the type's
         // name beside them (a long type, a window just wide enough to dock the card at the
@@ -1263,17 +1308,10 @@ App [ appName = "Cognitive Tours · Overview", theme = SanFrancisco,
                     onClick() { app.closeCard() } ]
                 ]
             ],
+        // Where the tour is: "2 of 16", said "Stop 2 of 16". Prev and Next are in the toolbar.
         stepper: View [ visible = { app.touring && !app.previewing }, width = 100%, layout: SimpleLayout [ axis = x, align = center, spacing = 8 ],
-            // Prev and Next: arrows in the doors' style, each telling its neighbour's title; the
-            // count between them ("Stop" said to a screen reader only). The arrow keys step too.
-            prev: Glyph [ shape = "left", size = 17, weight = 2, ink = { provided("theme").textMuted },
-                accessibilityLabel = "Prev", tooltipLabel = { app.stopTitle(app.tour.stepIndex - 1) },
-                disabled = { app.tour.stepIndex == 0 }, press() { app.prevStop() } ],
             count: Text [ flexes = true, fontSize = 13, textColor = { provided("theme").textMuted }, textAlign = center, text = { app.tour.title },
-                accessibilityLabel = { "Stop " + app.tour.title } ],
-            next: Glyph [ shape = "right", size = 17, weight = 2, ink = { provided("theme").textMuted },
-                accessibilityLabel = "Next", tooltipLabel = { app.stopTitle(app.tour.stepIndex + 1) },
-                disabled = { !app.tour.actionEnabled }, press() { app.nextStop() } ]
+                accessibilityLabel = { "Stop " + app.tour.title } ]
             ],
         tourTitle: Text [ visible = { app.touring }, width = 100%, fontSize = 13,
             textColor = { provided("theme").textMuted }, text = { (app.pickedTour?.name ?? "") + (app.previewing ? " · Paused at " + app.tour.title : "") },
@@ -1370,8 +1408,7 @@ App [ appName = "Cognitive Tours · Overview", theme = SanFrancisco,
         picked(id: string) { app.setLinkStyle(this.atStart ? "startMarker" : "endMarker", id) }
         ],
     linkCard: Card [ visible = { app.selected != null }, padding = 12,
-        x = { app.cardCorner % 2 == 0 ? app.width - this.width - 12 : 12 },
-        y = { app.cardCorner < 2 ? app.height - this.height - 12 : app.canvas.y + 12 },
+        x = { app.panelX }, y = { app.panelY },
         width = { app.sideDock ? Math.min(380, app.width * 0.34) : app.width - 24 },
         trackChanges = ["visible"],
         onChange() { afterSettle(() => app.placeCard()) },
@@ -1544,6 +1581,7 @@ App [ appName = "Cognitive Tours · Overview", theme = SanFrancisco,
         },
     viewMoves: number = 0,
     viewMoved() {
+        afterSettle(() => app.placeCard())
         viewMoves = viewMoves + 1
         const n = viewMoves, id = diagramId
         afterDelay(500, () => { if (n == app.viewMoves && id == app.diagramId) app.keepView() })
@@ -2193,6 +2231,14 @@ App [ appName = "Cognitive Tours · Overview", theme = SanFrancisco,
             accessibilityLabel = "Diagrams", tooltipLabel = "Diagrams" ],
         tours: Glyph [ shape = "route", size = 20, weight = 2, ink = { provided("theme").text }, menu = { app.toursMenu },
             accessibilityLabel = "Tours", tooltipLabel = "Tours" ],
+        // While a tour is read, Prev and Next sit right of Tours, always in the same place (Jon,
+        // Dec 13), each telling its neighbour stop's title. The arrow keys step too.
+        prev: Glyph [ visible = { app.touring }, shape = "left", size = 20, weight = 2, ink = { provided("theme").text },
+            accessibilityLabel = "Prev", tooltipLabel = { app.stopTitle(app.tour.stepIndex - 1) },
+            disabled = { app.tour.stepIndex == 0 }, press() { app.prevStop() } ],
+        next: Glyph [ visible = { app.touring }, shape = "right", size = 20, weight = 2, ink = { provided("theme").text },
+            accessibilityLabel = "Next", tooltipLabel = { app.stopTitle(app.tour.stepIndex + 1) },
+            disabled = { !app.tour.actionEnabled }, press() { app.nextStop() } ],
         zoomIn: Glyph [ shape = "plus", size = 20, weight = 2, ink = { provided("theme").text },
             accessibilityLabel = "Zoom in", tooltipLabel = "Zoom in", press() { app.zoomBy(1.25) } ],
         zoomOut: Glyph [ shape = "minus", size = 20, weight = 2, ink = { provided("theme").text },

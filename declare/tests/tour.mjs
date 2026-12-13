@@ -22,9 +22,11 @@ export default async ({ drive, expect, page }) => {
     expect(await drive.read("app.tour.stepId")).toBe(stops[i]);
     expect((await drive.read("app.cardShown")).id).toBe(stops[i]);
     expect(await drive.read("app.card.visible")).toBe(true);
-    await expect(page.getByText(`Stop ${i + 1} of 16`, { exact: true })).toBeVisible();
-    // The whole diagram is in view and holds still: within one diagram, no pan, no zoom,
-    // and the card keeps its corner. Every stop on this diagram shows its number.
+    await expect.text("app.card.stepper.count", `${i + 1} of 16`);
+    // The whole diagram is in view and holds still: within one diagram, no pan, no zoom.
+    // The card moves from stop to stop, beside each, and never covers the current stop
+    // (Dec 13). Every stop on this diagram
+    // shows its number.
     const seen = await page.evaluate(() => {
       const a = window.__declare.find("app"), c = a.canvas, z = c.zoom;
       const boxes = c.surface.childViews.filter((v) => v.visible && v.nodeId);
@@ -33,29 +35,43 @@ export default async ({ drive, expect, page }) => {
         return l >= 0 && t >= 0 && l + v.width * z <= c.width && t + v.height * z <= c.height;
       });
       const numbered = boxes.filter((v) => v.stopNumber > 0 && v.badge.visible).map((v) => v.stopNumber).sort((m, n) => m - n);
-      return { inView, view: [c.panX, c.panY, z, a.cardCorner].join(","), numbered };
+      const cur = boxes.find((v) => v.nodeId == a.tour.stepId), k = a.card;
+      const l = c.x + c.panX + cur.x * z, t = c.y + c.panY + cur.y * z;
+      const covers = Math.min(k.x + k.width, l + cur.width * z) > Math.max(k.x, l)
+        && Math.min(k.y + k.height, t + cur.height * z) > Math.max(k.y, t);
+      return { inView, view: [c.panX, c.panY, z].join(","), numbered, covers };
     });
     expect(seen.inView).toBe(true);
+    expect(seen.covers).toBe(false);
     if (views[where[i]] == null) views[where[i]] = seen.view;
     expect(seen.view).toBe(views[where[i]]);
     expect(seen.numbered).toContain(i + 1);
     expect(seen.numbered.length).toBe(where.filter((d) => d == where[i]).length);
   };
 
-  await drive.click("app.stack.tours");
+  await drive.click("app.tools.tours");
   await drive.settleMotion();
   await page.getByRole("menuitemradio", { name: /The transcription pipeline/ }).click();
   await drive.settleMotion();
   await check(0);
+  // Prev and Next are arrows named Prev and Next, each telling its neighbour's title; the count
+  // reads "1 of 16", said "Stop 1 of 16".
+  const labelOf = (id) => page.evaluate((id) => window.__declare.find("app").files.flatMap((f) => f.waypoints).find((w) => w.id == id).label, id);
+  await expect(page.getByRole("button", { name: "Next", exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Prev", exact: true })).toBeVisible();
+  expect(await drive.read("app.tools.next.tooltipLabel")).toBe(await labelOf(stops[1]));
+  expect(await drive.read("app.tools.prev.tooltipLabel")).toBe("");
+  expect(await drive.read("app.tools.prev.disabled")).toBe(true);
+  expect(await drive.read("app.card.stepper.count.accessibilityLabel")).toBe("Stop 1 of 16");
   for (let i = 1; i < 16; i++) {
-    await drive.click('app.card.stepper."Next ›"');
+    await drive.click("app.tools.next");
     await drive.settleMotion();
     await check(i);
   }
   expect(await drive.read("app.tour.actionEnabled")).toBe(false);   // Next stops at the end
 
   for (let i = 14; i >= 0; i--) {
-    await drive.click('app.card.stepper."‹ Back"');
+    await drive.click("app.tools.prev");
     await drive.settleMotion();
     await check(i);
   }
