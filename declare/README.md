@@ -16,9 +16,11 @@ then open <http://127.0.0.1:8300/declare/>. The map is read in place from `../ma
 
 Pages publishes this folder as it is (`.github/workflows/pages.yml`, only when `declare/` changes). There, and on any server that doesn't answer `GET api/ping`, the viewer is view-only: the card shows the words with nothing to edit them, nothing drags, double-click adds nothing, the trail's names are words, and the Diagrams and Tours menus offer nothing to make or delete. A map is read from its home repo through raw.githubusercontent.com when the page opens:
 
-    https://judell.github.io/cognitive-tours/?repo=<owner>/<name>&map=<folder>[&branch=<b>]#<diagram id>
+    https://judell.github.io/cognitive-tours/?repo=<owner>/<name>&map=<folder>[&branch=<b>]#<diagram id>[/<tour id>/<stop>]
 
-`branch` defaults to `main`. With no `?repo=`, Pages shows this repo's `architecture` map. Which diagrams the map has comes from GitHub's contents API (`api.github.com/repos/<owner>/<name>/contents/maps/<folder>?ref=<branch>`), one unauthenticated request per page load, within GitHub's 60 an hour per visitor; if it fails, the viewer loads only the diagrams doors reach. A push to the map's repo shows within raw.githubusercontent.com's caching (a few minutes), with no build. A repo or map that isn't there shows a "Couldn't read map…" line instead of a blank page. Pages also serves `tests/`, which is harmless.
+While a tour runs, the address names the stop too (`#<diagram id>/<tour id>/<stop number>`, counted from 1), so a reload or a link handed to someone opens that tour at that stop. Back and Forward step through the tour; ending it leaves just the diagram. A tour or stop that isn't there opens the bare diagram.
+
+`branch` defaults to `main`. With no `?repo=`, Pages shows this repo's `architecture` map. Which diagrams the map has comes from GitHub's contents API (`api.github.com/repos/<owner>/<name>/contents/maps/<folder>?ref=<branch>`), one unauthenticated request per page load, within GitHub's 60 an hour per visitor; if it fails, the viewer loads the diagram in the address, the root (`d-map`), and every diagram their doors reach. A push to the map's repo shows within raw.githubusercontent.com's caching (a few minutes), with no build. A repo or map that isn't there shows a "Couldn't read map…" line instead of a blank page. Pages also serves `tests/`, which is harmless.
 
 ## What it does
 

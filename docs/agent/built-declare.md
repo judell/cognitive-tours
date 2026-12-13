@@ -33,3 +33,11 @@ Batch selection and delete, Reverse and Unpin on a link, setting "Opens" on an e
 ## React retired (Dec 13, `retire-react`)
 
 `app/`, the Playwright tests, `scripts/`, the Next.js config and `package.json` were removed. The React code is at 0ec24b6. `docs/agent/built-*.md` moved to `history/` unchanged. ADR 001 is superseded; ADR 010's decision stands, with `server.mjs` as the store.
+
+## A tour stop has its own URL (Dec 13, `tour-stop-in-url`)
+
+Jon: "We should absolutely be able to refer anyone into any step of a tour. However, refreshing that URL loses the position in the tour."
+
+While a tour runs, `location` is `<diagram>/<tour>/<stop number>`. Declare's `location` is "the app's shareable coordinates", and a stop is exactly that. Opening such a URL (a reload, a link, Back or Forward) starts the tour at that stop; ending the tour leaves the bare diagram; a tour or stop that isn't there opens the bare diagram. Back steps back through the tour, and from the first stop leaves it.
+
+To make this work without a diagram list (under `verify`, or on Pages when the contents API's limit is reached), the viewer now always loads the root, `d-map`, after the diagram in the address, so a tour kept above that diagram, and the trail, are there. `tests/tour.mjs` checks the URL at every stop, a reload at stop 7, Back and Forward, and three bad links.

@@ -1,6 +1,7 @@
 // Proof 2: the tour. Started from the Tours menu, the toolkit's StepMachine steps through "The transcription
 // pipeline": forward through all 16 stops with Next, then back to the first with
-// Back. At each stop, the diagram, the outlined waypoint and the card follow.
+// Back. At each stop, the diagram, the outlined waypoint, the card and the URL follow; a URL
+// naming a stop opens the tour there, and Back and Forward step through it.
 //   node ~/declarelang/tools/verify.mjs ~/cognitive-tours/declare/app.declare --assert ~/cognitive-tours/declare/tests/tour.mjs
 //   verify serves a program outside ~/declarelang at /__app__/, where "../maps/fixture/" resolves to nothing. Give it a
 //   path inside its tree: ln -s ~/cognitive-tours ~/declarelang/my-apps/ct-repo, run from ~/declarelang with
@@ -26,6 +27,8 @@ export default async ({ drive, expect, page }) => {
     expect((await drive.read("app.cardShown")).id).toBe(stops[i]);
     expect(await drive.read("app.card.visible")).toBe(true);
     await expect.text("app.card.stepper.count", `${i + 1} of 16`);
+    // The URL names the stop: diagram, tour, stop number (Dec 13).
+    expect(await drive.read("app.location")).toBe(`${where[i]}/${await drive.read("app.tourId")}/${i + 1}`);
     // The whole diagram is in view and holds still: within one diagram, no pan, no zoom.
     // The card moves from stop to stop, beside each, and never covers the current stop
     // (Dec 13). Every stop on this diagram
@@ -83,8 +86,43 @@ export default async ({ drive, expect, page }) => {
   await drive.key("ArrowRight");
   await drive.settleMotion();
   await check(1);
+  const tid = await drive.read("app.tourId");
   await drive.key("Escape");
   await drive.settleMotion();
   expect(await drive.read("app.touring")).toBe(false);
   expect(await drive.read("app.card.visible")).toBe(false);
+  // Ending the tour takes the stop out of the URL.
+  expect(await drive.read("app.location")).toBe(where[1]);
+
+  // A URL that names a stop opens the tour there: a reload, or a link handed to someone.
+  const openAt = async (hash) => {
+    const url = new URL(page.url());
+    url.hash = hash;
+    await page.goto("about:blank");
+    await page.goto(url.toString());
+    await drive.settleData();
+    for (let i = 0; i < 50 && !(await drive.read("app.ready")); i++) { await drive.waitReal(100); await drive.settleData(); }
+    await drive.settleMotion();
+  };
+  await openAt(`#${TX}/${tid}/7`);
+  expect(await drive.read("app.touring")).toBe(true);
+  await check(6);
+  // Back and Forward step through the tour too.
+  await drive.click("app.tools.next");
+  await drive.settleMotion();
+  await check(7);
+  await page.goBack();
+  await drive.settleMotion();
+  await check(6);
+  await page.goForward();
+  await drive.settleMotion();
+  await check(7);
+
+  // A tour or stop that isn't there opens the bare diagram, with no tour.
+  for (const bad of [`#${TX}/t-no-such-tour/3`, `#${TX}/${tid}/99`, `#${TX}/${tid}/0`]) {
+    await openAt(bad);
+    expect(await drive.read("app.touring")).toBe(false);
+    expect(await drive.read("app.location")).toBe(TX);
+    expect(await drive.read("app.diagramId")).toBe(TX);
+  }
 };

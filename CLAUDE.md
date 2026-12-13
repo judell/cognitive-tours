@@ -226,6 +226,7 @@ The viewer's features, one line each. The detail is in `declare/README.md` (what
 - **Set a waypoint's type, every type has a colour** (Dec 12, `waypoint-type`)
 - **Viewer parity** (Dec 13, `viewer-parity`): doors and Opens, appearances (Show on, Remove from), New diagram, rename, New tour, tour stops from the card, link end symbols and line styles, the log, the Commit review and handoff to Bram
 - **A waypoint's card sits beside it; tour Prev and Next are in the toolbar** (Dec 13)
+- **A tour stop has its own URL** (Dec 13, `tour-stop-in-url`): `#<diagram>/<tour>/<stop>`; a reload or a shared link opens the tour there, and Back and Forward step through it
 - **A map lives in its home repo; two Bram windows build it** (Dec 13, ADR 011, `studio-map-to-home`): Bram Studio's map moved to `judell/bram-studio`; `maps/fixture/` keeps a frozen copy for the tests
 - **Boxes sized to their titles; links selectable along the curve; empty labels hidden** (Dec 13)
 - **Not ported from the React app** (bring back on demand): batch selection, Reverse and Unpin on a link, setting "Opens" on an existing waypoint from elsewhere, per-type icons, make-room, Arrange around frame

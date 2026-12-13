@@ -1551,10 +1551,45 @@ App [ appName = "Cognitive Tours · Overview", theme = SanFrancisco,
     tabOrder() { return [top, tools, canvas, card, linkCard, toast, markerMenu, showOnMenu, doorMenu, diagramsMenu, toursMenu, typeMenu, newDiagram, doorTypeMenu, newTour, review] },
     fill = { provided("theme").background },
 
-    // Which diagram is shown is the URL's: a door or a crumb writes it, Back undoes it.
+    // Which diagram is shown is the URL's: a door or a crumb writes it, Back undoes it. While a
+    // tour runs the URL names the stop too, `#<diagram>/<tour>/<stop number>`, so a reload or a
+    // link handed to someone opens that tour at that stop (Jon, Dec 13: "we should absolutely be
+    // able to refer anyone into any step of a tour").
 
     location = "d-map",
-    diagramId: string = { app.location || "d-map" },
+    diagramId: string = { app.location.split("/")[0] || "d-map" },
+    // A URL that arrives (the first load, a pasted link, Back, Forward) is applied once the map is
+    // in: a tour and stop it names are started there; Back from a tour's first stop to the bare
+    // diagram ends the tour. A tour or stop that isn't there leaves the bare diagram.
+    urlWatch: Node [ loc: string = { app.location }, ready: boolean = { app.ready },
+        trackChanges = ["loc", "ready"],
+        onChange(e: ChangeEvent) {
+            const was = e.changed.find((c) => c.name == "loc")?.previousValue ?? ""
+            app.arrive(was as string)
+            }
+        ],
+    // A tour that ends, however it ends, takes its stop out of the URL.
+    tourWatch: Node [ on: boolean = { app.touring }, trackChanges = ["on"],
+        onChange() { if (!app.touring && app.location.includes("/")) app.location = app.diagramId }
+        ],
+    arrive(was: string) {
+        if (!ready) return
+        const p = location.split("/"), t = p[1] ?? "", n = Number(p[2] ?? "0") || 0
+        if (t == "") {
+            const w = was.split("/")
+            if (touring && !previewing && (w[1] ?? "") != "" && w[0] == p[0]) { tourId = ""; touring = false }
+            return
+            }
+        const stops = tours.find((x) => x.id == t)?.stops ?? []
+        if (n < 1 || n > stops.length) { location = p[0]; return }
+        if (touring && tourId == t && tour.stepIndex == n - 1) return
+        const sid = stops[n - 1].waypointId
+        cardId = ""; editingText = false; editingTour = false
+        // jump() is silent when the index doesn't move, so the stop is shown here too.
+        if (touring && tourId == t) { tour.jump(sid); showStop(sid); return }
+        tourId = t; touring = true
+        afterSettle(() => { app.canvas.fitToContent(32); app.tour.jump(sid); app.showStop(sid) })
+        },
     trackChanges = ["diagramId", "ready"],
     onChange() { cardId = ""; editingText = false; selected = null; afterSettle(() => { app.showView(); app.placeCard() }) },
 
@@ -1614,7 +1649,10 @@ App [ appName = "Cognitive Tours · Overview", theme = SanFrancisco,
             : (local.diagrams ?? []).map((id) => id + ".json")
         return names.filter((n) => n.endsWith(".json") && !n.startsWith(".")).map((n) => n.slice(0, -5))
         },
-    wanted: string = { [app.diagramId, ...app.listed, ...app.files.flatMap((f) => f.waypoints.map((w) => w.opensDiagramId ?? ""))]
+    // The root, d-map, is always wanted second: without a list, a link into a diagram deep in the
+    // tree still loads the whole tree from the top, so its trail and the tours kept above it are
+    // there (a tour stop's URL names a tour that may live in any diagram).
+    wanted: string = { [app.diagramId, "d-map", ...app.listed, ...app.files.flatMap((f) => f.waypoints.map((w) => w.opensDiagramId ?? ""))]
         .find((id) => id != "" && app.fileOf(id) == null) ?? "" },
     ready: boolean = { app.wanted == "" && app.listingDone },
     // Where the map's files are. `?repo=<owner>/<name>&map=<folder>&branch=` reads a map from
@@ -2144,10 +2182,14 @@ App [ appName = "Cognitive Tours · Overview", theme = SanFrancisco,
         },
     nextStop() { cardId = ""; tour.advance() },
     prevStop() { cardId = ""; const s = tour.steps[tour.stepIndex - 1]; if (s) tour.jump(s.id) },
+    // A stop on the diagram shown, its own or appearing, is shown there; any other takes the
+    // viewer to its home diagram. Either way the URL names the stop.
     showStop(id: string) {
         const here = (shown.value?.waypoints ?? []).some((w) => w.id == id)
         const home = files.find((f) => f.waypoints.some((w) => w.id == id))?.diagram.id ?? ""
-        if (!here && home != "") location = home
+        const d = !here && home != "" ? home : diagramId
+        const at = d + "/" + tourId + "/" + (tour.stepIndex + 1)
+        if (location != at) location = at
         },
 
     canvas: FlowCanvas [ datapath = { app.shown.value },
