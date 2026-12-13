@@ -570,6 +570,7 @@ schema Job [ route: string, body: any ]
 // (a number that only grows). A plain file server has no ping; a stub answers { ok }.
 
 schema Ping [ ok: boolean, map?: string, changed?: number, dirty?: boolean ]
+schema MapReview [ ok: boolean, summary: string, journaled: boolean, clean: boolean, warning?: string ]
 
 // Ids as the React app makes them (w-<ms>-<6 random>), and the order map-files.ts keeps
 // records in, so a record added here sits where the server's copy sits.
@@ -1405,7 +1406,7 @@ App [ appName = "Cognitive Tours · Overview", theme = SanFrancisco,
         },
     ports: string[] = ["top-left", "top", "top-right", "right-top", "right", "right-bottom",
         "bottom-right", "bottom", "bottom-left", "left-bottom", "left", "left-top"],
-    tabOrder() { return [top, tools, canvas, card, linkCard, toast, markerMenu, showOnMenu, doorMenu, diagramsMenu, toursMenu, typeMenu, newDiagram, doorTypeMenu, newTour] },
+    tabOrder() { return [top, tools, canvas, card, linkCard, toast, markerMenu, showOnMenu, doorMenu, diagramsMenu, toursMenu, typeMenu, newDiagram, doorTypeMenu, newTour, review] },
     fill = { provided("theme").background },
 
     // Which diagram is shown is the URL's: a door or a crumb writes it, Back undoes it.
@@ -1576,7 +1577,10 @@ App [ appName = "Cognitive Tours · Overview", theme = SanFrancisco,
     // server takes the request. A waypoint that only appears here moves its appearance.
 
     save: Writer [ answered(j: Job, reply: object) { app.heard(j, reply) },
-        refused(j: Job, why: string) { app.logger.say("write", "viewer", "write-failed", ({ route: j.route, why: why })) }
+        refused(j: Job, why: string) {
+            app.hadSaveError = true
+            app.logger.say("write", "viewer", "write-failed", ({ route: j.route, why: why }))
+            }
         ],
     // What happens here that a diagnosis needs goes to server.mjs's log, where the map can be
     // saved: one boot line, failed writes, the page's uncaught errors, and each re-read.
@@ -2061,7 +2065,7 @@ App [ appName = "Cognitive Tours · Overview", theme = SanFrancisco,
     // The toolbar, top right, view-only as well as editable (Jon, Dec 13: icons, in a row in the
     // header): the Diagrams and Tours menus (each opens below its mark), zoom in and out about
     // the middle of the view, Fit to frame it all, and, where the map can be saved, Commit,
-    // which hands you to the agent to commit the map (commitMap).
+    // which opens a review before handing off to the agent.
 
     tools: View [ x = { app.width - this.width - 12 }, y = 12, height = 32,
         layout: SimpleLayout [ axis = x, spacing = 2, align = center ],
@@ -2079,10 +2083,45 @@ App [ appName = "Cognitive Tours · Overview", theme = SanFrancisco,
         commit: Glyph [ visible = { app.editable }, shape = "commit", size = 20, weight = 2,
             disabled = { app.mapDirty == false }, lit = { app.mapDirty == true },
             fill = { lit ? provided("theme").accent : null }, ink = { lit ? Color.from("#ffffff") : provided("theme").text },
-            accessibilityLabel = "Commit the map", tooltipLabel = { disabled ? "No map changes to commit" : "Commit the map: ask the agent" },
-            press() { app.commitMap() } ]
+            accessibilityLabel = "Commit the map", tooltipLabel = { disabled ? "No map changes to commit" : "Review map changes" },
+            press() { app.review.show() } ]
         ],
     zoomBy(factor: number) { canvas.zoomAbout(canvas.width / 2, canvas.height / 2, factor); viewMoved() },
+    // Opening the dialog can itself end a text edit. Wait for the writer to drain
+    // before reading the files. A later successful write can't vouch for a failed one.
+    hadSaveError: boolean = false,
+    reviewData: DataSource [ url = "api/commit-review", schema = MapReview ],
+    review: Dialog [ title = "Review map changes", width = { Math.min(540, app.width - 32) }, arrangement = "stack",
+        readyToRead: boolean = { this.shown && !app.save.busy },
+        trackChanges = ["readyToRead"],
+        onChange() { if (readyToRead) app.reviewData.fetch() },
+        loadedReview: boolean = { readyToRead && !app.reviewData.loading && app.reviewData.loaded && !app.reviewData.failed && app.reviewData.value?.ok == true },
+        canAsk: boolean = { loadedReview && app.reviewData.value?.clean == false && app.mapDirty != false },
+        buttons = { [({ id: "keep", label: "Keep editing", cancel: true }),
+            ...(canAsk ? [({ id: "ask", label: "Ask the agent to commit", default: true })] : [])] },
+        picked(id: string) { if (id == "ask" && !app.save.busy && app.mapDirty != false) app.commitMap() },
+        saved: string = { app.hadSaveError ? "Only saved changes are included." : app.reviewData.value?.journaled
+            ? "Your map is saved on this computer. The viewer also keeps a local journal of your edits."
+            : "Your map is saved on this computer. No local edit journal was found." },
+        result: string = { !loadedReview ? "Couldn’t read the changes. Check the local server and try again."
+            : !canAsk ? "There are no map changes to commit." : saved },
+        body: View [ width = 100%, scrolls = y,
+            height = { Math.min(content.height, Math.max(72, app.height - 230)) },
+            content: View [ width = 100%, layout: SimpleLayout [ axis = y, spacing = 12 ],
+                saveIssue: Text [ width = 100%, wrap = true, fontSize = 14, textColor = { provided("theme").error },
+                    visible = { app.hadSaveError }, text = "An edit failed to save during this session. Check your work before committing." ],
+                status: Text [ width = 100%, wrap = true, fontSize = 15,
+                    text = { app.save.busy ? "Waiting for your edits to finish saving…"
+                        : app.reviewData.loading ? "Checking the saved map…" : app.review.result } ],
+                warning: Text [ width = 100%, wrap = true, fontSize = 14, textColor = { provided("theme").error },
+                    visible = { app.review.loadedReview && !!app.reviewData.value?.warning }, text = { app.reviewData.value?.warning ?? "" } ],
+                summary: Text [ width = 100%, wrap = true, fontSize = 14, visible = { app.review.canAsk },
+                    text = { app.reviewData.value?.summary ?? "" } ],
+                next: Text [ width = 100%, wrap = true, fontSize = 15, visible = { app.review.canAsk },
+                    text = "You can keep working and commit later. If this feels like a natural stopping point, ask the agent to help you commit. You’ll review and send the request in Bram." ]
+                ]
+            ]
+        ],
     // Commit: Bram's window comes forward with "commit my map" in its message box (the
     // commit-map prompt in .bram.json, with the map's folder as page data), for the commit-map
     // skill. Where there is no doorway (the page not in Bram) or it refuses, a toast says what

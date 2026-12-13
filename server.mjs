@@ -6,20 +6,53 @@
 //   POST /declare/api/retitle          { waypointId, label }
 //   POST /declare/api/describe         { waypointId, description }
 //   POST /declare/api/set-type         { waypointId, type }   (type: one of app/lib/types.ts WAYPOINT_TYPES)
+//   POST /declare/api/set-door         { waypointId, opensDiagramId }   (null or "" clears it; the
+//                                      waypoint's appearance on that diagram, if any, goes)
 //   POST /declare/api/add-waypoint     { id, label, type, position: { x, y }, diagramId }
 //   POST /declare/api/delete-waypoint  { waypointId }   → { ok, removed }
 //   POST /declare/api/add-link         { id, source, target, sourceHandle, targetHandle }
 //   POST /declare/api/delete-link      { edgeId }       → { ok, removed }
+//   POST /declare/api/set-link         { edgeId, label?, startMarker?, endMarker?, lineStyle? }
+//                                      (a field left out stays; an empty label, or null, removes it;
+//                                      a marker or style null or "" removes it)
+//   POST /declare/api/add-appearance   { waypointId, diagramId, position: { x, y } }
+//   POST /declare/api/remove-appearance { waypointId, diagramId }   → { ok, removed }   (removed.appearances)
+//   POST /declare/api/add-diagram      { diagram: { id, name }, door: { id, label, type, position: { x, y }, diagramId } }
+//                                      (the new diagram's file and the door to it on door.diagramId, or neither)
+//   POST /declare/api/rename-diagram   { diagramId, name }
+//   POST /declare/api/add-tour         { id, name, diagramId }   (no stops, no description yet)
+//   POST /declare/api/set-tour         { tourId, name?, description?, stops?: [{ waypointId }, …] }
+//   POST /declare/api/delete-tour      { tourId }       → { ok, removed }   (removed.tours: [the tour])
 //   POST /declare/api/restore          { removed }      (what a delete answered: undo)
-//   GET  /declare/api/ping             → { ok: true }   (the viewer offers editing only where this answers)
-//   GET  /declare/api/diagrams         → { ok: true, diagrams: [id, …] }   (every diagram file in the
+//   POST /declare/api/log              { category, op, fields } → { ok: true }   (THE LOG, below)
+//   GET  /declare/api/ping             → { ok: true, map, changed }   (the viewer offers editing only where
+//                                        this answers, and only for the map named `map`)
+//   GET  /declare/api/commit-review    → { ok: true, summary, clean, journaled, warning? }   (read only)
+//   GET  /declare/api/diagrams         → { ok: true, map, diagrams: [id, …] }   (every diagram file in the
 //                                        map folder, by id: its name less .json, sorted; the viewer loads
 //                                        them all, not only those a door reaches)
+//   GET  /maps/<map>/<file>            → a file of the map folder, wherever it is
+//   GET  anything else                 → a file of the repo
 //
 //   node server.mjs [--map maps/studio] [--port 8300]
 //
-// Each answers { ok: true } (a delete adds `removed`) or { ok: false, error }
-// with a 4xx status, and changes nothing when it refuses.
+// THE MAP FOLDER may be anywhere (`--map /path/to/maps/architecture`); `map` is its
+// folder name. It is served at /maps/<map>/, so the viewer, which reads ../maps/<map>/
+// beside declare/ (its ?map=, default studio), reads the folder the server writes. A
+// folder that isn't there is made, and a map with no d-map.json gets an empty Overview,
+// as the React app's GET /api/data does (map-files.ts ensureRootDiagram). The page's
+// address, with ?map= when the folder isn't studio, is printed at start.
+//
+// CHANGES: `changed` is when the map folder last changed, as a number that only grows
+// (the latest mtime, in ms, of its *.json files, its journal, and the folder when a *.json
+// file was made or removed; not the request log or .gitignore), so it moves
+// for an edit from anywhere: this server, git, a hand edit. The viewer polls ping and
+// re-reads the map when `changed` moves for a write it didn't send. Every write answers
+// `before` and `changed`, the value just before and just after it, so the viewer can
+// tell its own writes from another's.
+//
+// Each write answers { ok: true, before, changed } (a delete adds `removed`) or
+// { ok: false, error } with a 4xx status, and changes nothing when it refuses.
 //
 // File format: the rewrite reproduces app/lib/map-files.ts (render): one
 // diagram file = { diagram, waypoints, appearances, edges, tours }, one record
@@ -31,38 +64,94 @@
 //
 // Records are made as the React app's write routes make them (app/api/):
 //   waypoint  { id, label, type, position, diagramId, opensDiagramId: null }
-//   link      { id, source, target, sourceHandle, targetHandle }
-// with ids `w-<ms>-<6 random>` and `e-<ms>-<6 random>`, made by the viewer.
+//   door      { id, label, type, position, diagramId, opensDiagramId: <the new diagram> }
+//   diagram   { id, name, createdAt }, in a file of its own, <id>.json, with nothing on it
+//   link      { id, source, target, sourceHandle, targetHandle }; set-link adds a field it sets
+//             at the record's end, as app/api/edges/[id] PUT does (label, then startMarker,
+//             endMarker, lineStyle), with markers none, arrow, diamond, circle, socket, bar and
+//             line styles solid, dashed, dotted, double (app/lib/types.ts, db-mappers.ts)
+//   appearance { waypointId, diagramId, position }, in the file of the diagram it is on, as
+//             app/api/appearances POST makes it: refused (400) for an unknown waypoint or
+//             diagram, the waypoint's home, the diagram it opens, or one it already appears on
+//   tour      { id, name, description: "", createdAt, updatedAt, diagramId, stops: [] }, in its
+//             diagram's file; set-tour keeps the key order and stamps updatedAt on every save,
+//             and keeps stops as map-store.ts storedStops does ({ waypointId, narrative? })
+// with ids `w-<ms>-<6 random>`, `d-<ms>-<6 random>`, `e-<ms>-<6 random>` and
+// `t-<ms>-<6 random>`, made by the viewer. A diagram id must be a safe file name (d- then
+// letters, digits and dashes).
+//
+// Where this differs from the React routes: a taken id is 409 (React answers 500); set-tour
+// refuses an empty name and a malformed list of stops (400; React stores the first and fails
+// on the second); a door's unknown diagram is 404, as add-waypoint's is; set-link takes only the
+// label and style (React's PUT also moves ends and pins handles: Reverse and Unpin were dropped);
+// set-door is React's waypoint PUT for opensDiagramId alone, with its rules and nothing more
+// (an unknown waypoint is 404 and an unknown diagram 400, as there), and requires the field.
 //
 // Deleting a waypoint takes with it everything that names it, in any file:
 // its appearances, the links to and from it, and its stops in every tour.
 // The answer's `removed` holds all of it ({ waypoints, appearances, edges,
-// stops: [{ tourId, index, stop }] }); restore puts each back where it sorts,
-// and each stop back at its index, so a delete and its restore leave the
-// files byte for byte as they were.
+// stops: [{ tourId, index, stop }] }; a deleted tour answers { …, tours: [tour] }; a removed
+// appearance answers { …, appearances: [it] }, and its links and tour stops stay, as React's
+// DELETE /api/appearances/[waypointId]/[diagramId] leaves them);
+// restore puts each back where it sorts, and each stop back at its index, so a
+// delete and its restore leave the files byte for byte as they were.
 //
 // EDIT JOURNAL: every write appends one line to <map folder>/.journal.jsonl
 // (git-ignored through <map folder>/.gitignore, which the server creates).
 // One JSON object per line, with fields, in this order:
 //   at        ISO timestamp of the write
 //   diagram   title (name) of the diagram that changed (for a link, its
-//             source waypoint's home)
+//             source waypoint's home; for "made a diagram" and "renamed a
+//             diagram", the diagram made or renamed, by its new name; for a
+//             tour, the diagram it belongs to)
 //   what      the kind of edit: "moved", "retitled", "described", "retyped",
-//             "added", "deleted", "linked", "unlinked" or "restored"
+//             "added", "deleted", "linked", "unlinked", "restored",
+//             "made a diagram", "renamed a diagram", "made a tour",
+//             "changed a tour", "deleted a tour", "changed a link",
+//             "showed elsewhere" or "unshowed" (an appearance added, removed;
+//             `diagram` is the diagram it is shown on), "set a door" (what a
+//             waypoint opens, set or cleared; `diagram` is its home)
 //   waypoint  for an edit to a waypoint, its title (the new one, for "retitled")
 //   type      for "retyped", the waypoint's new type
+//   opens     for "set a door", the name of the diagram it now opens, or null
 //   link      for an edit to a link, "<source title> → <target title>"
-//   ids       [record id, diagramId], so a reader can find the records
+//   tour      for an edit to a tour, its name (the new one, after a rename)
+//   ids       [record id, diagramId], so a reader can find the records (for
+//             "made a diagram", [new diagram id, the door's diagram id]; for
+//             "renamed a diagram", [diagram id, diagram id])
 // An edit of the same kind to the same record within 60 s of the journal's
 // last line replaces that line instead of adding one, so a run of moves or
 // retitles is one line.
 // This is the format the commit-map skill reads.
+//
+// THE LOG: <map folder>/.server.log, for diagnosing what the server and the viewer did
+// (git-ignored, like the journal: the server adds `.server.log*` to the folder's .gitignore,
+// appending it to one that lacks it). Shaped after Bram's trace log: one line per event,
+//   <ISO time> [<category>] op=<name> key=value …
+// a value quoted only when it holds a space, a quote or `=`. Grep the bracketed form
+// (`grep '\[refuse\]'`). declare/README.md's "Log vocabulary" lists every category and op:
+//   [server]  op=start | folder-made | dmap-made | log-rotated | gitignore
+//   [route]   op=request phase=entry id method path, then phase=exit id status ms (same id;
+//             an entry with no exit is a request the server died or hung in)
+//   [write]   op=<route> id ids files removed?   (what a write changed: never words or bodies)
+//   [refuse]  op=<route> id status error ids?
+//   [viewer], [reload]   lines the viewer sends: POST /declare/api/log { category, op, fields }
+//             → { ok: true }. category is viewer (the default) or reload; op a short lowercase
+//             name; at most 20 fields, each cut to 2 KB. Never journalled; it changes no map
+//             file, so it answers no before or changed.
+// The ping the viewer asks every 2 seconds, and api/log's own request, are written only when
+// they fail. The log is kept to about 1 MB: past that it becomes .server.log.1 (replacing the
+// one there), and the new log begins with [server] op=log-rotated. Writing the log never fails
+// a request. The log, its old copy and the .gitignore are not counted in `changed`: only a
+// diagram file made or removed, a diagram file's own change and the journal's are, so a log
+// line never makes the viewer re-read.
 
 import { execFile } from 'node:child_process';
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { isDeepStrictEqual, promisify } from 'node:util';
 
 const root = path.dirname(fileURLToPath(import.meta.url));
 const arg = (name, dflt) => {
@@ -70,6 +159,7 @@ const arg = (name, dflt) => {
   return i > 0 && process.argv[i + 1] ? process.argv[i + 1] : dflt;
 };
 const mapDir = path.resolve(root, arg('map', 'maps/studio'));
+const mapName = path.basename(mapDir);
 const port = Number(arg('port', '8300'));
 
 // Git sees staged, unstaged, deleted and new diagrams, even after an external
@@ -137,16 +227,17 @@ function writeAtomic(name, content) {
 
 // Write every file whose rendering no longer matches what was read.
 function writeChanged(files) {
+  const written = [];
   for (const f of files) {
     const out = render(f.file);
-    if (out !== f.text) writeAtomic(f.name, out);
+    if (out !== f.text) { writeAtomic(f.name, out); written.push(f.name); }
   }
+  return written;
 }
 
 function journal(fields) {
   const entry = { at: new Date().toISOString(), ...fields };
-  const gi = path.join(mapDir, '.gitignore');
-  if (!fs.existsSync(gi)) fs.writeFileSync(gi, '.journal.jsonl\n');
+  ignoreOwnFiles();
   const jf = path.join(mapDir, '.journal.jsonl');
   let all = fs.existsSync(jf) ? fs.readFileSync(jf, 'utf-8').split('\n').filter(Boolean) : [];
   const last = all.length ? JSON.parse(all[all.length - 1]) : null;
@@ -155,6 +246,110 @@ function journal(fields) {
   all.push(JSON.stringify(entry));
   fs.writeFileSync(jf, all.join('\n') + '\n');
 }
+
+// The files the server keeps beside the map, git-ignored through the folder's .gitignore: made
+// with both lines when it isn't there, and a line it lacks appended (a .gitignore of the
+// journal's alone, from before the log, gets the log's).
+const OWN_FILES = ['.journal.jsonl', '.server.log*'];
+function ignoreOwnFiles() {
+  const gi = path.join(mapDir, '.gitignore');
+  const had = fs.existsSync(gi) ? fs.readFileSync(gi, 'utf-8') : '';
+  const missing = OWN_FILES.filter(l => !had.split(/\r?\n/).includes(l));
+  if (missing.length > 0) fs.writeFileSync(gi, had + (had === '' || had.endsWith('\n') ? '' : '\n') + missing.join('\n') + '\n');
+  return missing;
+}
+
+// When the map folder last changed: the latest mtime of its *.json files, its journal, and
+// the folder itself when the set of *.json files changed (one made or removed). The folder's
+// own mtime moves for any file, the log and the .gitignore too, so it counts only then. A
+// file that goes between the listing and its stat is skipped.
+let jsonNames = null;
+let namesChangedAt = 0;
+function changedAt() {
+  const names = fs.readdirSync(mapDir);
+  const set = names.filter(n => n.endsWith('.json')).sort().join('\n');
+  if (set !== jsonNames) { jsonNames = set; namesChangedAt = Math.max(namesChangedAt, fs.statSync(mapDir).mtimeMs); }
+  let t = namesChangedAt;
+  for (const n of names) {
+    if (!n.endsWith('.json') && n !== '.journal.jsonl') continue;
+    try { t = Math.max(t, fs.statSync(path.join(mapDir, n)).mtimeMs); } catch { /* gone */ }
+  }
+  return t;
+}
+
+// The log (THE LOG, above). One line per event: `<ISO time> [<category>] op=<name> key=value …`,
+// a value quoted (as JSON) only when it holds a space, a quote or an `=`, a list joined with
+// commas, a field that is null or undefined left out. Past LOG_MAX the log becomes .server.log.1
+// first, and the new log says so. A failure to write is said on the console and goes no further.
+const LOG_MAX = 1024 * 1024;
+const CAP = 2048;
+const cut = v => (v.length > CAP ? v.slice(0, CAP) + '…' : v);
+const logValue = v => {
+  const s = cut(Array.isArray(v) ? v.join(',') : String(v));
+  return s === '' || /[\s"=]/.test(s) ? JSON.stringify(s) : s;
+};
+const formatLine = (category, op, fields = {}) =>
+  [new Date().toISOString(), `[${category}]`, `op=${op}`,
+    ...Object.entries(fields).filter(([, v]) => v !== undefined && v !== null).map(([k, v]) => `${k}=${logValue(v)}`)].join(' ') + '\n';
+function log(category, op, fields) {
+  try {
+    const lf = path.join(mapDir, '.server.log');
+    let turned = 0;
+    if (fs.existsSync(lf) && fs.statSync(lf).size > LOG_MAX) { turned = fs.statSync(lf).size; fs.renameSync(lf, `${lf}.1`); }
+    const added = ignoreOwnFiles();
+    let text = '';
+    if (turned) text += formatLine('server', 'log-rotated', { bytes: turned, kept: '.server.log.1' });
+    if (added.length) text += formatLine('server', 'gitignore', { added });
+    fs.appendFileSync(lf, text + formatLine(category, op, fields));
+  } catch (e) {
+    console.error(`server.mjs: couldn't write the log: ${e.message}`);
+  }
+}
+let requests = 0;   // the id an entry and its exit share
+
+// The record ids a write's body names, for its log line: never its words.
+function idsOf(body) {
+  if (!body || typeof body !== 'object') return [];
+  const out = [];
+  const add = v => { if (typeof v === 'string' && v !== '' && !out.includes(v)) out.push(v); };
+  for (const k of ['waypointId', 'diagramId', 'edgeId', 'tourId', 'id', 'source', 'target']) add(body[k]);
+  if (body.diagram && typeof body.diagram === 'object') add(body.diagram.id);
+  if (body.door && typeof body.door === 'object') { add(body.door.id); add(body.door.diagramId); }
+  const r = body.removed;
+  if (r && typeof r === 'object') {
+    for (const k of ['waypoints', 'edges', 'tours']) if (Array.isArray(r[k])) r[k].forEach(x => add(x?.id));
+    if (Array.isArray(r.appearances)) r.appearances.forEach(a => { add(a?.waypointId); add(a?.diagramId); });
+  }
+  return out.slice(0, 20);
+}
+
+// A line the viewer sends (POST api/log { category, op, fields }): its category, viewer or
+// reload; its op, a name; and at most 20 fields, each a name and a string, number or boolean
+// (anything else written as JSON), cut to 2 KB. Answers [category, op, fields], or an error.
+const VIEWER_CATEGORIES = ['viewer', 'reload'];
+function viewerLine(body) {
+  if (!body || typeof body !== 'object') return { error: 'body must be { category, op, fields }' };
+  const category = body.category ?? 'viewer';
+  if (!VIEWER_CATEGORIES.includes(category)) return { error: `category must be one of ${VIEWER_CATEGORIES.join(', ')}` };
+  if (!isString(body.op) || !/^[a-z][a-z0-9-]{0,39}$/.test(body.op)) return { error: 'op must be a short lowercase name' };
+  const fields = {};
+  for (const [k, v] of Object.entries(body.fields && typeof body.fields === 'object' ? body.fields : {}).slice(0, 20)) {
+    if (!/^[A-Za-z][A-Za-z0-9_-]{0,39}$/.test(k) || k === 'op' || v === undefined || v === null) continue;
+    fields[k] = ['string', 'number', 'boolean'].includes(typeof v) ? v : JSON.stringify(v);
+  }
+  return { line: [category, body.op, fields] };
+}
+
+// A map folder that isn't there is made, and one with no d-map gets an empty Overview.
+const folderMade = !fs.existsSync(mapDir);
+fs.mkdirSync(mapDir, { recursive: true });
+const dmapMade = !fs.existsSync(path.join(mapDir, `${MAP}.json`));
+if (dmapMade) {
+  writeAtomic(`${MAP}.json`, render({ diagram: { id: MAP, name: 'Overview', createdAt: new Date().toISOString() },
+    waypoints: [], appearances: [], edges: [], tours: [] }));
+}
+if (folderMade) log('server', 'folder-made', { dir: mapDir });
+if (dmapMade) log('server', 'dmap-made', { file: `${MAP}.json` });
 
 class HttpError extends Error { constructor(status, msg) { super(msg); this.status = status; } }
 
@@ -219,6 +414,26 @@ function setType(files, { waypointId, type }) {
   return { journal: { diagram: home.file.diagram.name, what: 'retyped', waypoint: w.label, type, ids: [waypointId, home.file.diagram.id] } };
 }
 
+// app/api/waypoints/[id] PUT, for opensDiagramId alone: null or "" clears it (stored as null);
+// a diagram that isn't there is refused (400), and so is the waypoint's own home diagram (a door
+// never opens its own diagram, 400). An appearance of the waypoint on the diagram it now opens
+// goes (React's supersededOn: it is the frame box there). As in React, nothing else is refused:
+// Overview, a diagram another door opens, or one whose door would make a cycle of doors (the
+// viewer's menu leaves those out; its tree puts a diagram caught in a cycle under Overview).
+function setDoor(files, { waypointId, opensDiagramId }) {
+  need(opensDiagramId === undefined || opensDiagramId === null || isString(opensDiagramId), 'opensDiagramId must be a string or null');
+  need(opensDiagramId !== undefined, 'opensDiagramId is required (null or "" clears it)');
+  const { home, w } = mustWaypoint(files, waypointId);
+  const opens = opensDiagramId || null;
+  const target = opens === null ? null : diagramFile(files, opens);
+  need(opens === null || target, `Unknown diagram ${opens}`);
+  need(opens === null || opens !== (w.diagramId ?? home.file.diagram.id), 'A door cannot open its own diagram');
+  w.opensDiagramId = opens;
+  if (target) target.file.appearances = target.file.appearances.filter(a => !(a.waypointId === waypointId && a.diagramId === opens));
+  return { journal: { diagram: home.file.diagram.name, what: 'set a door', waypoint: w.label,
+    opens: target ? target.file.diagram.name : null, ids: [waypointId, home.file.diagram.id] } };
+}
+
 function addWaypoint(files, { id, label, type, position, diagramId }) {
   need(isString(id) && /^w-\d+-[a-z0-9]+$/.test(id), 'id must be w-<ms>-<random>');
   need(isString(label) && label.trim() !== '', 'label must be a non-empty string');
@@ -231,6 +446,45 @@ function addWaypoint(files, { id, label, type, position, diagramId }) {
   insertSorted(home.file.waypoints,
     { id, label, type, position: { x: position.x, y: position.y }, diagramId, opensDiagramId: null }, byId);
   return { journal: { diagram: home.file.diagram.name, what: 'added', waypoint: label, ids: [id, diagramId] } };
+}
+
+// A new diagram and the door that opens it, in one write (React made them in two calls, with a
+// rollback): the diagram's own file, and the door on the diagram it is placed on, or neither.
+// The diagram as app/api/diagrams makes it, { id, name (trimmed), createdAt }; the door as
+// app/api/waypoints does, with opensDiagramId the new diagram.
+function addDiagram(files, { diagram, door }) {
+  need(diagram && typeof diagram === 'object' && door && typeof door === 'object', 'body must be { diagram, door }');
+  const name = isString(diagram.name) ? diagram.name.trim() : '';
+  need(name !== '', 'name is required');
+  need(isString(diagram.id) && /^d-[A-Za-z0-9-]+$/.test(diagram.id), 'diagram id must be d-<ms>-<random>');
+  const { id, label, type, position, diagramId } = door;
+  need(isString(id) && /^w-\d+-[a-z0-9]+$/.test(id), 'door id must be w-<ms>-<random>');
+  need(isString(label) && label.trim() !== '', 'door label must be a non-empty string');
+  need(WAYPOINT_TYPES.includes(type), `door type must be one of ${WAYPOINT_TYPES.join(', ')}`);
+  need(position && Number.isFinite(position.x) && Number.isFinite(position.y), 'door position must be { x, y }');
+  need(isString(diagramId), 'door diagramId must be a string');
+  if (diagramFile(files, diagram.id) || fs.existsSync(path.join(mapDir, `${diagram.id}.json`))) {
+    throw new HttpError(409, `diagram "${diagram.id}" already exists`);
+  }
+  const home = diagramFile(files, diagramId);
+  if (!home) throw new HttpError(404, `no diagram "${diagramId}"`);
+  if (waypointOf(files, id)) throw new HttpError(409, `waypoint "${id}" already exists`);
+  insertSorted(home.file.waypoints,
+    { id, label, type, position: { x: position.x, y: position.y }, diagramId, opensDiagramId: diagram.id }, byId);
+  files.push({ name: `${diagram.id}.json`, text: '',
+    file: { diagram: { id: diagram.id, name, createdAt: new Date().toISOString() }, waypoints: [], appearances: [], edges: [], tours: [] } });
+  return { journal: { diagram: name, what: 'made a diagram', waypoint: label, ids: [diagram.id, diagramId] } };
+}
+
+// app/api/diagrams/[id] PUT: a new name, trimmed and not empty.
+function renameDiagram(files, { diagramId, name }) {
+  const to = isString(name) ? name.trim() : '';
+  need(to !== '', 'name is required');
+  need(isString(diagramId), 'diagramId must be a string');
+  const f = diagramFile(files, diagramId);
+  if (!f) throw new HttpError(404, `no diagram "${diagramId}"`);
+  f.file.diagram.name = to;
+  return { journal: { diagram: to, what: 'renamed a diagram', ids: [diagramId, diagramId] } };
 }
 
 function deleteWaypoint(files, { waypointId }) {
@@ -275,14 +529,122 @@ function deleteLink(files, { edgeId }) {
     reply: { removed: { waypoints: [], appearances: [], edges: [edge], stops: [] } } };
 }
 
+// app/api/edges/[id] PUT, for what the viewer sends: the label (empty or null removes it) and
+// the style fields, each checked as db-mappers.ts edgeStyleData checks it (null or "" removes
+// the field) before the link is looked for. A field left out stays as it is.
+const EDGE_MARKERS = ['none', 'arrow', 'diamond', 'circle', 'socket', 'bar'];
+const LINE_STYLES = ['solid', 'dashed', 'dotted', 'double'];
+function setLink(files, body) {
+  const { edgeId, label } = body;
+  need(isString(edgeId), 'edgeId must be a string');
+  need(label === undefined || label === null || isString(label), 'label must be a string');
+  const style = {};
+  for (const [key, allowed] of [['startMarker', EDGE_MARKERS], ['endMarker', EDGE_MARKERS], ['lineStyle', LINE_STYLES]]) {
+    const v = body[key];
+    if (v === undefined) continue;
+    if (v === null || v === '') style[key] = null;
+    else if (allowed.includes(v)) style[key] = v;
+    else throw new HttpError(400, `${key} must be one of ${allowed.join(', ')}`);
+  }
+  const f = files.find(g => g.file.edges.some(e => e.id === edgeId));
+  if (!f) throw new HttpError(404, `no link "${edgeId}"`);
+  const edge = f.file.edges.find(e => e.id === edgeId);
+  if (label !== undefined) { if (label) edge.label = label; else delete edge.label; }
+  for (const [k, v] of Object.entries(style)) { if (v === null) delete edge[k]; else edge[k] = v; }
+  return { journal: { diagram: f.file.diagram.name, what: 'changed a link', link: linkName(files, edge), ids: [edgeId, f.file.diagram.id] } };
+}
+
+// ── Appearances: app/api/appearances/route.ts (POST) and [waypointId]/[diagramId]/route.ts
+// (DELETE). An appearance is kept in the file of the diagram it is on, sorted by waypoint id.
+
+function addAppearance(files, { waypointId, diagramId, position }) {
+  need(isString(waypointId) && waypointId !== '' && isString(diagramId) && diagramId !== ''
+    && position && Number.isFinite(position.x) && Number.isFinite(position.y),
+  'waypointId, diagramId and position {x, y} are required');
+  const w = waypointOf(files, waypointId);
+  need(w, `Unknown waypoint ${waypointId}`);
+  const on = diagramFile(files, diagramId);
+  need(on, `Unknown diagram ${diagramId}`);
+  need((w.diagramId ?? MAP) !== diagramId && homeOf(files, waypointId) !== on, 'A waypoint cannot appear on its own home diagram');
+  need(w.opensDiagramId !== diagramId, 'A door cannot appear on the diagram it opens');
+  need(!files.some(f => f.file.appearances.some(a => a.waypointId === waypointId && a.diagramId === diagramId)),
+    'This waypoint already appears on that diagram');
+  insertSorted(on.file.appearances, { waypointId, diagramId, position: { x: position.x, y: position.y } }, byAppearance);
+  return { journal: { diagram: on.file.diagram.name, what: 'showed elsewhere', waypoint: w.label, ids: [waypointId, diagramId] } };
+}
+
+function removeAppearance(files, { waypointId, diagramId }) {
+  need(isString(waypointId) && isString(diagramId), 'waypointId and diagramId must be strings');
+  const f = files.find(g => g.file.appearances.some(a => a.waypointId === waypointId && a.diagramId === diagramId));
+  if (!f) throw new HttpError(404, 'Appearance not found');
+  const gone = f.file.appearances.filter(a => a.waypointId === waypointId && a.diagramId === diagramId);
+  f.file.appearances = f.file.appearances.filter(a => !gone.includes(a));
+  return { journal: { diagram: f.file.diagram.name, what: 'unshowed', waypoint: titleOf(files, waypointId), ids: [waypointId, diagramId] },
+    reply: { removed: { waypoints: [], appearances: gone, edges: [], stops: [] } } };
+}
+
+// ── Tours: app/api/tours/route.ts and [id]/route.ts. A tour is kept in its diagram's file,
+// sorted by id, as { id, name, description, createdAt, updatedAt, diagramId, stops }.
+
+const tourOf = (files, id) => {
+  need(isString(id), 'tourId must be a string');
+  const f = files.find(g => (g.file.tours ?? []).some(t => t.id === id));
+  if (!f) throw new HttpError(404, `no tour "${id}"`);
+  return { f, t: f.file.tours.find(t => t.id === id) };
+};
+// map-store.ts storedStops: in order, each { waypointId }, a narrative only when it has words.
+const storedStops = stops => stops.map(s => {
+  const narrative = isString(s.narrative) ? s.narrative.trim() : '';
+  return { waypointId: s.waypointId, ...(narrative ? { narrative } : {}) };
+});
+const tourLine = (f, t, what) => ({ diagram: f.file.diagram.name, what, tour: t.name, ids: [t.id, f.file.diagram.id] });
+
+function addTour(files, { id, name, diagramId }) {
+  need(isString(id) && /^t-\d+-[a-z0-9]+$/.test(id), 'id must be t-<ms>-<random>');
+  need(isString(name) && name.trim() !== '', 'name must be a non-empty string');
+  need(diagramId === undefined || isString(diagramId), 'diagramId must be a string');
+  const f = diagramFile(files, diagramId || MAP);
+  need(f, `unknown diagram ${diagramId}`);
+  if (files.some(g => (g.file.tours ?? []).some(t => t.id === id))) throw new HttpError(409, `tour "${id}" already exists`);
+  const stamp = new Date().toISOString();
+  const tour = { id, name, description: '', createdAt: stamp, updatedAt: stamp, diagramId: f.file.diagram.id, stops: [] };
+  insertSorted(f.file.tours ??= [], tour, byId);
+  return { journal: tourLine(f, tour, 'made a tour') };
+}
+
+// A new name (not empty), description or list of stops; every save counts as a change.
+function setTour(files, { tourId, name, description, stops }) {
+  const { f, t } = tourOf(files, tourId);
+  need(name === undefined || (isString(name) && name.trim() !== ''), 'name must be a non-empty string');
+  need(description === undefined || isString(description), 'description must be a string');
+  need(stops === undefined || (Array.isArray(stops) && stops.every(s => s && isString(s.waypointId))),
+    'stops must be [{ waypointId }, …]');
+  if (stops !== undefined) t.stops = storedStops(stops);
+  if (name !== undefined) t.name = name;
+  if (description !== undefined) t.description = description;
+  t.updatedAt = new Date().toISOString();
+  return { journal: tourLine(f, t, 'changed a tour') };
+}
+
+function deleteTour(files, { tourId }) {
+  const { f, t } = tourOf(files, tourId);
+  f.file.tours = f.file.tours.filter(x => x !== t);
+  return { journal: tourLine(f, t, 'deleted a tour'),
+    reply: { removed: { waypoints: [], appearances: [], edges: [], stops: [], tours: [t] } } };
+}
+
 // Undo: put back what a delete answered. Waypoints first, so each link goes to
-// its source's home; each stop at its old index, lowest first. A record that
-// is already there is left as it is.
+// its source's home; each stop at its old index, lowest first; a tour in its
+// diagram's file, where it sorts. A record that is already there is left as it is.
 function restore(files, { removed }) {
   need(removed && typeof removed === 'object', 'body must be { removed }');
-  const { waypoints = [], appearances = [], edges = [], stops = [] } = removed;
-  need([waypoints, appearances, edges, stops].every(Array.isArray), 'removed must hold arrays');
-  need(waypoints.length + edges.length > 0, 'nothing to restore');
+  const { waypoints = [], appearances = [], edges = [], stops = [], tours = [] } = removed;
+  need([waypoints, appearances, edges, stops, tours].every(Array.isArray), 'removed must hold arrays');
+  need(waypoints.length + appearances.length + edges.length + tours.length > 0, 'nothing to restore');
+  for (const t of tours) {
+    need(isString(t?.id) && Array.isArray(t.stops), 'a tour needs an id and stops');
+    if (!files.some(f => (f.file.tours ?? []).some(x => x.id === t.id))) insertSorted(fileFor(files, t.diagramId).file.tours ??= [], t, byId);
+  }
   for (const w of waypoints) {
     need(isString(w?.id), 'a waypoint needs an id');
     if (!waypointOf(files, w.id)) insertSorted(fileFor(files, w.diagramId).file.waypoints, w, byId);
@@ -311,29 +673,133 @@ function restore(files, { removed }) {
     return { journal: { diagram: home.file.diagram.name, what: 'restored', waypoint: w.label, ids: [w.id, home.file.diagram.id] } };
   }
   const e = edges[0];
-  const home = files.find(f => f.file.edges.some(x => x.id === e.id));
-  return { journal: { diagram: home.file.diagram.name, what: 'restored', link: linkName(files, e), ids: [e.id, home.file.diagram.id] } };
+  if (e) {
+    const home = files.find(f => f.file.edges.some(x => x.id === e.id));
+    return { journal: { diagram: home.file.diagram.name, what: 'restored', link: linkName(files, e), ids: [e.id, home.file.diagram.id] } };
+  }
+  if (tours.length > 0) {
+    const { f, t } = tourOf(files, tours[0].id);
+    return { journal: tourLine(f, t, 'restored') };
+  }
+  const a = appearances[0];
+  const on = diagramFile(files, a?.diagramId);
+  need(on, `Unknown diagram ${a?.diagramId}`);
+  return { journal: { diagram: on.file.diagram.name, what: 'restored', waypoint: titleOf(files, a.waypointId), ids: [a.waypointId, a.diagramId] } };
 }
 
 const ROUTES = {
-  move, retitle, describe, restore, 'set-type': setType,
+  move, retitle, describe, restore, 'set-type': setType, 'set-door': setDoor,
   'add-waypoint': addWaypoint, 'delete-waypoint': deleteWaypoint,
-  'add-link': addLink, 'delete-link': deleteLink,
+  'add-link': addLink, 'delete-link': deleteLink, 'set-link': setLink,
+  'add-appearance': addAppearance, 'remove-appearance': removeAppearance,
+  'add-diagram': addDiagram, 'rename-diagram': renameDiagram,
+  'add-tour': addTour, 'set-tour': setTour, 'delete-tour': deleteTour,
 };
 
-// Read the map, apply one write, write the files it changed, journal it.
-function apply(route, body) {
+// Read the map, apply one write, write the files it changed, journal it, and log what it
+// changed: the route, the request, the record ids and the files, never the words.
+function apply(route, body, id) {
   const files = readFiles();
   const { journal: line, reply } = ROUTES[route](files, body);
-  writeChanged(files);
+  const written = writeChanged(files);
   journal(line);
+  log('write', route, { id, ids: line.ids, files: written.length ? written : 'none',
+    removed: reply?.removed ? Object.values(reply.removed).reduce((n, list) => n + (Array.isArray(list) ? list.length : 0), 0) : undefined });
   return reply ?? {};
 }
 
 let queue = Promise.resolve(); // writes run one at a time, read-modify-write
 const enqueue = fn => { const p = queue.then(fn); queue = p.catch(() => {}); return p; };
 
+// The journal tells us which names to feature first. Only differences from
+// HEAD count: the journal also contains edits since undone or committed.
+const git = promisify(execFile);
+const gitRead = async (...args) => (await git('git', ['--no-optional-locks', ...args],
+  { cwd: mapDir, timeout: 3000, maxBuffer: 8 * 1024 * 1024 })).stdout;
+
+function describeDiagram(before, after, files, recent) {
+  const name = (after ?? before).diagram.name;
+  if (!after) return `Removed diagram “${name}”`;
+  const groups = new Map();
+  const records = rows => new Map((rows ?? []).map(r => [r.id ?? r.waypointId, r]));
+  for (const [key, kind] of [['waypoints', 'waypoint'], ['edges', 'link'], ['tours', 'tour'], ['appearances', 'appearance']]) {
+    const old = records(before?.[key]), now = records(after[key]);
+    for (const id of new Set([...old.keys(), ...now.keys()])) {
+      const a = old.get(id), b = now.get(id);
+      if (isDeepStrictEqual(a, b)) continue;
+      const action = !a ? 'Added' : !b ? 'Removed'
+        : b.position && isDeepStrictEqual({ ...a, position: b.position }, b) ? 'Moved'
+        : a.label !== b.label && key === 'waypoints' ? 'Renamed' : 'Edited';
+      const r = b ?? a;
+      const label = key === 'edges' ? linkName(files, r) : key === 'appearances' ? titleOf(files, id) : r.label ?? r.name;
+      const group = `${action} ${kind}`;
+      if (!groups.has(group)) groups.set(group, []);
+      groups.get(group).push({ label, rank: recent.get(id) ?? -1 });
+    }
+  }
+  const title = !before ? `Added diagram “${name}”`
+    : before.diagram.name !== name ? `Renamed “${before.diagram.name}” to “${name}”`
+    : groups.size ? name : `Updated file for “${name}”`;
+  const lines = [title];
+  for (const [group, rows] of groups) {
+    rows.sort((a, b) => b.rank - a.rank);
+    const examples = rows.slice(0, 3).map(r => `“${r.label}”`).join(', ');
+    const count = rows.length;
+    lines.push(`• ${group}${count > 1 ? 's' : ''} — ${examples}${count > 3 ? ` and ${count - 3} more` : ''}`);
+  }
+  return lines.join('\n');
+}
+
+async function commitReview() {
+  let entries = [];
+  const warnings = [];
+  try {
+    entries = fs.readFileSync(path.join(mapDir, '.journal.jsonl'), 'utf8')
+      .split('\n').filter(Boolean).map(line => JSON.parse(line)).filter(e => e?.ids?.length && e.what);
+  } catch (e) {
+    if (e.code !== 'ENOENT') warnings.push('The local edit journal could not be read.');
+  }
+  const recent = new Map(entries.map((e, i) => [e.ids[0], i]));
+  const result = { ok: true, journaled: entries.length > 0, clean: false };
+  try {
+    // -z gives unquoted paths relative to the repository root. Restrict
+    // both the status query and every file read to this map's own folder.
+    const status = await gitRead('status', '--porcelain', '-z', '--no-renames', '--untracked-files=all', '--', ':(glob)*.json');
+    const changed = new Map();
+    for (const row of status.split('\0').filter(Boolean)) {
+      const name = path.basename(row.slice(3));
+      if (!changed.has(name)) changed.set(name, row[0]);
+    }
+    result.clean = changed.size === 0;
+    const files = readFiles();
+    const pairs = [];
+    for (const [name, flag] of changed) {
+      const before = flag === '?' || flag === 'A' ? null : JSON.parse(await gitRead('show', 'HEAD:./' + name));
+      const after = files.find(f => f.name === name)?.file;
+      if (before || after) pairs.push({ before, after });
+    }
+    // Include names of removed targets when describing links and appearances.
+    for (const { before } of pairs) if (before) files.push({ file: before });
+    const diagrams = pairs.map(({ before, after }) => describeDiagram(before, after, files, recent));
+    result.summary = result.clean ? 'No map changes to commit.' : diagrams.join('\n\n') || 'The staging area has changed.';
+  } catch {
+    result.clean = false;
+    warnings.push('Could not compare this map with Git.');
+    result.summary = entries.length ? 'Recent journal entries may include earlier edits.\n' + entries.slice(-5)
+      .map(e => `• ${e.diagram} — ${e.what} ${e.waypoint ?? e.link ?? e.tour ?? ''}`.trim()).join('\n')
+      : 'No change summary is available.';
+  }
+  if (warnings.length) result.warning = warnings.join(' ');
+  return result;
+}
+
+// An answer. A refusal's reason is kept on the response for its log line.
 const send = (res, status, body, type = 'application/json; charset=utf-8') => {
+  if (status >= 400) {
+    let why = body;
+    try { why = JSON.parse(body).error ?? body; } catch { /* plain text */ }
+    res.logError = String(why);
+  }
   res.writeHead(status, { 'Content-Type': type, 'Cache-Control': 'no-store' });
   res.end(body);
 };
@@ -341,31 +807,75 @@ const send = (res, status, body, type = 'application/json; charset=utf-8') => {
 http.createServer((req, res) => {
   const url = new URL(req.url, 'http://x');
   const route = url.pathname.startsWith('/declare/api/') ? url.pathname.slice('/declare/api/'.length) : null;
+  // Every request under /declare/api/ is an entry line as it arrives and an exit line, with the
+  // same id, when its answer has gone (a refusal adds a [refuse] line before the exit). An entry
+  // with no exit is a request the server died or hung in. The ping and api/log are quiet: their
+  // lines are written only when they fail, entry and exit together.
+  const id = route === null ? 0 : ++requests;
+  const quiet = route === 'ping' || (route === 'log' && req.method === 'POST');
+  const entry = () => log('route', 'request', { phase: 'entry', id, method: req.method, path: url.pathname });
+  if (route !== null) {
+    const start = Date.now();
+    if (!quiet) entry();
+    res.on('close', () => {
+      const status = res.statusCode, failed = status >= 400 || !res.writableFinished;
+      if (quiet && !failed) return;
+      if (quiet) entry();
+      if (status >= 400) log('refuse', route, { id, status, error: res.logError, ids: res.logIds?.length ? res.logIds : undefined });
+      log('route', 'request', { phase: 'exit', id, status, ms: Date.now() - start, aborted: res.writableFinished ? undefined : true });
+    });
+  }
   if (req.method === 'POST' && route !== null) {
-    if (!Object.hasOwn(ROUTES, route)) return send(res, 404, JSON.stringify({ ok: false, error: `no route "${route}"` }));
+    if (route !== 'log' && !Object.hasOwn(ROUTES, route)) return send(res, 404, JSON.stringify({ ok: false, error: `no route "${route}"` }));
     let raw = '';
     req.on('data', c => { raw += c; });
     req.on('end', () => {
       let body;
       try { body = JSON.parse(raw); } catch { return send(res, 400, JSON.stringify({ ok: false, error: 'invalid JSON' })); }
-      enqueue(() => apply(route, body ?? {}))
+      // A line from the viewer: into the log, nowhere else.
+      if (route === 'log') {
+        const { line, error } = viewerLine(body);
+        if (error) return send(res, 400, JSON.stringify({ ok: false, error }));
+        log(...line);
+        return send(res, 200, '{"ok":true}');
+      }
+      res.logIds = idsOf(body);
+      enqueue(() => { const before = changedAt(); const reply = apply(route, body ?? {}, id); return { ...reply, before, changed: changedAt() }; })
         .then(reply => send(res, 200, JSON.stringify({ ok: true, ...reply })))
         .catch(e => send(res, e.status ?? 500, JSON.stringify({ ok: false, error: e.message })));
     });
     return;
   }
   if (req.method !== 'GET' && req.method !== 'HEAD') return send(res, 405, '{"ok":false,"error":"method not allowed"}');
-  // The viewer asks this once: an answer means its edits can be saved here.
-  if (url.pathname === '/declare/api/ping') return mapStatus(dirty => send(res, 200, JSON.stringify({ ok: true, dirty })));
-  // Every diagram in the map folder, so the viewer can load those no door reaches.
-  if (url.pathname === '/declare/api/diagrams') {
-    const diagrams = fs.readdirSync(mapDir).filter(n => n.endsWith('.json') && !n.startsWith('.')).sort().map(n => n.slice(0, -5));
-    return send(res, 200, JSON.stringify({ ok: true, diagrams }));
+  // An answer means the viewer's edits to this map can be saved here; asked again every
+  // few seconds, `changed` says whether the map has changed since. Not logged unless it fails.
+  if (route === 'ping') {
+    try {
+      const changed = changedAt();
+      return mapStatus(dirty => send(res, 200, JSON.stringify({ ok: true, map: mapName, changed, dirty })));
+    }
+    catch (e) { return send(res, 500, JSON.stringify({ ok: false, error: e.message })); }
   }
+  if (route === 'commit-review') {
+    return queue.then(commitReview).then(review => send(res, 200, JSON.stringify(review)))
+      .catch(() => send(res, 500, JSON.stringify({ ok: false, error: 'Could not review the map.' })));
+  }
+  // Every diagram in the map folder, so the viewer can load those no door reaches.
+  if (route === 'diagrams') {
+    try {
+      const diagrams = fs.readdirSync(mapDir).filter(n => n.endsWith('.json') && !n.startsWith('.')).sort().map(n => n.slice(0, -5));
+      return send(res, 200, JSON.stringify({ ok: true, map: mapName, diagrams }));
+    } catch (e) { return send(res, 500, JSON.stringify({ ok: false, error: e.message })); }
+  }
+  if (route !== null) return send(res, 404, JSON.stringify({ ok: false, error: `no route "${route}"` }));
   let p;
   try { p = decodeURIComponent(url.pathname); } catch { return send(res, 400, 'bad path', TYPES['.txt']); }
-  let file = path.join(root, p);
-  if (file !== root && !file.startsWith(root + path.sep)) return send(res, 403, 'forbidden', TYPES['.txt']);
+  // /maps/<map>/… is the map folder, wherever it is; anything else is the repo. Each
+  // stays inside its own folder.
+  const inMap = p.startsWith(`/maps/${mapName}/`);
+  const top = inMap ? mapDir : root;
+  let file = inMap ? path.join(mapDir, p.slice(`/maps/${mapName}/`.length)) : path.join(root, p);
+  if (file !== top && !file.startsWith(top + path.sep)) return send(res, 403, 'forbidden', TYPES['.txt']);
   if (fs.existsSync(file) && fs.statSync(file).isDirectory()) file = path.join(file, 'index.html');
   if (!fs.existsSync(file)) return send(res, 404, 'not found', TYPES['.txt']);
   const ext = path.extname(file);
@@ -375,5 +885,8 @@ http.createServer((req, res) => {
   if (req.method === 'HEAD') return res.end();
   fs.createReadStream(file).pipe(res);
 }).listen(port, '127.0.0.1', () => {
-  console.log(`Declare viewer: http://127.0.0.1:${port}/declare/  (map: ${path.relative(root, mapDir) || '.'})`);
+  const where = path.relative(root, mapDir);
+  const page = `http://127.0.0.1:${port}/declare/` + (mapName === 'studio' ? '' : `?map=${encodeURIComponent(mapName)}`);
+  log('server', 'start', { port, map: mapName, dir: mapDir, pid: process.pid, node: process.version });
+  console.log(`Declare viewer: ${page}  (map: ${where.startsWith('..') || path.isAbsolute(where) ? mapDir : where || '.'})`);
 });

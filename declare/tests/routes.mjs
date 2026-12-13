@@ -2,19 +2,41 @@
 // touched). Each edit is checked at the byte level: the files stay in map-files.ts's format,
 // records stay sorted, a new record lands where it sorts in the right file, and an edit undone
 // (retitled back, added then deleted, deleted then restored) leaves every file as it was.
+// A diagram is made with its door (its own file, in the format, and the door where it sorts) and
+// renamed; a tour is made in its diagram's file, its name, description and stops set, deleted and
+// restored byte for byte. A link's label, end symbols and line are set (a new field at the
+// record's end, as React adds it) and taken off again, as it was. A waypoint is shown on another
+// diagram (its appearance where it sorts in that diagram's file), removed and restored byte for
+// byte; an appearance the map had is removed with its links and stops left alone, and restored.
+// A door is set (set-door: one field of one line, an appearance on the diagram it opens taken
+// away) and cleared, as it was, and its refusals change nothing.
+// Every refusal leaves every file as it was, and makes none.
+// The log (.server.log; README's "Log vocabulary"): every line `<time> [<category>] op=…`;
+// [server] start, gitignore, folder-made, dmap-made, log-rotated; a [route] entry and exit per
+// request with one id, and an entry with no exit found; [write] with the request's id, the ids
+// and files; [refuse] with status, error and ids; ping not logged; api/log's [viewer] and
+// [reload] lines, quoted where needed, capped, refused when malformed, never journalled; the log
+// turned over at 1 MB into one old copy; the log's line added to an existing .gitignore; and
+// none of it moving `changed`.
 // The journal gets one line per edit, with its own `what`.
+// The scratch copy is outside the repo, so it also checks --map anywhere: the folder is served at
+// /maps/<its name>/ (and nothing outside it is), the banner gives the page with ?map=, ping and
+// api/diagrams name the map, ping's `changed` moves with each write and with a change made outside
+// the server, and each write answers `before` and `changed`. A second server on a folder that
+// isn't there yet makes it, with an empty Overview d-map.json, and a third leaves that alone.
 //   node ~/cognitive-tours/declare/tests/routes.mjs
 
-import { spawn } from "node:child_process";
-import { cpSync, mkdtempSync, readFileSync, readdirSync, rmSync, existsSync } from "node:fs";
+import { execFileSync, spawn } from "node:child_process";
+import { cpSync, mkdtempSync, readFileSync, readdirSync, rmSync, existsSync, utimesSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import assert from "node:assert/strict";
 
 const repo = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const dir = mkdtempSync(join(tmpdir(), "ct-routes-"));
+const spare = mkdtempSync(join(tmpdir(), "ct-fresh-"));       // a map folder made by the server
 cpSync(join(repo, "maps", "studio"), dir, { recursive: true, filter: (p) => !p.endsWith(".journal.jsonl") });
 
 // map-files.ts render(): the format every file must keep.
@@ -30,6 +52,7 @@ const journal = () => existsSync(join(dir, ".journal.jsonl"))
 
 let checks = 0;
 const check = (fn, what) => { fn(); checks++; if (process.env.VERBOSE) console.log("ok", what); };
+const checkAsync = async (fn, what) => { await fn(); checks++; if (process.env.VERBOSE) console.log("ok", what); };
 
 // Every file in the format, every list sorted as map-files.ts sorts it.
 function wellFormed() {
@@ -51,7 +74,8 @@ const changed = (was) => { const now = texts(); return Object.keys(now).filter((
 const freePort = () => new Promise((ok) => { const s = createServer(); s.listen(0, "127.0.0.1", () => { const p = s.address().port; s.close(() => ok(p)); }); });
 const port = await freePort();
 const server = spawn(process.execPath, [join(repo, "server.mjs"), "--map", dir, "--port", String(port)], { stdio: ["ignore", "pipe", "inherit"] });
-await new Promise((ok) => server.stdout.once("data", ok));
+const banner = String(await new Promise((ok) => server.stdout.once("data", ok)));
+const mapName = basename(dir);
 
 const post = async (route, body) => {
   const r = await fetch(`http://127.0.0.1:${port}/declare/api/${route}`, { method: "POST", body: JSON.stringify(body) });
@@ -62,18 +86,32 @@ try {
   const original = texts();
   wellFormed();
 
-  // ── the ping the viewer asks before offering editing.
+  // ── the ping the viewer asks before offering editing, and again every few seconds.
   const ping = await fetch(`http://127.0.0.1:${port}/declare/api/ping`);
   check(() => assert.equal(ping.status, 200), "ping answers");
   const pong = await ping.json();
-  check(() => assert.deepEqual(pong, { ok: true }), "ping says ok");
+  check(() => assert.deepEqual(Object.keys(pong), ["ok", "map", "changed"]), "ping says ok, the map and when it changed");
+  check(() => assert.deepEqual([pong.ok, pong.map], [true, mapName]), "ping names the map folder");
+  check(() => assert.ok(Number.isFinite(pong.changed) && pong.changed > 0), "ping's changed is a time");
+  const changedNow = async () => (await (await fetch(`http://127.0.0.1:${port}/declare/api/ping`)).json()).changed;
+
+  // ── the map folder, outside the repo, is served at /maps/<its name>/: reads and writes are one folder.
+  check(() => assert.ok(!dir.startsWith(repo), "the scratch map is outside the repo"), "a map outside the repo");
+  check(() => assert.ok(banner.includes(`/declare/?map=${mapName}`), `the banner names the page with ?map=: ${banner}`), "banner has ?map=");
+  const served = await fetch(`http://127.0.0.1:${port}/maps/${mapName}/d-map.json`);
+  check(() => assert.equal(served.status, 200), "the map's file is served");
+  await checkAsync(async () => assert.equal(await served.text(), readFileSync(join(dir, "d-map.json"), "utf-8")), "the file served is the map folder's");
+  await checkAsync(async () => assert.equal((await fetch(`http://127.0.0.1:${port}/maps/${mapName}/d-nope.json`)).status, 404), "a missing map file is 404");
+  const escape = await fetch(`http://127.0.0.1:${port}/maps/${mapName}/..%2f..%2f..%2fetc%2fhosts`);
+  check(() => assert.equal(escape.status, 403), "a path out of the map folder is refused");
+  await checkAsync(async () => assert.equal((await fetch(`http://127.0.0.1:${port}/declare/app.declare`)).status, 200), "the repo is still served");
 
   // ── the list of every diagram file, for the viewer to load those no door reaches.
   const list = await fetch(`http://127.0.0.1:${port}/declare/api/diagrams`);
   check(() => assert.equal(list.status, 200), "diagrams answers");
   const listed = await list.json();
   const onDisk = readdirSync(dir).filter((n) => n.endsWith(".json")).sort().map((n) => n.slice(0, -5));
-  check(() => assert.deepEqual(listed, { ok: true, diagrams: onDisk }), "diagrams lists every file, by id, sorted");
+  check(() => assert.deepEqual(listed, { ok: true, map: mapName, diagrams: onDisk }), "diagrams lists every file, by id, sorted");
   check(() => assert.ok(listed.diagrams.includes("d-screencast"), "Screencast, which no door opens, is listed"), "a diagram no door opens");
   check(() => assert.ok(!listed.diagrams.some((id) => id.startsWith(".")), "a dotfile is listed"), "no dotfiles");
   const all = parsed();
@@ -83,15 +121,27 @@ try {
 
   // ── retitled, and back: one line changes, then none.
   const w0 = all["d-map.json"].waypoints[1];
+  const quiet = await changedNow();
+  await checkAsync(async () => assert.equal(await changedNow(), quiet), "changed holds still while nothing changes");
   let r = await post("retitle", { waypointId: w0.id, label: "A new title" });
   check(() => assert.equal(r.ok, true), "retitle ok");
+  // A write answers when the map changed just before it and just after: the viewer's own writes are
+  // told apart from another's by these.
+  check(() => assert.equal(r.before, quiet), "a write's before is the map's last change");
+  check(() => assert.ok(r.changed > r.before, "a write moves changed"), "a write moves changed");
+  await checkAsync(async () => assert.equal(await changedNow(), r.changed), "ping answers the write's changed");
   check(() => assert.deepEqual(changed(original), ["d-map.json"]), "retitle touches its home file only");
   const diff = texts()["d-map.json"].split("\n").filter((l, i) => l !== original["d-map.json"].split("\n")[i]);
   check(() => assert.equal(diff.length, 1), "retitle changes one line");
   check(() => assert.equal(JSON.parse(diff[0].replace(/,$/, "")).label, "A new title"), "the line carries the title");
   wellFormed();
-  await post("retitle", { waypointId: w0.id, label: w0.label });
+  const back = await post("retitle", { waypointId: w0.id, label: w0.label });
   check(() => assert.deepEqual(texts(), original), "retitled back: as it was");
+  check(() => assert.equal(back.before, r.changed), "the next write's before is the last write's changed");
+  // A change made outside the server (git, an editor) moves changed too.
+  const later = new Date(Date.now() + 5000);
+  utimesSync(join(dir, "d-podcast.json"), later, later);
+  await checkAsync(async () => assert.ok(await changedNow() > back.changed, "a file touched outside the server moves changed"), "outside change seen");
   let j = journal();
   check(() => assert.equal(j.length, 1), "two retitles within a minute are one line");
   check(() => assert.deepEqual(Object.keys(j[0]), ["at", "diagram", "what", "waypoint", "ids"]), "journal fields in order");
@@ -121,6 +171,56 @@ try {
   await post("set-type", { waypointId: w0.id, type: w0.type });
   check(() => assert.deepEqual(texts(), original), "retyped back: as it was");
   check(() => assert.equal(journal().at(-1).type, w0.type), "two retypes within a minute are one line, the last type");
+
+  // ── a door set and cleared (app/api/waypoints/[id] PUT's opensDiagramId): one field of one line.
+  const plain = all["d-map.json"].waypoints.find((w) => !w.opensDiagramId);
+  check(() => assert.equal(plain.opensDiagramId, null), "a waypoint on Overview that opens nothing");
+  r = await post("set-door", { waypointId: plain.id, opensDiagramId: "d-screencast" });
+  check(() => assert.equal(r.ok, true), "set-door ok");
+  check(() => assert.ok(Number.isFinite(r.before) && r.changed >= r.before), "set-door answers before and changed");
+  check(() => assert.deepEqual(changed(original), ["d-map.json"]), "set-door touches its home file only");
+  const doorLines = texts()["d-map.json"].split("\n").filter((l, i) => l !== original["d-map.json"].split("\n")[i]);
+  check(() => assert.equal(doorLines.length, 1), "set-door changes one line");
+  check(() => assert.deepEqual(JSON.parse(doorLines[0].replace(/,$/, "")), { ...plain, opensDiagramId: "d-screencast" }), "the line differs only in what it opens");
+  wellFormed();
+  j = journal();
+  check(() => assert.deepEqual(Object.keys(j.at(-1)), ["at", "diagram", "what", "waypoint", "opens", "ids"]), "set a door: fields in order");
+  check(() => assert.deepEqual([j.at(-1).what, j.at(-1).waypoint, j.at(-1).opens, j.at(-1).ids],
+    ["set a door", plain.label, "Screencast", [plain.id, "d-map"]]), "set a door line");
+  const doorSet = texts();
+  for (const [body, status] of [
+    [{ waypointId: plain.id, opensDiagramId: "d-nope" }, 400],              // no such diagram
+    [{ waypointId: plain.id, opensDiagramId: "d-map" }, 400],               // its own home
+    [{ waypointId: "w-nope", opensDiagramId: "d-podcast" }, 404],         // no such waypoint
+    [{ waypointId: plain.id }, 400],                                         // nothing said
+    [{ waypointId: plain.id, opensDiagramId: 7 }, 400],                      // not a diagram id
+  ]) {
+    r = await post("set-door", body);
+    check(() => assert.equal(r.status, status, `set-door ${JSON.stringify(body)}`), "set-door refused");
+  }
+  check(() => assert.deepEqual(texts(), doorSet), "set-door refusals: as it was");
+  r = await post("set-door", { waypointId: plain.id, opensDiagramId: "" });
+  check(() => assert.equal(r.ok, true), "set-door cleared with \"\"");
+  check(() => assert.deepEqual(texts(), original), "a door set then cleared: every file as it was");
+  check(() => assert.equal(journal().at(-1).opens, null), "a cleared door's line opens null");
+  check(() => assert.equal(journal().length, j.length), "set and cleared within a minute are one line");
+  await post("set-door", { waypointId: plain.id, opensDiagramId: "d-screencast" });
+  r = await post("set-door", { waypointId: plain.id, opensDiagramId: null });
+  check(() => assert.deepEqual(texts(), original), "cleared with null: as it was");
+  // A door to a diagram it appears on takes the appearance away: it is the frame box there.
+  const shownFile = Object.keys(all).find((n) => all[n].appearances.length > 0);
+  const visit = all[shownFile].appearances[0];
+  const shownW = waypoints.find((w) => w.id === visit.waypointId);
+  check(() => assert.ok(shownW && shownW.id !== plain.id), "a waypoint shown on another diagram");
+  r = await post("set-door", { waypointId: visit.waypointId, opensDiagramId: visit.diagramId });
+  check(() => assert.equal(r.ok, true), "set-door to a diagram it appears on ok");
+  check(() => assert.ok(!parsed()[shownFile].appearances.some((a) => a.waypointId === visit.waypointId && a.diagramId === visit.diagramId)),
+    "its appearance there is gone");
+  check(() => assert.equal(Object.values(parsed()).flatMap((f) => f.waypoints).find((w) => w.id === visit.waypointId).opensDiagramId, visit.diagramId), "it opens that diagram");
+  wellFormed();
+  await post("set-door", { waypointId: visit.waypointId, opensDiagramId: shownW.opensDiagramId ?? null });
+  await post("add-appearance", { waypointId: visit.waypointId, diagramId: visit.diagramId, position: visit.position });
+  check(() => assert.deepEqual(texts(), original), "door cleared and appearance put back: as it was");
 
   // ── added on a diagram, where it sorts, then deleted.
   const podcast = all["d-podcast.json"];
@@ -175,6 +275,305 @@ try {
   await post("restore", { removed: r.removed });
   check(() => assert.deepEqual(texts(), original), "link deleted then restored: as it was");
 
+  // ── a diagram made with its door, in one write: a file of its own, and the door where it sorts.
+  const did = "d-1797000000000-abc123", door = "w-1797000000000-door01";
+  const doorBody = { id: door, label: "Signal flow", type: "Group", position: { x: 40, y: 60 }, diagramId: podcast.diagram.id };
+  r = await post("add-diagram", { diagram: { id: did, name: "  Signal flow  " }, door: doorBody });
+  check(() => assert.equal(r.ok, true), "add-diagram ok");
+  check(() => assert.ok(Number.isFinite(r.before) && r.changed >= r.before, "add-diagram answers before and changed"), "add-diagram before/changed");
+  check(() => assert.deepEqual(changed(original).sort(), [`${did}.json`, "d-podcast.json"].sort()), "the new file and the door's file, nothing else");
+  const made = parsed()[`${did}.json`];
+  check(() => assert.equal(texts()[`${did}.json`], render(made)), "the new diagram's file is in the format");
+  check(() => assert.deepEqual(Object.keys(made.diagram), ["id", "name", "createdAt"]), "the diagram record's fields, as React makes it");
+  check(() => assert.deepEqual([made.diagram.id, made.diagram.name], [did, "Signal flow"]), "the name trimmed");
+  check(() => assert.ok(!Number.isNaN(Date.parse(made.diagram.createdAt))), "createdAt is a time");
+  check(() => assert.deepEqual([made.waypoints, made.appearances, made.edges, made.tours], [[], [], [], []]), "with nothing on it");
+  check(() => assert.deepEqual(parsed()["d-podcast.json"].waypoints.find((w) => w.id === door),
+    { ...doorBody, opensDiagramId: did }), "the door, as React makes it, opening the new diagram");
+  wellFormed();
+  const listedNow = await (await fetch(`http://127.0.0.1:${port}/declare/api/diagrams`)).json();
+  check(() => assert.ok(listedNow.diagrams.includes(did), "api/diagrams lists the new diagram at once"), "new diagram listed");
+  j = journal();
+  check(() => assert.deepEqual(Object.keys(j.at(-1)), ["at", "diagram", "what", "waypoint", "ids"]), "made-a-diagram fields in order");
+  check(() => assert.deepEqual([j.at(-1).diagram, j.at(-1).what, j.at(-1).waypoint, j.at(-1).ids],
+    ["Signal flow", "made a diagram", "Signal flow", [did, podcast.diagram.id]]), "made-a-diagram line");
+  // Each refusal leaves every file as it was, and makes no file.
+  const withDiagram = texts();
+  for (const [body, status] of [
+    [{ diagram: { id: "d-1797000000001-aaaaaa", name: "   " }, door: { ...doorBody, id: "w-1797000000001-aaaaaa" } }, 400],
+    [{ diagram: { id: "d-1797000000001-aaaaaa" }, door: { ...doorBody, id: "w-1797000000001-aaaaaa" } }, 400],
+    [{ diagram: { id: did, name: "Again" }, door: { ...doorBody, id: "w-1797000000001-aaaaaa" } }, 409],
+    [{ diagram: { id: "d-podcast", name: "Again" }, door: { ...doorBody, id: "w-1797000000001-aaaaaa" } }, 409],
+    [{ diagram: { id: "d-1797000000001-aaaaaa", name: "X" }, door: { ...doorBody, id: "w-1797000000001-aaaaaa", diagramId: "d-nope" } }, 404],
+    [{ diagram: { id: "d-1797000000001-aaaaaa", name: "X" }, door: { ...doorBody, id: door } }, 409],
+    [{ diagram: { id: "d-1797000000001-aaaaaa", name: "X" }, door: { ...doorBody, id: "w-1797000000001-aaaaaa", type: "Widget" } }, 400],
+    [{ diagram: { id: "../escape", name: "X" }, door: { ...doorBody, id: "w-1797000000001-aaaaaa" } }, 400],
+    [{ diagram: { id: "d-1797000000001-aaaaaa", name: "X" } }, 400],
+  ]) {
+    r = await post("add-diagram", body);
+    check(() => assert.equal(r.status, status, `add-diagram ${JSON.stringify(body)}`), "add-diagram refused");
+  }
+  check(() => assert.deepEqual(texts(), withDiagram), "add-diagram refusals: as it was, and no file made");
+
+  // ── renamed, trimmed: one line changes; renamed back, none. Refusals change nothing.
+  r = await post("rename-diagram", { diagramId: did, name: " Signals " });
+  check(() => assert.equal(r.ok, true), "rename-diagram ok");
+  const renamedLines = texts()[`${did}.json`].split("\n").filter((l, i) => l !== withDiagram[`${did}.json`].split("\n")[i]);
+  check(() => assert.equal(renamedLines.length, 1), "rename changes one line");
+  check(() => assert.equal(parsed()[`${did}.json`].diagram.name, "Signals"), "the new name, trimmed");
+  check(() => assert.deepEqual(Object.keys(parsed()[`${did}.json`].diagram), ["id", "name", "createdAt"]), "the record keeps its fields in order");
+  wellFormed();
+  r = await post("rename-diagram", { diagramId: did, name: "Signal flow" });
+  check(() => assert.deepEqual(texts(), withDiagram), "renamed back: as it was");
+  j = journal();
+  check(() => assert.deepEqual([j.at(-1).diagram, j.at(-1).what, j.at(-1).ids], ["Signal flow", "renamed a diagram", [did, did]]),
+    "two renames within a minute are one line, the last name");
+  for (const [body, status] of [
+    [{ diagramId: did, name: "  " }, 400],
+    [{ diagramId: did }, 400],
+    [{ diagramId: "d-nope", name: "X" }, 404],
+  ]) {
+    r = await post("rename-diagram", body);
+    check(() => assert.equal(r.status, status, `rename-diagram ${JSON.stringify(body)}`), "rename-diagram refused");
+  }
+  check(() => assert.deepEqual(texts(), withDiagram), "rename refusals: as it was");
+  // Undone by hand (there is no delete-diagram route): the door deleted, the file removed.
+  await post("delete-waypoint", { waypointId: door });
+  rmSync(join(dir, `${did}.json`));
+  check(() => assert.deepEqual(texts(), original), "door deleted and file removed: as it was");
+
+  // ── a tour made on a diagram, in that diagram's file, as React makes it.
+  const tid = "t-1797000000000-abc123";
+  r = await post("add-tour", { id: tid, name: "A walk", diagramId: podcast.diagram.id });
+  check(() => assert.equal(r.ok, true), "add-tour ok");
+  check(() => assert.ok(Number.isFinite(r.before) && r.changed >= r.before), "add-tour answers before and changed");
+  check(() => assert.deepEqual(changed(original), ["d-podcast.json"]), "the tour goes in its diagram's file");
+  const madeTour = parsed()["d-podcast.json"].tours.find((t) => t.id === tid);
+  check(() => assert.deepEqual(Object.keys(madeTour), ["id", "name", "description", "createdAt", "updatedAt", "diagramId", "stops"]),
+    "the tour record's fields, in the order React writes them");
+  check(() => assert.deepEqual([madeTour.name, madeTour.description, madeTour.diagramId, madeTour.stops], ["A walk", "", podcast.diagram.id, []]),
+    "a name, no description, no stops");
+  check(() => assert.ok(!Number.isNaN(Date.parse(madeTour.createdAt)) && madeTour.updatedAt === madeTour.createdAt), "createdAt and updatedAt");
+  wellFormed();
+  j = journal();
+  check(() => assert.deepEqual(Object.keys(j.at(-1)), ["at", "diagram", "what", "tour", "ids"]), "tour journal fields in order");
+  check(() => assert.deepEqual([j.at(-1).diagram, j.at(-1).what, j.at(-1).tour, j.at(-1).ids],
+    [podcast.diagram.name, "made a tour", "A walk", [tid, podcast.diagram.id]]), "made-a-tour line");
+  const withTour = texts();
+  for (const [body, status] of [
+    [{ id: "t-1797000000001-aaaaaa", diagramId: "d-map" }, 400],
+    [{ id: "t-1797000000001-aaaaaa", name: "  ", diagramId: "d-map" }, 400],
+    [{ id: "nope", name: "X", diagramId: "d-map" }, 400],
+    [{ id: "t-1797000000001-aaaaaa", name: "X", diagramId: "d-nope" }, 400],
+    [{ id: tid, name: "X", diagramId: "d-map" }, 409],
+    [{ id: all["d-map.json"].tours[0].id, name: "X", diagramId: "d-map" }, 409],
+  ]) {
+    r = await post("add-tour", body);
+    check(() => assert.equal(r.status, status, `add-tour ${JSON.stringify(body)}`), "add-tour refused");
+  }
+  check(() => assert.deepEqual(texts(), withTour), "add-tour refusals: as it was");
+
+  // ── its name, description and stops set; each save stamps updatedAt; stops kept as storedStops keeps them.
+  r = await post("set-tour", { tourId: tid, name: "A longer walk" });
+  check(() => assert.equal(r.ok, true), "set-tour ok");
+  r = await post("set-tour", { tourId: tid, description: "Through the **podcast**." });
+  r = await post("set-tour", { tourId: tid, stops: [{ waypointId: a.id }, { waypointId: b.id, narrative: "  " }, { waypointId: w0.id, narrative: " Here. ", extra: 1 }] });
+  check(() => assert.deepEqual(changed(original), ["d-podcast.json"]), "set-tour touches the tour's file only");
+  const setLines = texts()["d-podcast.json"].split("\n").filter((l, i) => l !== withTour["d-podcast.json"].split("\n")[i]);
+  check(() => assert.equal(setLines.length, 1), "set-tour changes one line");
+  const walked = parsed()["d-podcast.json"].tours.find((t) => t.id === tid);
+  check(() => assert.deepEqual(Object.keys(walked), Object.keys(madeTour)), "the record keeps its fields in order");
+  check(() => assert.deepEqual([walked.name, walked.description, walked.createdAt], ["A longer walk", "Through the **podcast**.", madeTour.createdAt]),
+    "name and description set, createdAt kept");
+  check(() => assert.deepEqual(walked.stops, [{ waypointId: a.id }, { waypointId: b.id }, { waypointId: w0.id, narrative: "Here." }]),
+    "stops in order, a narrative only when it has words");
+  check(() => assert.ok(Date.parse(walked.updatedAt) >= Date.parse(madeTour.updatedAt)), "updatedAt stamped");
+  wellFormed();
+  j = journal();
+  check(() => assert.deepEqual([j.at(-1).what, j.at(-1).tour, j.at(-2).what], ["changed a tour", "A longer walk", "made a tour"]),
+    "three set-tours within a minute are one line, with the tour's new name");
+  const walkedTexts = texts();
+  for (const [body, status] of [
+    [{ tourId: "t-nope", name: "X" }, 404],
+    [{ name: "X" }, 400],
+    [{ tourId: tid, name: "  " }, 400],
+    [{ tourId: tid, description: 3 }, 400],
+    [{ tourId: tid, stops: "a" }, 400],
+    [{ tourId: tid, stops: [{ narrative: "no waypoint" }] }, 400],
+  ]) {
+    r = await post("set-tour", body);
+    check(() => assert.equal(r.status, status, `set-tour ${JSON.stringify(body)}`), "set-tour refused");
+  }
+  check(() => assert.deepEqual(texts(), walkedTexts), "set-tour refusals: as it was");
+
+  // ── deleted, answering what restore needs; restored, byte for byte; deleted for good.
+  r = await post("delete-tour", { tourId: tid });
+  check(() => assert.equal(r.ok, true), "delete-tour ok");
+  check(() => assert.deepEqual(r.removed, { waypoints: [], appearances: [], edges: [], stops: [], tours: [walked] }), "delete-tour answers the tour as removed");
+  check(() => assert.ok(!parsed()["d-podcast.json"].tours.some((t) => t.id === tid)), "the tour is gone");
+  check(() => assert.deepEqual(texts()["d-podcast.json"], original["d-podcast.json"]), "and its file is as it was before the tour");
+  check(() => assert.deepEqual(journal().at(-1).what, "deleted a tour"), "deleted-a-tour line");
+  const tourGone = r.removed;
+  r = await post("restore", { removed: tourGone });
+  check(() => assert.equal(r.ok, true), "restore a tour ok");
+  check(() => assert.deepEqual(texts(), walkedTexts), "deleted then restored: byte for byte");
+  j = journal();
+  check(() => assert.deepEqual([j.at(-1).what, j.at(-1).tour, j.at(-1).ids], ["restored", "A longer walk", [tid, podcast.diagram.id]]), "restored-a-tour line");
+  r = await post("delete-tour", { tourId: tid });
+  check(() => assert.deepEqual(texts(), original), "deleted for good: as it was");
+  r = await post("delete-tour", { tourId: tid });
+  check(() => assert.equal(r.status, 404), "a deleted tour is not there to delete");
+  // A tour the map had, with its stops, deleted and restored.
+  const studioTour = all["d-map.json"].tours[0];
+  r = await post("delete-tour", { tourId: studioTour.id });
+  check(() => assert.equal(r.removed.tours[0].stops.length, studioTour.stops.length), "the removed tour keeps its stops");
+  await post("restore", { removed: r.removed });
+  check(() => assert.deepEqual(texts(), original), "the map's tour deleted then restored: as it was");
+  // A restore of a tour already there changes nothing.
+  await post("restore", { removed: r.removed });
+  check(() => assert.deepEqual(texts(), original), "a tour restored twice is there once");
+
+  // ── a link's label, end symbols and line (set-link): a field set where it is, a new field at the
+  //    record's end (as React's PUT adds it), an empty one taken off; set and taken off, as it was.
+  const allEdges = files.flatMap((f) => f.edges);
+  const titleIn = (id) => waypoints.find((w) => w.id === id)?.label ?? id;
+  const linkNameOf = (e) => `${titleIn(e.source)} → ${titleIn(e.target)}`;
+  const edgeFile = (id) => Object.keys(all).find((n) => all[n].edges.some((e) => e.id === id));
+  const bare = allEdges.find((e) => "label" in e && !("startMarker" in e) && !("endMarker" in e) && !("lineStyle" in e));
+  const unlabelled = allEdges.find((e) => !("label" in e));
+  check(() => assert.ok(bare && unlabelled, "the map has a link with no symbols and one with no label"), "links to style");
+  const edgeNow = (id) => parsed()[edgeFile(id)].edges.find((e) => e.id === id);
+  const oneLine = (name) => texts()[name].split("\n").filter((l, i) => l !== original[name].split("\n")[i]).length;
+  r = await post("set-link", { edgeId: bare.id, startMarker: "diamond", endMarker: "bar", lineStyle: "dotted" });
+  check(() => assert.equal(r.ok, true), "set-link ok");
+  check(() => assert.ok(Number.isFinite(r.before) && r.changed >= r.before), "set-link answers before and changed");
+  check(() => assert.deepEqual(changed(original), [edgeFile(bare.id)]), "set-link touches the link's file only");
+  check(() => assert.equal(oneLine(edgeFile(bare.id)), 1), "set-link changes one line");
+  check(() => assert.deepEqual(Object.keys(edgeNow(bare.id)), [...Object.keys(bare), "startMarker", "endMarker", "lineStyle"]),
+    "new fields at the record's end, in React's order");
+  check(() => assert.deepEqual(edgeNow(bare.id), { ...bare, startMarker: "diamond", endMarker: "bar", lineStyle: "dotted" }), "the symbols and line set");
+  wellFormed();
+  j = journal();
+  check(() => assert.deepEqual(Object.keys(j.at(-1)), ["at", "diagram", "what", "link", "ids"]), "changed-a-link fields in order");
+  check(() => assert.deepEqual([j.at(-1).diagram, j.at(-1).what, j.at(-1).link, j.at(-1).ids],
+    [all[edgeFile(bare.id)].diagram.name, "changed a link", linkNameOf(bare), [bare.id, all[edgeFile(bare.id)].diagram.id]]), "changed-a-link line");
+  r = await post("set-link", { edgeId: bare.id, endMarker: "socket" });
+  check(() => assert.deepEqual(Object.keys(edgeNow(bare.id)), [...Object.keys(bare), "startMarker", "endMarker", "lineStyle"]), "a field changed stays where it is");
+  check(() => assert.equal(edgeNow(bare.id).endMarker, "socket"), "the end symbol changed");
+  check(() => assert.equal(edgeNow(bare.id).startMarker, "diamond"), "a field left out stays");
+  for (const m of ["none", "arrow", "diamond", "circle", "socket", "bar"]) {
+    r = await post("set-link", { edgeId: bare.id, startMarker: m });
+    check(() => assert.equal(edgeNow(bare.id).startMarker, m), `start symbol ${m}`);
+  }
+  for (const s of ["solid", "dashed", "dotted", "double"]) {
+    r = await post("set-link", { edgeId: bare.id, lineStyle: s });
+    check(() => assert.equal(edgeNow(bare.id).lineStyle, s), `line ${s}`);
+  }
+  r = await post("set-link", { edgeId: bare.id, startMarker: null, endMarker: "", lineStyle: null });
+  check(() => assert.deepEqual(texts(), original), "symbols and line taken off: as it was");
+  r = await post("set-link", { edgeId: bare.id, label: "Another label" });
+  check(() => assert.equal(oneLine(edgeFile(bare.id)), 1), "a new label changes one line");
+  check(() => assert.deepEqual(Object.keys(edgeNow(bare.id)), Object.keys(bare)), "a label changed stays where it is");
+  r = await post("set-link", { edgeId: bare.id, label: bare.label });
+  check(() => assert.deepEqual(texts(), original), "label set back: as it was");
+  r = await post("set-link", { edgeId: unlabelled.id, label: "runs on" });
+  check(() => assert.deepEqual(Object.keys(edgeNow(unlabelled.id)), [...Object.keys(unlabelled), "label"]), "a new label at the record's end");
+  check(() => assert.equal(edgeNow(unlabelled.id).label, "runs on"), "the label set");
+  r = await post("set-link", { edgeId: unlabelled.id, label: "" });
+  check(() => assert.deepEqual(texts(), original), "an empty label takes the label off: as it was");
+  r = await post("set-link", { edgeId: unlabelled.id, label: "x" });
+  r = await post("set-link", { edgeId: unlabelled.id, label: null });
+  check(() => assert.deepEqual(texts(), original), "a null label takes it off too");
+  j = journal();
+  check(() => assert.deepEqual(j.slice(-3).map((l) => [l.what, l.ids[0]]),
+    [["restored", j.at(-3).ids[0]], ["changed a link", bare.id], ["changed a link", unlabelled.id]]), "set-links within a minute on one link are one line");
+  for (const [body, status] of [
+    [{ edgeId: bare.id, startMarker: "star" }, 400],
+    [{ edgeId: bare.id, endMarker: "Arrow" }, 400],
+    [{ edgeId: bare.id, lineStyle: "wavy" }, 400],
+    [{ edgeId: bare.id, label: 3 }, 400],
+    [{ label: "x" }, 400],
+    [{ edgeId: "e-nope", label: "x" }, 404],
+    [{ edgeId: "e-nope", lineStyle: "wavy" }, 400],                // the style is checked first, as React does
+    [{ edgeId: bare.id, label: "x", lineStyle: "wavy" }, 400],    // and nothing of a refused body is kept
+  ]) {
+    r = await post("set-link", body);
+    check(() => assert.equal(r.status, status, `set-link ${JSON.stringify(body)}`), "set-link refused");
+  }
+  check(() => assert.deepEqual(texts(), original), "set-link refusals: as it was");
+
+  // ── a waypoint shown on another diagram (add-appearance), where it sorts in that diagram's
+  //    file; removed (remove-appearance), answering what restore needs; restored byte for byte.
+  const onPodcast = (id) => podcast.appearances.some((a) => a.waypointId === id);
+  const guest = all["d-map.json"].waypoints.find((w) => !w.opensDiagramId && !onPodcast(w.id));
+  const pod = podcast.diagram.id;
+  r = await post("add-appearance", { waypointId: guest.id, diagramId: pod, position: { x: 12.5, y: -40 } });
+  check(() => assert.equal(r.ok, true), "add-appearance ok");
+  check(() => assert.ok(Number.isFinite(r.before) && r.changed >= r.before), "add-appearance answers before and changed");
+  check(() => assert.deepEqual(changed(original), ["d-podcast.json"]), "the appearance goes in the file of the diagram it is on");
+  const shownThere = parsed()["d-podcast.json"].appearances.find((a) => a.waypointId === guest.id);
+  check(() => assert.deepEqual(Object.keys(shownThere), ["waypointId", "diagramId", "position"]), "the appearance's fields, in React's order");
+  check(() => assert.deepEqual(shownThere, { waypointId: guest.id, diagramId: pod, position: { x: 12.5, y: -40 } }), "the appearance record");
+  check(() => assert.equal(texts()["d-podcast.json"].split("\n").length - original["d-podcast.json"].split("\n").length,
+    podcast.appearances.length ? 1 : 2), "one record added");
+  wellFormed();
+  j = journal();
+  check(() => assert.deepEqual(Object.keys(j.at(-1)), ["at", "diagram", "what", "waypoint", "ids"]), "showed-elsewhere fields in order");
+  check(() => assert.deepEqual([j.at(-1).diagram, j.at(-1).what, j.at(-1).waypoint, j.at(-1).ids],
+    [podcast.diagram.name, "showed elsewhere", guest.label, [guest.id, pod]]), "showed-elsewhere line");
+  const withGuest = texts();
+  const door0 = waypoints.find((w) => w.opensDiagramId);
+  for (const [body, status] of [
+    [{ waypointId: guest.id, diagramId: pod, position: { x: 0, y: 0 } }, 400],              // twice
+    [{ waypointId: guest.id, diagramId: "d-map", position: { x: 0, y: 0 } }, 400],          // its home
+    [{ waypointId: door0.id, diagramId: door0.opensDiagramId, position: { x: 0, y: 0 } }, 400],   // the diagram a door opens
+    [{ waypointId: "w-nope", diagramId: pod, position: { x: 0, y: 0 } }, 400],
+    [{ waypointId: guest.id, diagramId: "d-nope", position: { x: 0, y: 0 } }, 400],
+    [{ waypointId: guest.id, diagramId: "d-screencast" }, 400],
+    [{ waypointId: guest.id, diagramId: "d-screencast", position: { x: "1", y: 0 } }, 400],
+    [{ diagramId: "d-screencast", position: { x: 0, y: 0 } }, 400],
+  ]) {
+    r = await post("add-appearance", body);
+    check(() => assert.equal(r.status, status, `add-appearance ${JSON.stringify(body)}`), "add-appearance refused");
+  }
+  check(() => assert.deepEqual(texts(), withGuest), "add-appearance refusals: as it was");
+  r = await post("remove-appearance", { waypointId: guest.id, diagramId: pod });
+  check(() => assert.equal(r.ok, true), "remove-appearance ok");
+  check(() => assert.deepEqual(r.removed, { waypoints: [], appearances: [shownThere], edges: [], stops: [] }), "remove-appearance answers it as removed");
+  check(() => assert.deepEqual(texts(), original), "shown and removed: as it was");
+  check(() => assert.deepEqual([journal().at(-1).what, journal().at(-1).ids], ["unshowed", [guest.id, pod]]), "unshowed line");
+  const guestGone = r.removed;
+  r = await post("restore", { removed: guestGone });
+  check(() => assert.equal(r.ok, true), "restore an appearance ok");
+  check(() => assert.deepEqual(texts(), withGuest), "removed then restored: byte for byte");
+  check(() => assert.deepEqual([journal().at(-1).what, journal().at(-1).waypoint, journal().at(-1).ids],
+    ["restored", guest.label, [guest.id, pod]]), "restored-an-appearance line");
+  await post("restore", { removed: guestGone });
+  check(() => assert.deepEqual(texts(), withGuest), "an appearance restored twice is there once");
+  await post("remove-appearance", { waypointId: guest.id, diagramId: pod });
+  check(() => assert.deepEqual(texts(), original), "removed for good: as it was");
+  // An appearance the map had, removed: only its record goes (its links and tour stops stay, as in
+  // React), and restored, byte for byte.
+  const [had, hadFile] = Object.entries(all).flatMap(([n, f]) => f.appearances.map((a) => [a, n]))[0];
+  r = await post("remove-appearance", { waypointId: had.waypointId, diagramId: had.diagramId });
+  check(() => assert.deepEqual(r.removed.appearances, [had]), "the map's appearance removed");
+  check(() => assert.deepEqual(changed(original), [hadFile]), "only its own file changes");
+  check(() => assert.deepEqual(parsed()[hadFile].appearances, all[hadFile].appearances.filter((a) => a !== had)), "only that record goes");
+  const kept = Object.values(parsed());
+  check(() => assert.equal(JSON.stringify(kept.flatMap((f) => f.edges)), JSON.stringify(files.flatMap((f) => f.edges))), "links are left as they were");
+  check(() => assert.equal(JSON.stringify(kept.flatMap((f) => f.tours)), JSON.stringify(files.flatMap((f) => f.tours))), "tour stops are left as they were");
+  await post("restore", { removed: r.removed });
+  check(() => assert.deepEqual(texts(), original), "the map's appearance removed then restored: as it was");
+  for (const [body, status] of [
+    [{ waypointId: guest.id, diagramId: pod }, 404],
+    [{ waypointId: had.waypointId }, 400],
+    [{ diagramId: had.diagramId }, 400],
+  ]) {
+    r = await post("remove-appearance", body);
+    check(() => assert.equal(r.status, status, `remove-appearance ${JSON.stringify(body)}`), "remove-appearance refused");
+  }
+  check(() => assert.deepEqual(texts(), original), "remove-appearance refusals: as it was");
+
   // ── refusals change nothing.
   for (const [route, body, status] of [
     ["retitle", { waypointId: "w-nope", label: "x" }, 404],
@@ -196,10 +595,228 @@ try {
 
   j = journal();
   check(() => assert.deepEqual(j.map((l) => l.what),
-    ["retitled", "described", "retyped", "added","deleted", "linked", "unlinked", "deleted", "restored", "unlinked", "restored"]), "the journal");
+    ["retitled", "described", "retyped", "set a door", "set a door", "showed elsewhere", "added", "deleted", "linked", "unlinked", "deleted", "restored", "unlinked", "restored",
+      "made a diagram", "renamed a diagram", "deleted",
+      "made a tour", "changed a tour", "deleted a tour", "restored", "deleted a tour", "deleted a tour", "restored",
+      "changed a link", "changed a link",
+      "showed elsewhere", "unshowed", "restored", "unshowed", "unshowed", "restored"]), "the journal");
   check(() => assert.ok(j.every((l) => l.ids.length === 2 && typeof l.diagram === "string")), "every line has ids and a diagram");
+
+  // ── the log: one line per event, `<ISO> [<category>] op=<name> key=value …` (README "Log vocabulary").
+  const logFile = join(dir, ".server.log");
+  const pause = () => new Promise((ok) => setTimeout(ok, 60));   // a request's exit is written as its answer finishes
+  // Each line as { at, category, op, fields }, a quoted value unquoted; a line not in the form fails.
+  const parseLine = (l) => {
+    const m = /^(\d{4}-\d\d-\d\dT[\d:.]+Z) \[([a-z]+)\] op=([A-Za-z0-9-]+)((?: [A-Za-z][\w-]*=(?:"(?:[^"\\]|\\.)*"|[^\s"=]+))*)$/.exec(l);
+    assert.ok(m, `a line not in the form: ${l}`);
+    const fields = {};
+    for (const [, k, v] of m[4].matchAll(/ ([A-Za-z][\w-]*)=("(?:[^"\\]|\\.)*"|[^\s"=]+)/g)) fields[k] = v.startsWith('"') ? JSON.parse(v) : v;
+    return { at: m[1], category: m[2], op: m[3], fields };
+  };
+  const logText = () => (existsSync(logFile) ? readFileSync(logFile, "utf-8") : "");
+  const logged = () => logText().split("\n").filter(Boolean).map(parseLine);
+  const of = (category) => logged().filter((l) => l.category === category);
+  await pause();
+  check(() => assert.ok(logged().length > 40), "the log has lines");
+  check(() => assert.ok(logText().split("\n").filter(Boolean).every((l) => /^\S+Z \[[a-z]+\] op=/.test(l))), "every line: time, [category], op");
+
+  // .gitignore: the copied one had only the journal's line; the log's is added, once.
+  const gitignore = readFileSync(join(dir, ".gitignore"), "utf-8").split("\n");
+  check(() => assert.ok(gitignore.includes(".journal.jsonl") && gitignore.includes(".server.log*"), `${gitignore}`), "log line added to an existing .gitignore");
+  check(() => assert.equal(gitignore.filter((l) => l === ".server.log*").length, 1), "the log's line is there once");
+  check(() => assert.deepEqual(of("server").filter((l) => l.op === "gitignore").map((l) => l.fields.added), [".server.log*"]),
+    "[server] op=gitignore says what it added");
+
+  // [server] op=start: the port, the map, the folder, the process.
+  const started = of("server").find((l) => l.op === "start");
+  check(() => assert.deepEqual([started.fields.port, started.fields.map, started.fields.dir], [String(port), mapName, dir]), "[server] op=start");
+  check(() => assert.ok(/^\d+$/.test(started.fields.pid) && started.fields.node.startsWith("v")), "start names the pid and node");
+
+  // [route]: an entry and an exit per request, with one id; ping not logged.
+  const routeLines = of("route");
+  check(() => assert.ok(routeLines.every((l) => l.op === "request" && ["entry", "exit"].includes(l.fields.phase))), "[route] op=request phase=entry|exit");
+  const entries = routeLines.filter((l) => l.fields.phase === "entry"), exits = routeLines.filter((l) => l.fields.phase === "exit");
+  check(() => assert.ok(entries.every((l) => /^\d+$/.test(l.fields.id) && ["GET", "POST"].includes(l.fields.method) && l.fields.path.startsWith("/declare/api/"))),
+    "an entry: id, method, path");
+  check(() => assert.ok(exits.every((l) => /^\d+$/.test(l.fields.id) && /^\d{3}$/.test(l.fields.status) && /^\d+$/.test(l.fields.ms))), "an exit: id, status, ms");
+  const exitIds = new Set(exits.map((l) => l.fields.id));
+  check(() => assert.deepEqual(entries.filter((l) => !exitIds.has(l.fields.id)), []), "every entry has its exit");
+  check(() => assert.equal(entries.length, exits.length), "as many exits as entries");
+  check(() => assert.ok(!entries.some((l) => l.fields.path.endsWith("/ping"))), "a ping is not logged");
+  const n0 = logged().length;
+  await fetch(`http://127.0.0.1:${port}/declare/api/ping`);
+  await fetch(`http://127.0.0.1:${port}/declare/api/ping`);
+  await pause();
+  check(() => assert.equal(logged().length, n0), "pings add nothing");
+
+  // [write]: the route, the request's id, the ids from its journal line, the files written.
+  const firstRetitle = entries.find((l) => l.fields.path.endsWith("/retitle"));
+  const wrote = of("write").find((l) => l.fields.id === firstRetitle.fields.id);
+  check(() => assert.deepEqual([wrote.op, wrote.fields.ids, wrote.fields.files], ["retitle", `${w0.id},d-map`, "d-map.json"]), "[write] op=retitle id ids files");
+  check(() => assert.ok(!logText().includes("A new title") && !logText().includes("Some **words**")), "no words in the log");
+  const delWrite = of("write").filter((l) => l.op === "delete-waypoint").sort((p, q) => q.fields.removed - p.fields.removed)[0];
+  check(() => assert.ok(Number(delWrite.fields.removed) > 0 && delWrite.fields.files.includes(",")), "[write] a delete says how many records it removed, and the files");
+
+  // [refuse]: the route, the request's id, the status, why, and the ids it named.
+  const refusedLink = of("refuse").find((l) => l.op === "add-link" && l.fields.status === "400");
+  check(() => assert.ok(refusedLink && /handles must be/.test(refusedLink.fields.error) && refusedLink.fields.ids.split(",").includes(a.id), JSON.stringify(refusedLink)),
+    "[refuse] op=add-link status error ids");
+  check(() => assert.ok(exits.some((l) => l.fields.id === refusedLink.fields.id && l.fields.status === "400")), "a refusal's exit has its status");
+  const nope = of("refuse").find((l) => l.op === "nope");
+  check(() => assert.deepEqual([nope.fields.status, nope.fields.error], ["404", 'no route "nope"']), "an unknown route: [refuse] 404");
+  const unknownGet = await fetch(`http://127.0.0.1:${port}/declare/api/whatever`);
+  await pause();
+  check(() => assert.equal(unknownGet.status, 404), "an unknown GET route is 404");
+  check(() => assert.deepEqual([logged().at(-2).category, logged().at(-2).op, logged().at(-1).fields.phase], ["refuse", "whatever", "exit"]), "and logged");
+  const badJson = await fetch(`http://127.0.0.1:${port}/declare/api/retitle`, { method: "POST", body: "{nope" });
+  await pause();
+  check(() => assert.deepEqual([badJson.status, logged().at(-2).fields.error], [400, "invalid JSON"]), "bad JSON is refused and logged");
+
+  // [viewer] and [reload] from api/log: fields as sent, quoted where needed, capped; never journalled.
+  const journalBefore = journal().length;
+  const quietLog = await changedNow();
+  let before = logged().length;
+  r = await post("log", { op: "write-failed", fields: { route: "retitle", why: "rejected 400: label must be a non-empty string" } });
+  check(() => assert.deepEqual(r, { status: 200, ok: true }), "api/log answers ok, with no before or changed");
+  let L = logged();
+  check(() => assert.equal(L.length, before + 1), "api/log adds one line, and no [route] lines for itself");
+  check(() => assert.deepEqual([L.at(-1).category, L.at(-1).op, L.at(-1).fields], ["viewer", "write-failed",
+    { route: "retitle", why: "rejected 400: label must be a non-empty string" }]), "[viewer] op=write-failed, a value with spaces quoted");
+  check(() => assert.ok(logText().trimEnd().endsWith('route=retitle why="rejected 400: label must be a non-empty string"')), "unquoted where it can be");
+  r = await post("log", { category: "reload", op: "done", fields: { reason: "changed", files: 8, ms: 41, dropped: null, nested: { a: 1 } } });
+  L = logged();
+  check(() => assert.deepEqual([L.at(-1).category, L.at(-1).op, L.at(-1).fields], ["reload", "done", { reason: "changed", files: "8", ms: "41", nested: '{"a":1}' }]),
+    "[reload] op=done; a null field left out, an object as JSON");
+  r = await post("log", { op: "boot", fields: { why: "x".repeat(5000), "bad key": 1, op: "sneaky" } });
+  L = logged();
+  check(() => assert.ok(L.at(-1).fields.why.length <= 2049 && !("bad key" in L.at(-1).fields)), "a value cut to 2 KB; a bad field name dropped");
+  check(() => assert.equal(L.at(-1).op, "boot"), "a field can't change the op");
+  before = logged().length;
+  for (const [body, why] of [[{ op: "Bad Op" }, "a bad op"], [{ category: "server", op: "start" }, "a category the viewer may not use"], [{ fields: {} }, "no op"]]) {
+    r = await post("log", body);
+    check(() => assert.equal(r.status, 400), `api/log refuses ${why}`);
+  }
+  await pause();
+  L = logged();
+  check(() => assert.deepEqual(L.slice(before).map((l) => l.category), ["route", "refuse", "route", "route", "refuse", "route", "route", "refuse", "route"]),
+    "a refused api/log is logged as a request: entry, refuse, exit");
+  check(() => assert.equal(journal().length, journalBefore), "api/log is never journalled");
+  check(() => assert.deepEqual(texts(), original), "api/log changes no map file");
+  await checkAsync(async () => assert.equal(await changedNow(), quietLog), "logging doesn't move changed");
+
+  // An entry with no exit, as a server that died inside a request leaves it, is found.
+  const torn = logText() + `${new Date().toISOString()} [route] op=request phase=entry id=99999 method=POST path=/declare/api/retitle\n`;
+  const tornLines = torn.split("\n").filter(Boolean).map(parseLine).filter((l) => l.category === "route");
+  const done = new Set(tornLines.filter((l) => l.fields.phase === "exit").map((l) => l.fields.id));
+  check(() => assert.deepEqual(tornLines.filter((l) => l.fields.phase === "entry" && !done.has(l.fields.id)).map((l) => l.fields.id), ["99999"]),
+    "an entry with no exit is found");
+
+  // Kept to about 1 MB: past it the log becomes .server.log.1, and the new log says so first.
+  writeFileSync(logFile, `${new Date().toISOString()} [server] op=old filler=${"z".repeat(1024 * 1024)}\n`);
+  await post("log", { op: "after-the-turn" });
+  check(() => assert.ok(existsSync(logFile + ".1")), "the full log is kept as .server.log.1");
+  check(() => assert.ok(readFileSync(logFile + ".1", "utf-8").includes("op=old")), ".server.log.1 is the old log");
+  L = logged();
+  check(() => assert.deepEqual(L.map((l) => [l.category, l.op]), [["server", "log-rotated"], ["viewer", "after-the-turn"]]), "the new log: log-rotated, then the line");
+  check(() => assert.ok(Number(L[0].fields.bytes) > 1024 * 1024 && L[0].fields.kept === ".server.log.1"), "log-rotated says how big the old log was");
+  writeFileSync(logFile, `${new Date().toISOString()} [server] op=older filler=${"z".repeat(1024 * 1024)}\n`);
+  await post("log", { op: "again" });
+  check(() => assert.ok(readFileSync(logFile + ".1", "utf-8").includes("op=older")), "one old copy: the next turn replaces it");
+  check(() => assert.deepEqual(readdirSync(dir).filter((n) => n.startsWith(".server.log")).sort(), [".server.log", ".server.log.1"]), "two files at most");
+  await checkAsync(async () => assert.equal(await changedNow(), quietLog), "turning the log over doesn't move changed");
+
+  // ── a map folder that isn't there yet: the server makes it, with an empty Overview, and starts.
+  const fresh = join(spare, "nested", "architecture");
+  const port2 = await freePort();
+  const second = spawn(process.execPath, [join(repo, "server.mjs"), "--map", fresh, "--port", String(port2)], { stdio: ["ignore", "pipe", "inherit"] });
+  try {
+    const said = String(await new Promise((ok) => second.stdout.once("data", ok)));
+    check(() => assert.ok(said.includes(`:${port2}/declare/?map=architecture`), `banner: ${said}`), "a fresh map's banner has ?map=architecture");
+    check(() => assert.deepEqual(readdirSync(fresh).sort(), [".gitignore", ".server.log", "d-map.json"]),
+      "the folder is made, with d-map.json, and the log and its .gitignore");
+    const startLines = readFileSync(join(fresh, ".server.log"), "utf-8").split("\n").filter(Boolean).map(parseLine);
+    check(() => assert.deepEqual(startLines.map((l) => `[${l.category}] ${l.op}`),
+      ["[server] gitignore", "[server] folder-made", "[server] dmap-made", "[server] start"]), "a fresh map's log: what the server made, then its start");
+    const text = readFileSync(join(fresh, "d-map.json"), "utf-8");
+    const root = JSON.parse(text);
+    check(() => assert.equal(text, render(root)), "the new d-map is in the file format");
+    check(() => assert.deepEqual(Object.keys(root.diagram), ["id", "name", "createdAt"]), "the d-map record's fields, as React makes it");
+    check(() => assert.deepEqual([root.diagram.id, root.diagram.name], ["d-map", "Overview"]), "an empty Overview");
+    check(() => assert.deepEqual([root.waypoints, root.appearances, root.edges, root.tours], [[], [], [], []]), "with nothing on it");
+    const at2 = (p, options) => fetch(`http://127.0.0.1:${port2}${p}`, options);
+    const list2 = await (await at2("/declare/api/diagrams")).json();
+    check(() => assert.deepEqual(list2, { ok: true, map: "architecture", diagrams: ["d-map"] }), "it lists d-map");
+    const w = await (await fetch(`http://127.0.0.1:${port2}/declare/api/add-waypoint`, { method: "POST",
+      body: JSON.stringify({ id: "w-1797000000000-first1", label: "First", type: "Product", position: { x: 0, y: 0 }, diagramId: "d-map" }) })).json();
+    check(() => assert.equal(w.ok, true), "a waypoint added to the fresh map");
+    const readBack = await (await at2("/maps/architecture/d-map.json")).json();
+    check(() => assert.deepEqual(readBack.waypoints.map((x) => x.label), ["First"]), "read back through the server from the folder written");
+    await checkAsync(async () => assert.equal((await (await at2("/declare/api/ping")).json()).map, "architecture"), "ping names it");
+    // A folder with no .gitignore gets one ignoring the journal and the log.
+    check(() => assert.equal(readFileSync(join(fresh, ".gitignore"), "utf-8"), ".journal.jsonl\n.server.log*\n"), "a new .gitignore names both");
+    const freshLog = readFileSync(join(fresh, ".server.log"), "utf-8").split("\n").filter(Boolean).map(parseLine);
+    check(() => assert.deepEqual(freshLog.filter((l) => l.category === "write").map((l) => [l.op, l.fields.files]), [["add-waypoint", "d-map.json"]]),
+      "the fresh map's log has its write");
+
+    // The review reads a nested map and its own Git history without changing the journal.
+    const review = async () => (await at2("/declare/api/commit-review")).json();
+    const outside = await review();
+    check(() => assert.match(outside.warning, /Git/), "review identifies an unavailable Git comparison");
+    check(() => assert.match(outside.summary, /added First/), "outside Git the journal gives recent activity");
+    const git = (...args) => execFileSync("git", ["-c", "user.name=Test", "-c", "user.email=test@example.org",
+      "-c", "commit.gpgSign=false", "-c", "core.hooksPath=/dev/null", ...args], { cwd: spare });
+    git("init", "-q");
+    const file = join(fresh, "d-map.json");
+    const previous = join(fresh, "d-old.json");
+    writeFileSync(previous, render({ ...root, diagram: { ...root.diagram, id: "d-old", name: "Old" } }));
+    git("add", "--", file, previous);
+    git("commit", "-qm", "Map before editing");
+    const clean = await review();
+    check(() => assert.ok(clean.ok && clean.clean && clean.journaled), "stale journal entries do not imply pending changes");
+    const move = x => at2("/declare/api/move", { method: "POST", body: JSON.stringify({
+      diagramId: "d-map", waypointId: readBack.waypoints[0].id, x, y: 0 }) });
+    await move(10);
+    await move(20);
+    const moved = await review();
+    check(() => assert.match(moved.summary, /Moved waypoint.*First/), "review names the moved waypoint");
+    check(() => assert.equal(moved.summary.match(/First/g).length, 1), "two moves count once");
+    await move(0);
+    await checkAsync(async () => assert.equal((await review()).clean, true), "a move undone leaves no change");
+    rmSync(previous);
+    const revised = structuredClone(readBack);
+    revised.waypoints.push({ ...revised.waypoints[0], id: "w-second", label: "Second" });
+    revised.edges.push({ id: "e-test", source: revised.waypoints[0].id, target: "w-second" });
+    revised.tours.push({ id: "t-test", name: "Walkthrough", stops: [] });
+    writeFileSync(file, render(revised));
+    git("add", "--", file);
+    writeFileSync(join(fresh, "d-new.json"), render({ ...root, diagram: { ...root.diagram, id: "d-new", name: "New" } }));
+    const jf = join(fresh, ".journal.jsonl");
+    const logBeforeReview = readFileSync(jf, "utf8");
+    const summary = await review();
+    check(() => assert.ok(!summary.clean && summary.journaled && !summary.warning), "review sees external changes with a journal");
+    for (const name of ["Overview", "Removed diagram “Old”", "Added diagram “New”", "First → Second", "Walkthrough"]) {
+      check(() => assert.ok(summary.summary.includes(name), summary.summary), "review includes " + name);
+    }
+    check(() => assert.equal(readFileSync(jf, "utf8"), logBeforeReview), "review preserves the journal");
+    rmSync(jf);
+    const noJournal = await review();
+    check(() => assert.ok(!noJournal.journaled && noJournal.summary.includes("Walkthrough")), "Git comparison works without a journal");
+    writeFileSync(jf, "{");
+    await checkAsync(async () => assert.match((await review()).warning, /journal/), "review flags an unreadable journal");
+  } finally {
+    second.kill();
+  }
+  // A second start leaves an existing d-map alone.
+  const before2 = readFileSync(join(fresh, "d-map.json"), "utf-8");
+  const port3 = await freePort();
+  const third = spawn(process.execPath, [join(repo, "server.mjs"), "--map", fresh, "--port", String(port3)], { stdio: ["ignore", "pipe", "inherit"] });
+  await new Promise((ok) => third.stdout.once("data", ok));
+  third.kill();
+  check(() => assert.equal(readFileSync(join(fresh, "d-map.json"), "utf-8"), before2), "an existing d-map is left as it is");
+
   console.log(`routes: ${checks} checks passed`);
 } finally {
   server.kill();
   rmSync(dir, { recursive: true, force: true });
+  rmSync(spare, { recursive: true, force: true });
 }
