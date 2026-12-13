@@ -2,7 +2,7 @@
 // pipeline": forward through all 16 stops with Next, then back to the first with
 // Back. At each stop, the diagram, the outlined waypoint and the card follow.
 //   node ~/declarelang/tools/verify.mjs ~/cognitive-tours/declare/app.declare --assert ~/cognitive-tours/declare/tests/tour.mjs
-//   verify serves a program outside ~/declarelang at /__app__/, where "../maps/studio/" resolves to nothing. Give it a
+//   verify serves a program outside ~/declarelang at /__app__/, where "../maps/fixture/" resolves to nothing. Give it a
 //   path inside its tree: ln -s ~/cognitive-tours ~/declarelang/my-apps/ct-repo, run from ~/declarelang with
 //   my-apps/ct-repo/declare/app.declare in place of the app path above, then rm the link.
 
@@ -10,7 +10,10 @@ const MAP = "d-map", POD = "d-podcast", TX = "d-1797023007774-gc8la4";
 // Stop 6 lives in Alignment but appears in Transcription, so the tour stays there.
 const where = [MAP, POD, TX, TX, TX, TX, TX, TX, TX, TX, TX, TX, TX, TX, TX, TX];
 
+import { loadFixture } from "./fixture.mjs";
+
 export default async ({ drive, expect, page }) => {
+  await loadFixture({ drive, page });   // every script runs on maps/fixture/
   await drive.settleData();
   const stops = (await drive.read("app.tourRecord")).stops.map((s) => s.waypointId);
   expect(stops.length).toBe(16);

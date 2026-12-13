@@ -15,7 +15,7 @@ import { readFileSync, readdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-const mapDir = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "maps", "studio");
+const mapDir = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "maps", "fixture");
 const ids = readdirSync(mapDir).filter((n) => n.endsWith(".json") && !n.startsWith(".")).sort().map((n) => n.slice(0, -5));
 const original = JSON.parse(readFileSync(join(mapDir, "d-map.json"), "utf-8"));
 
@@ -30,7 +30,10 @@ const ELSEWHERE = { id: "w-1797999999999-extern", label: "Made elsewhere", type:
 const podcast = 'app.canvas.surface."Make a podcast: Edit/annotate an audio or video recording"';
 const title = "app.card.body.content.title";
 
+import { loadFixture } from "./fixture.mjs";
+
 export default async ({ drive, expect, page }) => {
+  await loadFixture({ drive, page });   // every script runs on maps/fixture/
   // What the fake server holds: when the map last changed, d-map as it now is, and what a retitle answers.
   let changed = 100;
   let dmap = structuredClone(original);
@@ -45,14 +48,14 @@ export default async ({ drive, expect, page }) => {
     body: Buffer.from(typeof body == "string" ? body : JSON.stringify(body)).toString("base64") });
   cdp.on("Fetch.requestPaused", (ev) => {
     const url = ev.request.url;
-    if (url.endsWith("/declare/api/ping")) return json(ev.requestId, { ok: true, map: "studio", changed });
-    if (url.endsWith("/declare/api/diagrams")) return json(ev.requestId, { ok: true, map: "studio", diagrams: ids });
+    if (url.endsWith("/declare/api/ping")) return json(ev.requestId, { ok: true, map: "fixture", changed });
+    if (url.endsWith("/declare/api/diagrams")) return json(ev.requestId, { ok: true, map: "fixture", diagrams: ids });
     if (url.endsWith("/declare/api/retitle")) return json(ev.requestId, retitleReply);
     if (url.endsWith("/declare/api/log")) { logs.push(JSON.parse(ev.request.postData ?? "null")); return json(ev.requestId, { ok: true }); }
-    if (url.endsWith("/maps/studio/d-map.json")) { dmapReads++; return json(ev.requestId, render(dmap)); }
+    if (url.endsWith("/maps/fixture/d-map.json")) { dmapReads++; return json(ev.requestId, render(dmap)); }
     return cdp.send("Fetch.continueRequest", { requestId: ev.requestId });
   });
-  await cdp.send("Fetch.enable", { patterns: [{ urlPattern: "*/declare/api/*" }, { urlPattern: "*/maps/studio/d-map.json" }] });
+  await cdp.send("Fetch.enable", { patterns: [{ urlPattern: "*/declare/api/*" }, { urlPattern: "*/maps/fixture/d-map.json" }] });
   await page.reload();
   await drive.settleData();
   await drive.settleMotion();
@@ -191,7 +194,7 @@ export default async ({ drive, expect, page }) => {
   // poll, none while held): why it re-read, how many files, how long. After the boot line.
   await drive.waitReal(300);
   await drive.settleData();
-  expect(logs[0]).toMatchObject({ category: "viewer", op: "boot", fields: { map: "studio", editable: true } });
+  expect(logs[0]).toMatchObject({ category: "viewer", op: "boot", fields: { map: "fixture", editable: true } });
   const reloads = logs.filter((l) => l.category == "reload");
   expect(reloads.map((l) => l.op)).toEqual(["done", "done", "done", "done"]);
   expect(reloads.map((l) => l.fields.reason)).toEqual(["changed", "changed", "before-write", "changed"]);
@@ -209,5 +212,5 @@ export default async ({ drive, expect, page }) => {
   expect(await drive.read("app.ping.loaded")).toBe(true);
   expect(await drive.read("app.editable")).toBe(false);
   expect(await drive.read("app.pollClock.running")).toBe(false);
-  expect(await drive.read("app.listed")).toEqual([]);       // its listing is studio's, not this map's
+  expect(await drive.read("app.listed")).toEqual([]);       // its listing is the fixture's, not this map's
 };

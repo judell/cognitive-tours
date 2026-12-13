@@ -2,7 +2,7 @@
 // opens no card; a double-click on a door goes nowhere; up a level by the arrow at the top left,
 // back by the trail and by Back; a single click still opens the card; a drag still only moves.
 //   node ~/declarelang/tools/verify.mjs ~/cognitive-tours/declare/app.declare --assert ~/cognitive-tours/declare/tests/doors.mjs
-//   verify serves a program outside ~/declarelang at /__app__/, where "../maps/studio/" resolves to nothing. Give it a
+//   verify serves a program outside ~/declarelang at /__app__/, where "../maps/fixture/" resolves to nothing. Give it a
 //   path inside its tree: ln -s ~/cognitive-tours ~/declarelang/my-apps/ct-repo, run from ~/declarelang with
 //   my-apps/ct-repo/declare/app.declare in place of the app path above, then rm the link.
 
@@ -11,7 +11,10 @@ const podcast = `app.canvas.surface."${PODCAST_LABEL}"`;
 const transcribe = 'app.canvas.surface."Transcribe the words"';
 const appearance = 'app.canvas.surface."When each word was said: forced_align.py times the words"';
 
+import { loadFixture } from "./fixture.mjs";
+
 export default async ({ drive, expect, page }) => {
+  await loadFixture({ drive, page });   // every script runs on maps/fixture/
   // A door's arrow, through its box (a path step by the label's words names the label, not the box).
   const doorOf = (label) => page.evaluate((label) => {
     const kids = window.__declare.find("app").canvas.surface.childViews;

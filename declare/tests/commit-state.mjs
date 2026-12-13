@@ -1,5 +1,8 @@
 // Run with verify.mjs and --fixtures declare/tests/stub.
+import { loadFixture } from "./fixture.mjs";
+
 export default async ({ drive, expect, page }) => {
+  await loadFixture({ drive, page });   // every script runs on maps/fixture/
   let dirty = false;
   const cdp = await page.target().createCDPSession();
   const answer = (requestId, data) => cdp.send("Fetch.fulfillRequest", {

@@ -14,16 +14,19 @@ import { readdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-const mapDir = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "maps", "studio");
+const mapDir = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "maps", "fixture");
 const ids = readdirSync(mapDir).filter((n) => n.endsWith(".json") && !n.startsWith(".")).sort().map((n) => n.slice(0, -5));
 
+import { loadFixture } from "./fixture.mjs";
+
 export default async ({ drive, expect, page }) => {
+  await loadFixture({ drive, page });   // every script runs on maps/fixture/
   // Every diagram loaded, as server.mjs's api/diagrams lists them (answered here: there is no
   // stub for it, so the other scripts load only what doors reach), Screencast among them.
   const cdp = await page.target().createCDPSession();
   cdp.on("Fetch.requestPaused", (ev) => cdp.send("Fetch.fulfillRequest", { requestId: ev.requestId, responseCode: 200,
     responseHeaders: [{ name: "Content-Type", value: "application/json" }],
-    body: Buffer.from(JSON.stringify({ ok: true, map: "studio", diagrams: ids })).toString("base64") }));
+    body: Buffer.from(JSON.stringify({ ok: true, map: "fixture", diagrams: ids })).toString("base64") }));
   await cdp.send("Fetch.enable", { patterns: [{ urlPattern: "*/declare/api/diagrams" }] });
   await page.reload();
   await drive.settleData();

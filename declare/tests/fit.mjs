@@ -9,7 +9,10 @@
 const PODCAST = "w-1796923299565-zggpbh";
 const podcast = 'app.canvas.surface."Make a podcast: Edit/annotate an audio or video recording"';
 
+import { loadFixture } from "./fixture.mjs";
+
 export default async ({ drive, expect, page }) => {
+  await loadFixture({ drive, page });   // every script runs on maps/fixture/
   await drive.settleData();
   await drive.settleMotion();
   expect(await drive.read("app.editable")).toBe(true);

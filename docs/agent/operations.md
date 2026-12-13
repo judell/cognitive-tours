@@ -9,17 +9,21 @@ Local development, the settings that still apply, credential rotation and publis
 - **No database (ADR 010), nothing to install.** `node server.mjs --map maps/<name>` (port 8300; `--port N` to run two side by side), then open <http://127.0.0.1:8300/declare/>. Bram starts it for you (`.bram.json`'s `server` block). Run one server at a time per map, since two would write the same files.
 - The React app (Next.js, Playwright tests, `map:dev`, `map:import`, `presentation:data`) was removed on Dec 13 (issue #4). Restore it from 0ec24b6 if it is ever wanted.
 
-## Sharing a map through the repo
+## A map lives in its home repo (ADR 011)
 
-A subproject's map is JSON in git, `maps/<name>/`, one file per diagram (`<diagram id>.json`), one record per line, and `server.mjs` reads and writes it directly: there is no database (ADR 010). The first is `maps/studio/`, Bram Studio.
+A map is JSON in git at `maps/<name>/` in the repo it maps: one file per diagram (`<diagram id>.json`), one record per line. `server.mjs` reads and writes it directly, so there is no database (ADR 010). Bram Studio's map is `judell/bram-studio`'s `maps/studio/`. This repo's own map is `maps/architecture/`, and it's the default.
 
-- **To work on it:** `node server.mjs --map maps/<name>`. Every edit is written to `maps/<name>/` at once.
-- **To hand off:** commit `maps/<name>/` and push (the `commit-map` skill turns the journal into commits). `git status` shows what you haven't shared.
-- **To pick up:** pull. The viewer notices the change and re-reads the map.
-- **A merge conflict in `maps/`** is resolved by hand, record by record: each line is one waypoint, link, appearance or tour.
-- **A new subproject** is a new name: `--map maps/<name>` on a folder that doesn't exist starts an empty map (just the root diagram, `d-map`). `--map` may name any folder, in this repo or not.
-- **`maps/local/`** is a gitignored scratch map for `node server.mjs --map maps/local`.
-- **Tests:** the viewer's checks run with the Declare checkout's `verify`, and `node declare/tests/routes.mjs` checks `server.mjs` with no browser. The commands are in `declare/README.md`.
+**Building another repo's map takes two Bram windows:**
+
+- **This repo's Bram is the editor.** Point `.bram.json`'s `server.command` at the map, for example `node server.mjs --map ../bram-studio/maps/studio`, and its `server.path` at `/declare/?map=studio` (the folder's name). `--map` is read relative to this repo, so repos side by side need no personal path. Then open the URL it prints. Every edit is written to the home repo's working tree at once, and journalled.
+- **The home repo's Bram is the domain expert.** It reads the same files. It can stay minimized: this session reads its history through its Bram (`curl -4 -sS "http://127.0.0.1:$(cat ../bram-studio/.bram/.bram-port)/__search?q=..."`). That is read-only.
+- **To commit:** this session turns the journal and diff into batches (the `commit-map` skill) and hands them to the home repo's session, which commits through its own Worklist. Approve them in that pane. Nothing commits by itself.
+- **To pick up:** pull in the home repo. The viewer notices the change and re-reads the map.
+- **A merge conflict** is resolved by hand, record by record: each line is one waypoint, link, appearance or tour.
+- **A new map** is a new folder: `--map` on a folder that doesn't exist starts an empty map (just the root diagram, `d-map`).
+- **`maps/local/`** is a gitignored scratch map here, for `node server.mjs --map maps/local`.
+- **`maps/fixture/`** is test data, a frozen copy of the Studio map. Don't edit it as a map.
+- **Tests:** the viewer's checks run with the Declare checkout's `verify`, and `node declare/tests/routes.mjs` checks `server.mjs` with no browser. Both use `maps/fixture/`. The commands are in `declare/README.md`.
 - **Update "Last updated" date** at the top of `CLAUDE.md` each session.
 
 ## Settings
@@ -34,10 +38,10 @@ A subproject's map is JSON in git, `maps/<name>/`, one file per diagram (`<diagr
 
 Since Dec 12 (`pages-from-home-repo`) Pages serves the Declare viewer, `declare/`, as it is: there's no build and no data step. The page reads a map from its **home repo** when it opens, through raw.githubusercontent.com (no API call, no token), and is view-only there.
 
-- **The address names the map:** `https://<owner>.github.io/cognitive-tours/?repo=<owner>/<name>&map=<folder>`, plus an optional `&branch=` (default `main`). `#<diagram id>` picks the diagram. With no `?repo=` it reads this repo's `studio` map.
-- **Publishing a map is a push** of `maps/<folder>/` to its repo's branch. Readers see it within raw.githubusercontent.com's caching, about 5 minutes. **It is public**: the repo is, so everything in `maps/<folder>/`, notes and file paths included, is what the world can read. Review the `maps/` diff before committing.
+- **The address names the map:** `https://<owner>.github.io/cognitive-tours/?repo=<owner>/<name>&map=<folder>`, plus an optional `&branch=` (default `main`). `#<diagram id>` picks the diagram. With no `?repo=` it reads this repo's `architecture` map. Bram Studio's map: `https://judell.github.io/cognitive-tours/?repo=judell/bram-studio&map=studio`.
+- **Publishing a map is a push** of `maps/<folder>/` to its home repo's branch. Readers see it within raw.githubusercontent.com's caching, about 5 minutes. **It is public**: the repo is, so everything in `maps/<folder>/`, notes and file paths included, is what the world can read. Review the `maps/` diff before committing.
 - **The workflow** (`.github/workflows/pages.yml`, "Pages viewer") uploads `declare/` and runs only when `declare/**` or the workflow changes, or by hand (Actions → Pages viewer → **Run workflow**). One-time setup: Settings → Pages → Source: **GitHub Actions**.
 - **View-only:** the viewer offers editing only where `server.mjs` answers `GET /declare/api/ping` and the map is its own (no `?repo=`). On Pages, or any plain file server, it shows no edit controls.
-- **Try it locally:** `cd declare && python3 -m http.server 3014`, then open `http://localhost:3014/?repo=judell/cognitive-tours&map=studio`.
+- **Try it locally:** `cd declare && python3 -m http.server 3014`, then open `http://localhost:3014/?repo=judell/bram-studio&map=studio`.
 - The workflow's actions are pinned to commit SHAs; bump them 
   deliberately.

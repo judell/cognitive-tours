@@ -4,7 +4,7 @@
 // (solid, dashed, dotted) and Delete. Each change is one set-link, the screen follows at once, and
 // a choice it already has sends nothing. Escape, Close or a waypoint's card closes it. A link made
 // from a grip opens its card with the label field ready, as a label prompt does.
-// Requests go to stubs (stub/api/<route>), so the map files in maps/studio/ are left as they were.
+// Requests go to stubs (stub/api/<route>), so the map files in maps/fixture/ are left as they were.
 //   node ~/declarelang/tools/verify.mjs ~/cognitive-tours/declare/app.declare --assert ~/cognitive-tours/declare/tests/links.mjs --fixtures ~/cognitive-tours/declare/tests/stub
 //   Run through a link inside ~/declarelang (ln -s ~/cognitive-tours ~/declarelang/my-apps/ct-repo; see declare/README.md).
 // What server.mjs does with each request is checked on its own: tests/routes.mjs.
@@ -14,14 +14,17 @@ import { readFileSync, readdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-const here = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "maps", "studio");
+const here = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "maps", "fixture");
 const maps = () => Object.fromEntries(readdirSync(here).filter((f) => f.endsWith(".json")).sort()
   .map((f) => [f, createHash("sha256").update(readFileSync(join(here, f))).digest("hex")]));
 
 const GOVERNS = "e-1796978874472-3owffk";          // Provider → Studio, "governs", ending in an arrow
 const PODCAST = "w-1796923299565-zggpbh";
 
+import { loadFixture } from "./fixture.mjs";
+
 export default async ({ drive, expect, page }) => {
+  await loadFixture({ drive, page });   // every script runs on maps/fixture/
   const before = maps();
   await drive.settleData();
   await drive.settleMotion();

@@ -3,9 +3,9 @@
 // box, whose card then opens with its label field ready; that link deleted and the delete undone; a waypoint with links and tour stops deleted and
 // that undone. Each edit sends one request, to its own route, with what the server needs; the
 // screen follows at once; an undo puts the atlas back exactly as it was. Requests go to stubs
-// (stub/api/<route>), so the map files in maps/studio/ are left as they were.
+// (stub/api/<route>), so the map files in maps/fixture/ are left as they were.
 //   node ~/declarelang/tools/verify.mjs ~/cognitive-tours/declare/app.declare --assert ~/cognitive-tours/declare/tests/edit.mjs --fixtures ~/cognitive-tours/declare/tests/stub
-//   verify serves a program outside ~/declarelang at /__app__/, where "../maps/studio/" resolves to nothing. Give it a
+//   verify serves a program outside ~/declarelang at /__app__/, where "../maps/fixture/" resolves to nothing. Give it a
 //   path inside its tree: ln -s ~/cognitive-tours ~/declarelang/my-apps/ct-repo, run from ~/declarelang with
 //   my-apps/ct-repo/declare/app.declare in place of the app path above, then rm the link.
 // What server.mjs does with each request is checked on its own, against a copy of the map: tests/routes.mjs.
@@ -15,7 +15,7 @@ import { readFileSync, readdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-const here = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "maps", "studio");
+const here = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "maps", "fixture");
 const maps = () => Object.fromEntries(readdirSync(here).filter((f) => f.endsWith(".json")).sort()
   .map((f) => [f, createHash("sha256").update(readFileSync(join(here, f))).digest("hex")]));
 
@@ -23,7 +23,10 @@ const PODCAST = "w-1796923299565-zggpbh";
 const podcast = 'app.canvas.surface."Make a podcast: Edit/annotate an audio or video recording"';
 const title = "app.card.body.content.title";
 
+import { loadFixture } from "./fixture.mjs";
+
 export default async ({ drive, expect, page }) => {
+  await loadFixture({ drive, page });   // every script runs on maps/fixture/
   const before = maps();
   await drive.settleData();
   // Writes: every request that isn't a read, less the lines the viewer sends server.mjs's log (api/log).
@@ -288,7 +291,7 @@ export default async ({ drive, expect, page }) => {
   const again = (await writes()).filter((r) => route(r) == "restore").at(-1);
   expect(again.body.removed.waypoints.map((w) => w.id)).toEqual([PODCAST]);
   expect(await drive.read("app.undoStack.length")).toBe(0);
-  expect(await page.evaluate(() => sessionStorage.getItem("ct-undo ../maps/studio/"))).toBe("[]");
+  expect(await page.evaluate(() => sessionStorage.getItem("ct-undo ../maps/fixture/"))).toBe("[]");
 
   // The map files are untouched.
   expect(maps()).toEqual(before);

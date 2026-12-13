@@ -37,11 +37,12 @@ create yourself repair your own cognitive debt. AI is a scaffold, not a substitu
 Each of these has cost a session before; the procedures are in `docs/agent/operations.md`. (Upstream's release rules, migrating every Turso database and `main`/`stable`, don't apply here: this repo deploys only to GitHub Pages.)
 
 - **The map is the files in `maps/<name>/`; there is no database** (ADR 010). An edit in the viewer is a change in the working tree: commit `maps/<name>/` to share it, and don't hand-edit a file while `server.mjs` may be writing it.
+- **A map lives in the repo it maps** (ADR 011). This repo's own map is `maps/architecture/` (the default). Bram Studio's is in `judell/bram-studio`: edit it from here with `node server.mjs --map ../bram-studio/maps/studio`, and let Bram Studio's session commit it, through its own Worklist. Its Bram can stay minimized: read its history through its `/__search`. `maps/fixture/` is frozen test data, not a map to edit.
 - **The React app is gone** (Dec 13, issue #4). The app is the Declare viewer (`declare/`) and `server.mjs`; there is no `npm install`. The React code, its Playwright tests and their history are at 0ec24b6; `docs/agent/history/` keeps the feature record.
-- **Tests are two kinds, neither touches the real map:** the viewer's, run with the Declare checkout's `verify` (`~/declarelang`; the commands are in `declare/README.md`), and `node declare/tests/routes.mjs`, which runs `server.mjs` against a scratch copy of `maps/studio/`.
+- **Tests are two kinds, neither touches the real map:** the viewer's, run with the Declare checkout's `verify` (`~/declarelang`; the commands are in `declare/README.md`), and `node declare/tests/routes.mjs`, which runs `server.mjs` against a scratch copy of `maps/fixture/`. Both read `maps/fixture/`, a frozen copy of the Studio map.
 - **Don't commit `.claude/settings.json`, `AGENTS.md` or `.claude/bram-reference/`.** They are Bram's local setup, not this project's work.
 - **Rotate any credential that has been exposed** (chat, docs, a commit message, a commit): treat it as a real leak.
-- **Everything in `maps/` except `local/` is public** once pushed: GitHub Pages serves the Declare viewer (`declare/`), which reads a map from its repo at view time (`?repo=<owner>/<name>&map=<folder>`; no `?repo=` reads this repo's `studio`), notes and file paths included. Review the `maps/` diff before committing. Pages rebuilds only when `declare/` changes; a map push needs no build.
+- **Everything in `maps/` except `local/` is public** once pushed: GitHub Pages serves the Declare viewer (`declare/`), which reads a map from its repo at view time (`?repo=<owner>/<name>&map=<folder>`; no `?repo=` reads this repo's `architecture`), notes and file paths included. Review the `maps/` diff before committing. Pages rebuilds only when `declare/` changes; a map push needs no build.
 
 ---
 
@@ -201,14 +202,16 @@ declare/
   tests/               — viewer checks (verify scripts, stubs in tests/stub/) and routes.mjs (the server, no browser)
 server.mjs             — dependency-free Node: serves the repo, takes the viewer's writes (one route per edit), keeps the file format byte for byte, journals every edit; its header lists the routes and the records
 maps/
-  <name>/              — one subproject's map: <diagram id>.json per diagram, committed (local/ is scratch, gitignored)
+  architecture/        — this repo's own map, the default: <diagram id>.json per diagram, committed
+  fixture/             — frozen copy of Bram Studio's map, test data only (its home is judell/bram-studio)
+  local/               — scratch, gitignored
 skills/commit-map/     — turns a map's journal and diff into commits
 .github/workflows/pages.yml — uploads declare/ to GitHub Pages; runs only when declare/ changes
-docs/adr/              — ADRs (001: React Flow, superseded; 009: nested diagrams; 010: the map is JSON files)
+docs/adr/              — ADRs (001: React Flow, superseded; 009: nested diagrams; 010: the map is JSON files; 011: a map lives in the repo it maps)
 docs/agent/            — operations.md, built-declare.md; history/ is the React app's feature record
 ```
 
-Run it: `node server.mjs --map maps/<name>` (port 8300), then open `http://127.0.0.1:8300/declare/`. Pages and any plain file server show the map view-only.
+Run it: `node server.mjs` (this repo's map; `--map <folder>` for another, port 8300), then open the URL it prints. Pages and any plain file server show the map view-only.
 
 ---
 
@@ -223,6 +226,7 @@ The viewer's features, one line each. The detail is in `declare/README.md` (what
 - **Set a waypoint's type, every type has a colour** (Dec 12, `waypoint-type`)
 - **Viewer parity** (Dec 13, `viewer-parity`): doors and Opens, appearances (Show on, Remove from), New diagram, rename, New tour, tour stops from the card, link end symbols and line styles, the log, the Commit review and handoff to Bram
 - **A waypoint's card sits beside it; tour Prev and Next are in the toolbar** (Dec 13)
+- **A map lives in its home repo; two Bram windows build it** (Dec 13, ADR 011, `studio-map-to-home`): Bram Studio's map moved to `judell/bram-studio`; `maps/fixture/` keeps a frozen copy for the tests
 - **Boxes sized to their titles; links selectable along the curve; empty labels hidden** (Dec 13)
 - **Not ported from the React app** (bring back on demand): batch selection, Reverse and Unpin on a link, setting "Opens" on an existing waypoint from elsewhere, per-type icons, make-room, Arrange around frame
 

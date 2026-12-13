@@ -7,7 +7,10 @@
 //   node ~/declarelang/tools/verify.mjs ~/cognitive-tours/declare/app.declare --assert ~/cognitive-tours/declare/tests/view.mjs --fixtures ~/cognitive-tours/declare/tests/stub
 //   (run through the ct-repo link, as each script's header in this folder says)
 
+import { loadFixture } from "./fixture.mjs";
+
 export default async ({ drive, expect, page }) => {
+  await loadFixture({ drive, page });   // every script runs on maps/fixture/
   await drive.settleData();
   await drive.settleMotion();
   const base = await drive.read("app.base");

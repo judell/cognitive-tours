@@ -34,14 +34,14 @@
 //   GET  /maps/<map>/<file>            → a file of the map folder, wherever it is
 //   GET  anything else                 → a file of the repo
 //
-//   node server.mjs [--map maps/studio] [--port 8300]
+//   node server.mjs [--map maps/architecture] [--port 8300]
 //
 // THE MAP FOLDER may be anywhere (`--map /path/to/maps/architecture`); `map` is its
 // folder name. It is served at /maps/<map>/, so the viewer, which reads ../maps/<map>/
-// beside declare/ (its ?map=, default studio), reads the folder the server writes. A
+// beside declare/ (its ?map=, default architecture), reads the folder the server writes. A
 // folder that isn't there is made, and a map with no d-map.json gets an empty Overview,
 // so every map has a root diagram. The page's
-// address, with ?map= when the folder isn't studio, is printed at start.
+// address, with ?map= when the folder isn't architecture, is printed at start.
 //
 // CHANGES: `changed` is when the map folder last changed, as a number that only grows
 // (the latest mtime, in ms, of its *.json files, its journal, and the folder when a *.json
@@ -156,7 +156,7 @@ const arg = (name, dflt) => {
   const i = process.argv.indexOf(`--${name}`);
   return i > 0 && process.argv[i + 1] ? process.argv[i + 1] : dflt;
 };
-const mapDir = path.resolve(root, arg('map', 'maps/studio'));
+const mapDir = path.resolve(root, arg('map', 'maps/architecture'));
 const mapName = path.basename(mapDir);
 const port = Number(arg('port', '8300'));
 
@@ -883,7 +883,7 @@ http.createServer((req, res) => {
   fs.createReadStream(file).pipe(res);
 }).listen(port, '127.0.0.1', () => {
   const where = path.relative(root, mapDir);
-  const page = `http://127.0.0.1:${port}/declare/` + (mapName === 'studio' ? '' : `?map=${encodeURIComponent(mapName)}`);
+  const page = `http://127.0.0.1:${port}/declare/` + (mapName === 'architecture' ? '' : `?map=${encodeURIComponent(mapName)}`);
   log('server', 'start', { port, map: mapName, dir: mapDir, pid: process.pid, node: process.version });
   console.log(`Declare viewer: ${page}  (map: ${where.startsWith('..') || path.isAbsolute(where) ? mapDir : where || '.'})`);
 });

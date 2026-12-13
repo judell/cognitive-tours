@@ -3,7 +3,7 @@
 // already appears on); a pick places it in the middle of that diagram's content (add-appearance)
 // and the card and a toast say where. There, its card offers Remove from this diagram, which takes
 // the appearance away, not the waypoint (remove-appearance); Undo puts it back exactly.
-// Requests go to stubs (stub/api/<route>), so the map files in maps/studio/ are left as they were.
+// Requests go to stubs (stub/api/<route>), so the map files in maps/fixture/ are left as they were.
 //   node ~/declarelang/tools/verify.mjs ~/cognitive-tours/declare/app.declare --assert ~/cognitive-tours/declare/tests/appear.mjs --fixtures ~/cognitive-tours/declare/tests/stub
 //   Run through a link inside ~/declarelang (ln -s ~/cognitive-tours ~/declarelang/my-apps/ct-repo; see declare/README.md).
 // What server.mjs does with each request is checked on its own: tests/routes.mjs.
@@ -13,14 +13,17 @@ import { readFileSync, readdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-const here = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "maps", "studio");
+const here = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "maps", "fixture");
 const maps = () => Object.fromEntries(readdirSync(here).filter((f) => f.endsWith(".json")).sort()
   .map((f) => [f, createHash("sha256").update(readFileSync(join(here, f))).digest("hex")]));
 
 const PROVIDER = "w-1796978839957-ka0m84", PODCAST = "w-1796923299565-zggpbh";
 const content = "app.card.body.content";
 
+import { loadFixture } from "./fixture.mjs";
+
 export default async ({ drive, expect, page }) => {
+  await loadFixture({ drive, page });   // every script runs on maps/fixture/
   const before = maps();
   await drive.settleData();
   await drive.settleMotion();

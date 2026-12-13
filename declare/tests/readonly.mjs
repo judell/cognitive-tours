@@ -11,7 +11,10 @@
 const PODCAST = "w-1796923299565-zggpbh";
 const podcast = 'app.canvas.surface."Make a podcast: Edit/annotate an audio or video recording"';
 
+import { loadFixture } from "./fixture.mjs";
+
 export default async ({ drive, expect, page }) => {
+  await loadFixture({ drive, page });   // every script runs on maps/fixture/
   await drive.settleData();
   const writes = async () => (await drive.requests()).filter((r) => r.method != "GET");
   const where = (id) => page.evaluate((id) => {
@@ -84,27 +87,28 @@ export default async ({ drive, expect, page }) => {
   expect((await writes()).length).toBe(0);
 
   // ?repo=&map= reads the map from its home repo, view-only, the same diagrams and tours.
+  // (map=fixture is read from GitHub: this part passes only once maps/fixture/ is pushed to main.)
   const here = new URL(page.url());
   here.hash = "";
-  here.search = "?repo=judell/cognitive-tours&map=studio";
+  here.search = "?repo=judell/cognitive-tours&map=fixture";
   await page.goto(here.toString());
   await drive.settleData();
   await drive.settleMotion();
   // the files arrive one request after another; the network can go quiet between two of them
   for (let i = 0; i < 50 && !(await drive.read("app.ready")); i++) { await drive.waitReal(100); await drive.settleData(); }
   await drive.settleMotion();
-  expect(await drive.read("app.base")).toBe("https://raw.githubusercontent.com/judell/cognitive-tours/main/maps/studio/");
+  expect(await drive.read("app.base")).toBe("https://raw.githubusercontent.com/judell/cognitive-tours/main/maps/fixture/");
   expect(await page.evaluate(() => window.__declare.find("app").wanted)).toBe("");   // every diagram a door reaches is loaded
   expect(await drive.read("app.editable")).toBe(false);
   expect(await page.evaluate(() => window.__declare.find("app").files.length)).toBeGreaterThan(1);
   await expect.visible(podcast);
-  await expect.text("app.top", "View only: judell/cognitive-tours · studio");
+  await expect.text("app.top", "View only: judell/cognitive-tours · fixture");
   const read = (await drive.requests()).filter((r) => r.url.startsWith("https://raw.githubusercontent.com/"));
-  expect(read.some((r) => r.url.endsWith("/maps/studio/d-map.json") && r.status == 200)).toBe(true);
+  expect(read.some((r) => r.url.endsWith("/maps/fixture/d-map.json") && r.status == 200)).toBe(true);
 
   // Every diagram in the repo's map, listed by the contents API (60 an hour per address, unauthenticated),
   // Screencast among them though no door opens it; the menus are there, view-only.
-  const listed = (await drive.requests()).filter((r) => r.url == "https://api.github.com/repos/judell/cognitive-tours/contents/maps/studio?ref=main");
+  const listed = (await drive.requests()).filter((r) => r.url == "https://api.github.com/repos/judell/cognitive-tours/contents/maps/fixture?ref=main");
   expect(listed.map((r) => r.status)).toEqual([200]);
   expect(await drive.read("app.listing.failed")).toBe(false);
   expect(await page.evaluate(() => window.__declare.find("app").files.map((f) => f.diagram.id))).toContain("d-screencast");

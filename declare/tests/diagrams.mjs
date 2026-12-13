@@ -5,7 +5,7 @@
 // have the new diagram at once. The last crumb is a field: Return saves a new name (rename-diagram),
 // Escape takes it back, an empty name isn't saved. (That nothing is re-read while it is being
 // typed in is checked in live.mjs.)
-// Requests go to stubs (stub/api/<route>), so the map files in maps/studio/ are left as they were.
+// Requests go to stubs (stub/api/<route>), so the map files in maps/fixture/ are left as they were.
 //   node ~/declarelang/tools/verify.mjs ~/cognitive-tours/declare/app.declare --assert ~/cognitive-tours/declare/tests/diagrams.mjs --fixtures ~/cognitive-tours/declare/tests/stub
 //   Run through a link inside ~/declarelang (ln -s ~/cognitive-tours ~/declarelang/my-apps/ct-repo; see declare/README.md).
 // What server.mjs does with each request is checked on its own: tests/routes.mjs.
@@ -15,11 +15,14 @@ import { readFileSync, readdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-const here = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "maps", "studio");
+const here = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "maps", "fixture");
 const maps = () => Object.fromEntries(readdirSync(here).filter((f) => f.endsWith(".json")).sort()
   .map((f) => [f, createHash("sha256").update(readFileSync(join(here, f))).digest("hex")]));
 
+import { loadFixture } from "./fixture.mjs";
+
 export default async ({ drive, expect, page }) => {
+  await loadFixture({ drive, page });   // every script runs on maps/fixture/
   // A door's arrow, through its box (a path step by the label's words names the label, not the box).
   const doorOf = (label) => page.evaluate((label) => {
     const kids = window.__declare.find("app").canvas.surface.childViews;

@@ -1619,11 +1619,11 @@ App [ appName = "Cognitive Tours · Overview", theme = SanFrancisco,
     ready: boolean = { app.wanted == "" && app.listingDone },
     // Where the map's files are. `?repo=<owner>/<name>&map=<folder>&branch=` reads a map from
     // its home repo, through raw.githubusercontent.com (no API call, no token); on GitHub
-    // Pages with no `?repo=` that is this repo's studio map. Otherwise the files are read in
-    // place, beside this page: ../maps/<map>/ (?map=, default studio), which server.mjs serves
+    // Pages with no `?repo=` that is this repo's architecture map. Otherwise the files are read
+    // in place, beside this page: ../maps/<map>/ (?map=, default architecture), which server.mjs serves
     // from the folder it writes, wherever that is.
     repo: string = { pageQuery("repo") || (onGitHubPages() ? "judell/cognitive-tours" : "") },
-    mapName: string = { pageQuery("map") || "studio" },
+    mapName: string = { pageQuery("map") || "architecture" },
     branch: string = { pageQuery("branch") || "main" },
     base: string = { app.repo == "" ? "../maps/" + app.mapName + "/"
         : "https://raw.githubusercontent.com/" + app.repo + "/" + app.branch + "/maps/" + app.mapName + "/" },

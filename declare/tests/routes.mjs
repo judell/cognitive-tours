@@ -1,4 +1,4 @@
-// The write routes of server.mjs, against a scratch copy of maps/studio/ (the real map is never
+// The write routes of server.mjs, against a scratch copy of maps/fixture/ (the real map is never
 // touched). Each edit is checked at the byte level: the files stay in server.mjs's format,
 // records stay sorted, a new record lands where it sorts in the right file, and an edit undone
 // (retitled back, added then deleted, deleted then restored) leaves every file as it was.
@@ -37,7 +37,7 @@ import assert from "node:assert/strict";
 const repo = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const dir = mkdtempSync(join(tmpdir(), "ct-routes-"));
 const spare = mkdtempSync(join(tmpdir(), "ct-fresh-"));       // a map folder made by the server
-cpSync(join(repo, "maps", "studio"), dir, { recursive: true, filter: (p) => !p.endsWith(".journal.jsonl") });
+cpSync(join(repo, "maps", "fixture"), dir, { recursive: true, filter: (p) => !p.endsWith(".journal.jsonl") });
 
 // server.mjs render(): the format every file must keep.
 const lines = (rs) => (rs.length === 0 ? "[]" : "[\n" + rs.map((r) => JSON.stringify(r)).join(",\n") + "\n]");
@@ -726,12 +726,12 @@ try {
   await checkAsync(async () => assert.equal(await changedNow(), quietLog), "turning the log over doesn't move changed");
 
   // ── a map folder that isn't there yet: the server makes it, with an empty Overview, and starts.
-  const fresh = join(spare, "nested", "architecture");
+  const fresh = join(spare, "nested", "newmap");
   const port2 = await freePort();
   const second = spawn(process.execPath, [join(repo, "server.mjs"), "--map", fresh, "--port", String(port2)], { stdio: ["ignore", "pipe", "inherit"] });
   try {
     const said = String(await new Promise((ok) => second.stdout.once("data", ok)));
-    check(() => assert.ok(said.includes(`:${port2}/declare/?map=architecture`), `banner: ${said}`), "a fresh map's banner has ?map=architecture");
+    check(() => assert.ok(said.includes(`:${port2}/declare/?map=newmap`), `banner: ${said}`), "a fresh map's banner has ?map=newmap");
     check(() => assert.deepEqual(readdirSync(fresh).sort(), [".gitignore", ".server.log", "d-map.json"]),
       "the folder is made, with d-map.json, and the log and its .gitignore");
     const startLines = readFileSync(join(fresh, ".server.log"), "utf-8").split("\n").filter(Boolean).map(parseLine);
@@ -745,13 +745,13 @@ try {
     check(() => assert.deepEqual([root.waypoints, root.appearances, root.edges, root.tours], [[], [], [], []]), "with nothing on it");
     const at2 = (p, options) => fetch(`http://127.0.0.1:${port2}${p}`, options);
     const list2 = await (await at2("/declare/api/diagrams")).json();
-    check(() => assert.deepEqual(list2, { ok: true, map: "architecture", diagrams: ["d-map"] }), "it lists d-map");
+    check(() => assert.deepEqual(list2, { ok: true, map: "newmap", diagrams: ["d-map"] }), "it lists d-map");
     const w = await (await fetch(`http://127.0.0.1:${port2}/declare/api/add-waypoint`, { method: "POST",
       body: JSON.stringify({ id: "w-1797000000000-first1", label: "First", type: "Product", position: { x: 0, y: 0 }, diagramId: "d-map" }) })).json();
     check(() => assert.equal(w.ok, true), "a waypoint added to the fresh map");
-    const readBack = await (await at2("/maps/architecture/d-map.json")).json();
+    const readBack = await (await at2("/maps/newmap/d-map.json")).json();
     check(() => assert.deepEqual(readBack.waypoints.map((x) => x.label), ["First"]), "read back through the server from the folder written");
-    await checkAsync(async () => assert.equal((await (await at2("/declare/api/ping")).json()).map, "architecture"), "ping names it");
+    await checkAsync(async () => assert.equal((await (await at2("/declare/api/ping")).json()).map, "newmap"), "ping names it");
     // A folder with no .gitignore gets one ignoring the journal and the log.
     check(() => assert.equal(readFileSync(join(fresh, ".gitignore"), "utf-8"), ".journal.jsonl\n.server.log*\n"), "a new .gitignore names both");
     const freshLog = readFileSync(join(fresh, ".server.log"), "utf-8").split("\n").filter(Boolean).map(parseLine);

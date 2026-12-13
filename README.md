@@ -24,7 +24,8 @@
 
 ## Try it, no install
 
-- **[Bram Studio](https://judell.github.io/cognitive-tours/):** a view-only map of a real project, an audio and video editor, published on GitHub Pages. Pick **"The transcription pipeline"** from the Tours menu and step through it.
+- **[Bram Studio](https://judell.github.io/cognitive-tours/?repo=judell/bram-studio&map=studio):** a view-only map of a real project, an audio and video editor. The map lives in that project's own repo, and the viewer reads it from there. Pick **"The transcription pipeline"** from the Tours menu and step through it.
+- **[This project](https://judell.github.io/cognitive-tours/):** the map of Cognitive Tours itself, from `maps/architecture/` here.
 - **Any map in a public repo:** `https://judell.github.io/cognitive-tours/?repo=<owner>/<name>&map=<folder>` (optional `&branch=`). The viewer reads `maps/<folder>/` from that repo when the page opens.
 
 ## The research
@@ -79,19 +80,25 @@ The Claude Code skills (starting map, suggest, audit) live in the upstream repo,
 ```bash
 git clone https://github.com/judell/cognitive-tours
 cd cognitive-tours
-node server.mjs --map maps/studio
+node server.mjs
 ```
 
-Open http://127.0.0.1:8300/declare/. That's the Bram Studio map, from
-`maps/studio/`. A new folder (`--map maps/myproject`) starts an empty map of
-your own. `--port 8301` runs a second server. There is nothing to install
-except Node.
+Open http://127.0.0.1:8300/declare/. That's this project's own map, from
+`maps/architecture/`. `--map <folder>` edits another map: a new folder starts
+an empty one, and the folder can be in another repo
+(`--map ../myproject/maps/myproject`). `--port 8301` runs a second server.
+There is nothing to install except Node.
 
 **The map is files in the repo; there is no database**
 ([ADR 010](docs/adr/010-map-as-json-files.md)). Every edit is written to
 `maps/<name>/` at once, one file per diagram and one line per waypoint,
 link or tour. To share your work, commit and push; to pick up someone
 else's, pull and reload.
+
+**A map lives in the repo it maps**
+([ADR 011](docs/adr/011-map-in-home-repo.md)). The Bram Studio map is in
+`judell/bram-studio`, beside the code it explains, and it's committed
+there. `maps/fixture/` here is a frozen copy of it that the tests use.
 
 **A note on Bram.** This repo is maintained using [Bram](https://github.com/judell/bram), a workspace that routes AI-agent changes through an approval Worklist. If you don't use Bram, ignore the Bram parts: the "driven through Bram" section of `AGENTS.md` and the `bram:start`/`bram:end` import at the end of `CLAUDE.md`. Nothing in the viewer or the server depends on Bram. If your AI agent starts proposing "worklist items", tell it Bram isn't in use here, or delete those lines from your copy. To use Bram yourself, install it and run its Setup on your clone.
 

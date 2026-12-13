@@ -7,7 +7,10 @@
 //   node ~/declarelang/tools/verify.mjs ~/cognitive-tours/declare/app.declare --assert ~/cognitive-tours/declare/tests/commit.mjs --fixtures ~/cognitive-tours/declare/tests/stub
 //   (run through the ct-repo link, as each script's header in this folder says)
 
+import { loadFixture } from "./fixture.mjs";
+
 export default async ({ drive, expect, page }) => {
+  await loadFixture({ drive, page });   // every script runs on maps/fixture/
   await drive.settleData();
   await drive.settleMotion();
   expect(await drive.read("app.editable")).toBe(true);
@@ -81,7 +84,7 @@ export default async ({ drive, expect, page }) => {
   await drive.waitReal(300);
   await drive.settleData();
   await drive.settleMotion();
-  expect(await page.evaluate(() => window.__staged)).toEqual([["commit-map", { context: { map: "maps/studio" } }]]);
+  expect(await page.evaluate(() => window.__staged)).toEqual([["commit-map", { context: { map: "maps/fixture" } }]]);
   expect(await drive.read("app.doorwayOutcome")).toBe("staged");
   expect(await drive.read("app.toast.shown")).toBe(false);
   expect((await doorwayLines()).at(-1).fields).toEqual({ prompt: "commit-map", outcome: "staged" });

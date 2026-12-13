@@ -3,7 +3,7 @@
 // (set-tour, stops); the card edits the tour's name and description (set-tour); read from the
 // menu, a stop can be taken out (Remove from tour) and its card stays, off the tour; Tours →
 // Delete tour deletes the tour picked (delete-tour), and Undo puts it back (restore) exactly.
-// Requests go to stubs (stub/api/<route>), so the map files in maps/studio/ are left as they were.
+// Requests go to stubs (stub/api/<route>), so the map files in maps/fixture/ are left as they were.
 //   node ~/declarelang/tools/verify.mjs ~/cognitive-tours/declare/app.declare --assert ~/cognitive-tours/declare/tests/tour-edit.mjs --fixtures ~/cognitive-tours/declare/tests/stub
 //   Run through a link inside ~/declarelang (ln -s ~/cognitive-tours ~/declarelang/my-apps/ct-repo; see declare/README.md).
 // What server.mjs does with each request is checked on its own: tests/routes.mjs.
@@ -13,14 +13,17 @@ import { readFileSync, readdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-const here = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "maps", "studio");
+const here = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "maps", "fixture");
 const maps = () => Object.fromEntries(readdirSync(here).filter((f) => f.endsWith(".json")).sort()
   .map((f) => [f, createHash("sha256").update(readFileSync(join(here, f))).digest("hex")]));
 
 const PODCAST = "w-1796923299565-zggpbh", PROVIDER = "w-1796978839957-ka0m84", STUDIO = "w-1796923299528-hw5hym";
 const part = "app.card.tourPart";
 
+import { loadFixture } from "./fixture.mjs";
+
 export default async ({ drive, expect, page }) => {
+  await loadFixture({ drive, page });   // every script runs on maps/fixture/
   const before = maps();
   await drive.settleData();
   await drive.settleMotion();

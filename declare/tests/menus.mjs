@@ -4,18 +4,21 @@
 //   node ~/declarelang/tools/verify.mjs ~/cognitive-tours/declare/app.declare --assert ~/cognitive-tours/declare/tests/menus.mjs
 //   Run without --fixtures, through a link inside ~/declarelang (ln -s ~/cognitive-tours ~/declarelang/my-apps/ct-repo;
 //   see declare/README.md). verify serves files only, so api/diagrams first answers 404 and the viewer falls back
-//   to what doors reach; then the script answers api/diagrams itself, as server.mjs would, from maps/studio/,
+//   to what doors reach; then the script answers api/diagrams itself, as server.mjs would, from maps/fixture/,
 //   and loads the page again.
 
 import { readdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-const mapDir = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "maps", "studio");
+const mapDir = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "maps", "fixture");
 const ids = readdirSync(mapDir).filter((n) => n.endsWith(".json") && !n.startsWith(".")).sort().map((n) => n.slice(0, -5));
 const podcast = 'app.canvas.surface."Make a podcast: Edit/annotate an audio or video recording"';
 
+import { loadFixture } from "./fixture.mjs";
+
 export default async ({ drive, expect, page }) => {
+  await loadFixture({ drive, page });   // every script runs on maps/fixture/
   await drive.settleData();
   const loaded = () => page.evaluate(() => window.__declare.find("app").files.map((f) => f.diagram.id).sort());
   const view = () => page.evaluate(() => { const c = window.__declare.find("app").canvas; return { z: c.zoom, x: c.panX, y: c.panY, w: c.width, h: c.height }; });

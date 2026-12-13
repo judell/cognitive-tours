@@ -16,7 +16,10 @@
 const podcast = 'app.canvas.surface."Make a podcast: Edit/annotate an audio or video recording"';
 const title = "app.card.body.content.title";
 
+import { loadFixture } from "./fixture.mjs";
+
 export default async ({ drive, expect, page }) => {
+  await loadFixture({ drive, page });   // every script runs on maps/fixture/
   let pingOk = false;
   let logStatus = 200;
   const logs = [];                       // the bodies the page sent to api/log, in order
@@ -70,7 +73,7 @@ export default async ({ drive, expect, page }) => {
   await quiet();
   expect(logs.length).toBe(1);
   expect(logs[0]).toMatchObject({ category: "viewer", op: "boot",
-    fields: { map: "studio", editable: true, window: "1280x800", diagram: "d-map" } });
+    fields: { map: "fixture", editable: true, window: "1280x800", diagram: "d-map" } });
   expect(typeof logs[0].fields.engine).toBe("string");
   expect(logs[0].fields.engine.length).toBeGreaterThan(0);
   const failed = () => logs.filter((l) => l.op == "write-failed");

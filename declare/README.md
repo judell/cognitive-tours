@@ -1,16 +1,16 @@
 # Declare viewer (experimental)
 
-A static viewer for a map (`maps/studio/` by default), written in [Declare](https://davidtemkin.github.io/declarelang/). One page (`index.html`) imports the engine from a URL and boots `app.declare`. Served by `server.mjs` it is also an editor; any other file server gives a view-only map.
+A static viewer for a map (`maps/architecture/` by default), written in [Declare](https://davidtemkin.github.io/declarelang/). One page (`index.html`) imports the engine from a URL and boots `app.declare`. Served by `server.mjs` it is also an editor; any other file server gives a view-only map.
 
 ## Run it
 
 Bram runs it as this project's app (`.bram.json`'s `server` block): it starts with Bram, and the top bar's **app** button opens it. Run one server at a time, since two would write the same files. Without Bram, from the repo root:
 
-    node server.mjs --map maps/studio        # --port 8301 if 8300 is busy
+    node server.mjs --map maps/architecture        # --port 8301 if 8300 is busy
 
-then open <http://127.0.0.1:8300/declare/>. The map is read in place from `../maps/<map>/` beside `declare/` (the `base` attribute on the App in `app.declare`), where `<map>` is the page's `?map=`, `studio` when there is none; so serve the repo root, not `declare/`. Edits land in the real map folder and are journalled in its git-ignored `.journal.jsonl`; the `commit-map` skill turns them into commits. Any plain file server (`python3 -m http.server 8300`) shows the map without saving.
+then open <http://127.0.0.1:8300/declare/>. The map is read in place from `../maps/<map>/` beside `declare/` (the `base` attribute on the App in `app.declare`), where `<map>` is the page's `?map=`, `architecture` when there is none; so serve the repo root, not `declare/`. Edits land in the real map folder and are journalled in its git-ignored `.journal.jsonl`; the `commit-map` skill turns them into commits. Any plain file server (`python3 -m http.server 8300`) shows the map without saving.
 
-**A map anywhere.** `--map` may name any folder, in this repo or not (`--map ~/other-repo/maps/architecture`). The server serves it at `/maps/<folder name>/`, so the viewer reads the folder the server writes, and prints the page's address with `?map=<folder name>` when that isn't `studio`. A folder that isn't there is made, and a map with no `d-map.json` gets an empty Overview (so every map has a root diagram). A page whose `?map=` isn't the server's map is view-only, so it can't write into the wrong folder.
+**A map anywhere.** `--map` may name any folder, in this repo or not (`--map ~/other-repo/maps/architecture`). The server serves it at `/maps/<folder name>/`, so the viewer reads the folder the server writes, and prints the page's address with `?map=<folder name>` when that isn't `architecture`. A folder that isn't there is made, and a map with no `d-map.json` gets an empty Overview (so every map has a root diagram). A page whose `?map=` isn't the server's map is view-only, so it can't write into the wrong folder.
 
 ## On GitHub Pages
 
@@ -18,7 +18,7 @@ Pages publishes this folder as it is (`.github/workflows/pages.yml`, only when `
 
     https://judell.github.io/cognitive-tours/?repo=<owner>/<name>&map=<folder>[&branch=<b>]#<diagram id>
 
-`branch` defaults to `main`. With no `?repo=`, Pages shows this repo's `studio` map. Which diagrams the map has comes from GitHub's contents API (`api.github.com/repos/<owner>/<name>/contents/maps/<folder>?ref=<branch>`), one unauthenticated request per page load, within GitHub's 60 an hour per visitor; if it fails, the viewer loads only the diagrams doors reach. A push to the map's repo shows within raw.githubusercontent.com's caching (a few minutes), with no build. A repo or map that isn't there shows a "Couldn't read map…" line instead of a blank page. Pages also serves `tests/`, which is harmless.
+`branch` defaults to `main`. With no `?repo=`, Pages shows this repo's `architecture` map. Which diagrams the map has comes from GitHub's contents API (`api.github.com/repos/<owner>/<name>/contents/maps/<folder>?ref=<branch>`), one unauthenticated request per page load, within GitHub's 60 an hour per visitor; if it fails, the viewer loads only the diagrams doors reach. A push to the map's repo shows within raw.githubusercontent.com's caching (a few minutes), with no build. A repo or map that isn't there shows a "Couldn't read map…" line instead of a blank page. Pages also serves `tests/`, which is harmless.
 
 ## What it does
 
@@ -87,6 +87,8 @@ The viewer's lines come through `POST /declare/api/log { category, op, fields }`
 
 Run the viewer checks with the Declare checkout’s `verify` (`~/declarelang`, after `npm run build`). Each script also describes its setup.
 
+The scripts run on `maps/fixture/`, not the default map: `verify` opens the page with no query string, so each script starts by loading it again with `?map=fixture` (`tests/fixture.mjs`). `maps/fixture/` is frozen test data, a copy of Bram Studio's map (whose real home is judell/bram-studio); don't edit it, and the scripts leave its files as they were. `routes.mjs` works on a scratch copy of it. The second half of `readonly` reads `?repo=judell/cognitive-tours&map=fixture` from GitHub, so it passes only once `maps/fixture/` is pushed to `main`.
+
     node ~/declarelang/tools/verify.mjs ~/cognitive-tours/declare/app.declare --assert ~/cognitive-tours/declare/tests/doors.mjs
     node ~/declarelang/tools/verify.mjs ~/cognitive-tours/declare/app.declare --assert ~/cognitive-tours/declare/tests/tour.mjs
     node ~/declarelang/tools/verify.mjs ~/cognitive-tours/declare/app.declare --assert ~/cognitive-tours/declare/tests/menus.mjs
@@ -105,7 +107,7 @@ Run the viewer checks with the Declare checkout’s `verify` (`~/declarelang`, a
     node ~/declarelang/tools/verify.mjs ~/cognitive-tours/declare/app.declare --assert ~/cognitive-tours/declare/tests/commit.mjs --fixtures ~/cognitive-tours/declare/tests/stub
     node ~/declarelang/tools/verify.mjs ~/cognitive-tours/declare/app.declare --assert ~/cognitive-tours/declare/tests/commit-state.mjs --fixtures ~/cognitive-tours/declare/tests/stub
 
-`write`, `edit`, `diagrams`, `tour-edit`, `links`, `appear`, `fit`, `log`, `door`, `view` and `commit` send their requests to stubs (`tests/stub/api/<route>`; `stub/api/ping` makes them the editor). `doors`, `tour`, `menus` and `readonly` run with no stubs, so the viewer is view-only there, and with no `api/diagrams` it loads what doors reach; `menus` then answers `api/diagrams` itself, from `maps/studio/`, and loads the page again. `live` answers `api/ping`, `api/diagrams`, `retitle`, `api/log` and `d-map.json` itself (Chrome's Fetch domain), moving `changed` and editing the d-map it serves, to check that the viewer re-reads the map for a write it didn't make and not for its own, with one `[reload]` line each; `log` answers `api/ping`, `retitle`, `describe` and `api/log` itself, refusing writes to check what the viewer tells the log (view-only first, then editable), and raises page errors as the window's `error` and `unhandledrejection` events, since `verify` fails a run on a real one; `door` and `view` answer `api/diagrams` themselves, so Screencast is loaded; `commit` stubs Bram's doorway (`window.BramDoorway`) in the page, and doesn't test Bram; it waits on real time (`drive.waitReal`), since a `Time` with a period isn't moved by `drive.wait`. What `server.mjs` does with them is checked on its own, with no browser, against a scratch copy of the map (919 checks: the diagram list, the file format byte for byte, sorted records, the delete cascade, that every edit undone leaves the files as they were, a diagram made with its door and renamed, a tour made, changed, deleted and restored, a link's label, end symbols and line set and taken off again, a waypoint shown on another diagram, removed and restored, a door set and cleared, every refusal changing nothing, the map served from a folder outside the repo, `changed`, a missing folder made with an empty Overview, and the log, line by line, in the form the Log vocabulary gives):
+`write`, `edit`, `diagrams`, `tour-edit`, `links`, `appear`, `fit`, `log`, `door`, `view` and `commit` send their requests to stubs (`tests/stub/api/<route>`; `stub/api/ping` makes them the editor). `doors`, `tour`, `menus` and `readonly` run with no stubs, so the viewer is view-only there, and with no `api/diagrams` it loads what doors reach; `menus` then answers `api/diagrams` itself, from `maps/fixture/`, and loads the page again. `live` answers `api/ping`, `api/diagrams`, `retitle`, `api/log` and `d-map.json` itself (Chrome's Fetch domain), moving `changed` and editing the d-map it serves, to check that the viewer re-reads the map for a write it didn't make and not for its own, with one `[reload]` line each; `log` answers `api/ping`, `retitle`, `describe` and `api/log` itself, refusing writes to check what the viewer tells the log (view-only first, then editable), and raises page errors as the window's `error` and `unhandledrejection` events, since `verify` fails a run on a real one; `door` and `view` answer `api/diagrams` themselves, so Screencast is loaded; `commit` stubs Bram's doorway (`window.BramDoorway`) in the page, and doesn't test Bram; it waits on real time (`drive.waitReal`), since a `Time` with a period isn't moved by `drive.wait`. What `server.mjs` does with them is checked on its own, with no browser, against a scratch copy of the map (934 checks: the diagram list, the file format byte for byte, sorted records, the delete cascade, that every edit undone leaves the files as they were, a diagram made with its door and renamed, a tour made, changed, deleted and restored, a link's label, end symbols and line set and taken off again, a waypoint shown on another diagram, removed and restored, a door set and cleared, every refusal changing nothing, the map served from a folder outside the repo, `changed`, a missing folder made with an empty Overview, and the log, line by line, in the form the Log vocabulary gives):
 
     node ~/cognitive-tours/declare/tests/routes.mjs
 
@@ -114,7 +116,7 @@ Run the viewer checks with the Declare checkout’s `verify` (`~/declarelang`, a
     cd ~/cognitive-tours && npm i --no-save playwright && npx playwright install chromium
     node declare/tests/card-link-viewer.mjs
 
-`verify` mounts a program outside its own tree at `/__app__/`, where `../maps/studio/` finds nothing (404, the tests then fail on null data). Until it can serve a parent folder, link the repo into its tree and run the program through the link, from `~/declarelang`:
+`verify` mounts a program outside its own tree at `/__app__/`, where `../maps/<map>/` finds nothing (404, the tests then fail on null data). Until it can serve a parent folder, link the repo into its tree and run the program through the link, from `~/declarelang`:
 
     ln -s ~/cognitive-tours ~/declarelang/my-apps/ct-repo
     node tools/verify.mjs my-apps/ct-repo/declare/app.declare --assert ~/cognitive-tours/declare/tests/doors.mjs
