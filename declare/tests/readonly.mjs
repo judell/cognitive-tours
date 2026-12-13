@@ -1,8 +1,9 @@
 // Proof 5: view-only where nothing can save. Served with no server.mjs (no api/ping answers),
 // as on GitHub Pages, the viewer shows the map and its tours but no way to edit it: no title
 // field, Delete, Edit description, grip, double-click to add, or Delete link, and a drag moves
-// nothing. Then ?repo=&map= reads a map from its home repo through raw.githubusercontent.com
-// (this needs the network), and a map that isn't there says so.
+// nothing. The stack (Diagrams, Tours, zoom) is there all the same. Then ?repo=&map= reads a map
+// from its home repo through raw.githubusercontent.com, every diagram in it as GitHub's contents
+// API lists them (this needs the network), and a map that isn't there says so.
 //   node ~/declarelang/tools/verify.mjs ~/cognitive-tours/declare/app.declare --assert ~/cognitive-tours/declare/tests/readonly.mjs
 //   Run without --fixtures: the missing ping is the point. As with the other scripts, run it through
 //   a link inside ~/declarelang (ln -s ~/cognitive-tours ~/declarelang/my-apps/ct-repo; see declare/README.md).
@@ -24,6 +25,7 @@ export default async ({ drive, expect, page }) => {
   expect(await drive.read("app.editable")).toBe(false);
   expect(await drive.read("app.repo")).toBe("");
   await expect.text("app.top", "View only");
+  for (const b of ["diagrams", "tours", "zoom.zoomIn", "zoom.zoomOut", "zoom.fit"]) await expect.visible("app.stack." + b);
 
   // The card shows the words, with nothing to edit them.
   await drive.click(podcast);
@@ -61,6 +63,9 @@ export default async ({ drive, expect, page }) => {
   await page.goto(here.toString());
   await drive.settleData();
   await drive.settleMotion();
+  // the files arrive one request after another; the network can go quiet between two of them
+  for (let i = 0; i < 50 && !(await drive.read("app.ready")); i++) { await drive.waitReal(100); await drive.settleData(); }
+  await drive.settleMotion();
   expect(await drive.read("app.base")).toBe("https://raw.githubusercontent.com/judell/cognitive-tours/main/maps/studio/");
   expect(await page.evaluate(() => window.__declare.find("app").wanted)).toBe("");   // every diagram a door reaches is loaded
   expect(await drive.read("app.editable")).toBe(false);
@@ -69,6 +74,25 @@ export default async ({ drive, expect, page }) => {
   await expect.text("app.top", "View only: judell/cognitive-tours · studio");
   const read = (await drive.requests()).filter((r) => r.url.startsWith("https://raw.githubusercontent.com/"));
   expect(read.some((r) => r.url.endsWith("/maps/studio/d-map.json") && r.status == 200)).toBe(true);
+
+  // Every diagram in the repo's map, listed by the contents API (60 an hour per address, unauthenticated),
+  // Screencast among them though no door opens it; the menus are there, view-only.
+  const listed = (await drive.requests()).filter((r) => r.url == "https://api.github.com/repos/judell/cognitive-tours/contents/maps/studio?ref=main");
+  expect(listed.map((r) => r.status)).toEqual([200]);
+  expect(await drive.read("app.listing.failed")).toBe(false);
+  expect(await page.evaluate(() => window.__declare.find("app").files.map((f) => f.diagram.id))).toContain("d-screencast");
+  expect((await drive.read("app.tree")).map((r) => r.name)).toContain("Screencast");
+  for (const b of ["diagrams", "tours", "zoom.zoomIn", "zoom.zoomOut", "zoom.fit"]) await expect.visible("app.stack." + b);
+  await drive.click("app.stack.diagrams");
+  await drive.settleMotion();
+  await expect(page.getByRole("menuitemradio", { name: /Screencast/ })).toBeVisible();
+  await drive.key("Escape");
+  await drive.settleMotion();
+  await drive.click("app.stack.tours");
+  await drive.settleMotion();
+  await expect(page.getByRole("menuitemradio", { name: /The transcription pipeline/ })).toBeVisible();
+  await drive.key("Escape");
+  await drive.settleMotion();
 
   // A map that isn't there says so, rather than leaving a blank page.
   here.search = "?repo=judell/cognitive-tours&map=no-such-map";

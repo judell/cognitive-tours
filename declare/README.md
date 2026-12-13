@@ -16,11 +16,17 @@ Pages publishes this folder as it is (`.github/workflows/pages.yml`, only when `
 
     https://judell.github.io/cognitive-tours/?repo=<owner>/<name>&map=<folder>[&branch=<b>]#<diagram id>
 
-`branch` defaults to `main`. With no `?repo=`, Pages shows this repo's `studio` map. A push to the map's repo shows within raw.githubusercontent.com's caching (a few minutes), with no build. A repo or map that isn't there shows a "Couldn't read map…" line instead of a blank page. Pages also serves `tests/`, which is harmless.
+`branch` defaults to `main`. With no `?repo=`, Pages shows this repo's `studio` map. Which diagrams the map has comes from GitHub's contents API (`api.github.com/repos/<owner>/<name>/contents/maps/<folder>?ref=<branch>`), one unauthenticated request per page load, within GitHub's 60 an hour per visitor; if it fails, the viewer loads only the diagrams doors reach. A push to the map's repo shows within raw.githubusercontent.com's caching (a few minutes), with no build. A repo or map that isn't there shows a "Couldn't read map…" line instead of a blank page. Pages also serves `tests/`, which is harmless.
 
 ## What it does
 
-Shows the Overview diagram; double-click a door to open its diagram (Overview, Podcast, Transcription), the breadcrumb and Back go up; click a waypoint for its card; the "Tour:" button steps through the first tour, across diagrams. Dragging a waypoint sends `POST api/move` (diagram, waypoint, x, y); a plain file server answers "Not saved", which is expected.
+Shows the Overview diagram; double-click a door to open its diagram (Overview, Podcast, Transcription), the breadcrumb and Back go up; click a waypoint for its card. Every diagram in the map is loaded, not only those a door reaches: `server.mjs` lists the map folder at `GET api/diagrams` (on Pages, the contents API above), and with no list the viewer falls back to what doors reach.
+
+The stack at the bottom left, view-only as well as editable:
+
+- **Diagrams**: every diagram as a tree, each under the diagram whose door opens it, indented, the one shown checked. A diagram no door opens (Screencast) sits under Overview, and its breadcrumb starts from Overview. A pick goes there through the URL, so Back comes back.
+- **Tours**: every tour, under its diagram's name. A pick starts that tour, which steps across diagrams.
+- **+**, **−** and **Fit**: zoom in and out about the middle of the view, and frame the whole diagram. Dragging a waypoint sends `POST api/move` (diagram, waypoint, x, y); a plain file server answers "Not saved", which is expected.
 
 Editing (each edit changes the screen at once and sends one request to its own route; `server.mjs`'s header lists the routes, the records they make and the journal line each writes):
 
@@ -33,15 +39,16 @@ Editing (each edit changes the screen at once and sends one request to its own r
 
 ## Tests
 
-443 checks in five scripts (14 doors, 324 tour, 18 write, 62 edit, 25 readonly), run with the Declare checkout's `verify` (`~/declarelang`, with `npm run build` done). The exact command is in each script's header:
+493 checks in six scripts (14 doors, 324 tour, 34 menus, 18 write, 62 edit, 41 readonly), run with the Declare checkout's `verify` (`~/declarelang`, with `npm run build` done). The exact command is in each script's header:
 
     node ~/declarelang/tools/verify.mjs ~/cognitive-tours/declare/app.declare --assert ~/cognitive-tours/declare/tests/doors.mjs
     node ~/declarelang/tools/verify.mjs ~/cognitive-tours/declare/app.declare --assert ~/cognitive-tours/declare/tests/tour.mjs
+    node ~/declarelang/tools/verify.mjs ~/cognitive-tours/declare/app.declare --assert ~/cognitive-tours/declare/tests/menus.mjs
     node ~/declarelang/tools/verify.mjs ~/cognitive-tours/declare/app.declare --assert ~/cognitive-tours/declare/tests/write.mjs --fixtures ~/cognitive-tours/declare/tests/stub
     node ~/declarelang/tools/verify.mjs ~/cognitive-tours/declare/app.declare --assert ~/cognitive-tours/declare/tests/edit.mjs --fixtures ~/cognitive-tours/declare/tests/stub
     node ~/declarelang/tools/verify.mjs ~/cognitive-tours/declare/app.declare --assert ~/cognitive-tours/declare/tests/readonly.mjs   # needs the network
 
-`write` and `edit` send their requests to stubs (`tests/stub/api/<route>`; `stub/api/ping` makes them the editor). `doors`, `tour` and `readonly` run with no stubs, so the viewer is view-only there. What `server.mjs` does with them is checked on its own, with no browser, against a scratch copy of the map (283 checks: the file format byte for byte, sorted records, the delete cascade, and that every edit undone leaves the files as they were):
+`write` and `edit` send their requests to stubs (`tests/stub/api/<route>`; `stub/api/ping` makes them the editor). `doors`, `tour`, `menus` and `readonly` run with no stubs, so the viewer is view-only there, and with no `api/diagrams` it loads what doors reach; `menus` then answers `api/diagrams` itself, from `maps/studio/`, and loads the page again. What `server.mjs` does with them is checked on its own, with no browser, against a scratch copy of the map (287 checks: the diagram list, the file format byte for byte, sorted records, the delete cascade, and that every edit undone leaves the files as they were):
 
     node ~/cognitive-tours/declare/tests/routes.mjs
 

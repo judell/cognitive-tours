@@ -1,4 +1,4 @@
-// Proof 2: the tour. The toolkit's StepMachine steps through "The transcription
+// Proof 2: the tour. Started from the Tours menu, the toolkit's StepMachine steps through "The transcription
 // pipeline": forward through all 16 stops with Next, then back to the first with
 // Back. At each stop, the diagram, the outlined waypoint and the card follow.
 //   node ~/declarelang/tools/verify.mjs ~/cognitive-tours/declare/app.declare --assert ~/cognitive-tours/declare/tests/tour.mjs
@@ -42,7 +42,9 @@ export default async ({ drive, expect, page }) => {
     expect(seen.numbered.length).toBe(where.filter((d) => d == where[i]).length);
   };
 
-  await drive.click('app.top."Tour: The transcription pipeline"');
+  await drive.click("app.stack.tours");
+  await drive.settleMotion();
+  await page.getByRole("menuitemradio", { name: /The transcription pipeline/ }).click();
   await drive.settleMotion();
   await check(0);
   for (let i = 1; i < 16; i++) {

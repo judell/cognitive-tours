@@ -11,6 +11,9 @@
 //   POST /declare/api/delete-link      { edgeId }       → { ok, removed }
 //   POST /declare/api/restore          { removed }      (what a delete answered: undo)
 //   GET  /declare/api/ping             → { ok: true }   (the viewer offers editing only where this answers)
+//   GET  /declare/api/diagrams         → { ok: true, diagrams: [id, …] }   (every diagram file in the
+//                                        map folder, by id: its name less .json, sorted; the viewer loads
+//                                        them all, not only those a door reaches)
 //
 //   node server.mjs [--map maps/studio] [--port 8300]
 //
@@ -333,6 +336,11 @@ http.createServer((req, res) => {
   if (req.method !== 'GET' && req.method !== 'HEAD') return send(res, 405, '{"ok":false,"error":"method not allowed"}');
   // The viewer asks this once: an answer means its edits can be saved here.
   if (url.pathname === '/declare/api/ping') return send(res, 200, JSON.stringify({ ok: true }));
+  // Every diagram in the map folder, so the viewer can load those no door reaches.
+  if (url.pathname === '/declare/api/diagrams') {
+    const diagrams = fs.readdirSync(mapDir).filter(n => n.endsWith('.json') && !n.startsWith('.')).sort().map(n => n.slice(0, -5));
+    return send(res, 200, JSON.stringify({ ok: true, diagrams }));
+  }
   let p;
   try { p = decodeURIComponent(url.pathname); } catch { return send(res, 400, 'bad path', TYPES['.txt']); }
   let file = path.join(root, p);

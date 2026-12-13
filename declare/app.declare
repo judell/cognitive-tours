@@ -549,6 +549,8 @@ schema TourStop [ waypointId: string ]
 schema Tour [ id: string, name: string, stops[]: TourStop ]
 schema DiagramFile [ diagram: Diagram, waypoints[]: Waypoint, appearances[]: Appearance, edges[]: Link, tours[]?: Tour ]
 schema Shown [ waypoints[]: Waypoint, edges[]: Link ]
+// A row of the Diagrams menu: a diagram, and how deep it sits under Overview.
+schema DiagramRow [ id: string, name: string, depth: number ]
 
 // What a delete took away, as the server answers it (server.mjs): a waypoint goes with its
 // appearances, its links and its tour stops, each stop with where it stood in its tour.
@@ -798,11 +800,14 @@ App [ appName = "Cognitive Tours · Overview", theme = SanFrancisco,
                 r: x + Math.max(v.width, (tag?.x ?? 0) + (tag?.width ?? 0)) * z,
                 b: y + Math.max(v.height, (tag?.y ?? 0) + (tag?.height ?? 0)) * z })
             })
+        // The stack's controls must stay reachable: a corner over them is taken only if every corner is.
+        const sl = stack.x, st = stack.y, sr = stack.x + stack.width, sb = stack.y + stack.height
         let least = Infinity
         for (const corner of [0, 1, 2, 3]) {
             const l = corner % 2 == 0 ? width - card.width - 2 * gap : 0, t = corner < 2 ? height - card.height - 2 * gap : canvas.y
             const r = l + card.width + 2 * gap, b = t + card.height + 2 * gap
-            const cover = boxes.reduce((n, x) => n + Math.max(0, Math.min(r, x.r) - Math.max(l, x.l)) * Math.max(0, Math.min(b, x.b) - Math.max(t, x.t)), 0)
+            const onStack = Math.min(r, sr) > Math.max(l, sl) && Math.min(b, sb) > Math.max(t, st)
+            const cover = (onStack ? 1e12 : 0) + boxes.reduce((n, x) => n + Math.max(0, Math.min(r, x.r) - Math.max(l, x.l)) * Math.max(0, Math.min(b, x.b) - Math.max(t, x.t)), 0)
             if (cover < least) { least = cover; cardCorner = corner }
             }
         },
@@ -860,7 +865,7 @@ App [ appName = "Cognitive Tours · Overview", theme = SanFrancisco,
         ],
     ports: string[] = ["top-left", "top", "top-right", "right-top", "right", "right-bottom",
         "bottom-right", "bottom", "bottom-left", "left-bottom", "left", "left-top"],
-    tabOrder() { return [fit, top, canvas, card, toast] },
+    tabOrder() { return [top, canvas, stack, card, toast, diagramsMenu, toursMenu] },
     fill = { provided("theme").background },
 
     // Which diagram is shown is the URL's: a door or a crumb writes it, Back undoes it.
@@ -870,14 +875,29 @@ App [ appName = "Cognitive Tours · Overview", theme = SanFrancisco,
     trackChanges = ["diagramId", "ready"],
     onChange() { cardId = ""; editingText = false; selected = null; afterSettle(() => { app.canvas.fitToContent(32); app.placeCard() }) },
 
-    // Every diagram a door reaches, loaded one file at a time into one dataset.
+    // Every diagram in the map, loaded one file at a time into one dataset. The folder's list
+    // of files says which there are: server.mjs's api/diagrams here, GitHub's contents API for
+    // a map read from its repo. Without a list (a plain file server, the API's limit reached)
+    // the viewer loads what doors reach from the diagram shown, as it did before there was one.
 
     atlas: Dataset [ schema = [ files[]: DiagramFile ] ] { { "files": [] } },
     files: DiagramFile[] = { app.atlas.value?.files ?? [] },
     fileOf(id: string) -> DiagramFile? { return app.files.find((f) => f.diagram.id == id) ?? null },
-    wanted: string = { [app.diagramId, ...app.files.flatMap((f) => f.waypoints.map((w) => w.opensDiagramId ?? ""))]
+    listing: DataSource [ autoFetch = true,
+        url = { app.repo == "" ? "api/diagrams"
+            : "https://api.github.com/repos/" + app.repo + "/contents/maps/" + app.mapName + "?ref=" + app.branch } ],
+    listed: string[] = { app.listing.loaded && !app.listing.failed ? app.idsIn(app.listing.value as object) : [] },
+    listingDone: boolean = { app.listing.loaded || app.listing.failed },
+    // The ids in a listing: server.mjs answers { diagrams: [id, …] }, GitHub an array of entries.
+    idsIn(v: object) -> string[] {
+        const names = Array.isArray(v)
+            ? (v as { name?: string, type?: string }[]).filter((e) => e.type == "file").map((e) => e.name ?? "")
+            : ((v as { diagrams?: string[] }).diagrams ?? []).map((id) => id + ".json")
+        return names.filter((n) => n.endsWith(".json") && !n.startsWith(".")).map((n) => n.slice(0, -5))
+        },
+    wanted: string = { [app.diagramId, ...app.listed, ...app.files.flatMap((f) => f.waypoints.map((w) => w.opensDiagramId ?? ""))]
         .find((id) => id != "" && app.fileOf(id) == null) ?? "" },
-    ready: boolean = { app.wanted == "" },
+    ready: boolean = { app.wanted == "" && app.listingDone },
     // Where the map's files are. `?repo=<owner>/<name>&map=<folder>&branch=` reads a map from
     // its home repo, through raw.githubusercontent.com (no API call, no token); on GitHub
     // Pages with no `?repo=` that is this repo's studio map. Otherwise the files are read in
@@ -1068,7 +1088,9 @@ App [ appName = "Cognitive Tours · Overview", theme = SanFrancisco,
         return ({ waypoints: [...own, ...seen], edges: f.edges })
         },
 
-    // The trail: up through the diagrams whose doors lead here.
+    // The trail: up through the diagrams whose doors lead here. A diagram no door opens
+    // starts from Overview, as it sits under Overview in the Diagrams menu, so Up always has
+    // somewhere to go (the React app's diagramPathTo).
 
     trail: Dataset [ schema = [ rows[]: Diagram ], contents = { { rows: app.trailTo(app.diagramId) } } ],
     parentOf(id: string) -> string { return app.files.find((f) => f.waypoints.some((w) => w.opensDiagramId == id))?.diagram.id ?? "" },
@@ -1076,17 +1098,54 @@ App [ appName = "Cognitive Tours · Overview", theme = SanFrancisco,
         const rows: Diagram[] = []
         for (let at = id; at != "" && rows.length < 12; at = app.parentOf(at)) {
             const f = app.fileOf(at)
-            if (f == null) break
+            if (f == null || rows.some((r) => r.id == at)) break
             rows.unshift(f.diagram)
             }
+        const root = app.fileOf("d-map")
+        if (root != null && rows.length > 0 && rows[0].id != "d-map") rows.unshift(root.diagram)
         return rows
+        },
+
+    // Every diagram loaded, as a tree (the React app's diagramTree): Overview first, then each
+    // diagram under the diagram whose door opens it, a level deeper, by name within a level.
+    // A diagram no door opens, or one caught in a cycle of doors, sits under Overview.
+
+    tree: DiagramRow[] = { app.treeOf(app.files.map((f) => f.diagram)) },
+    treeOf(ds: Diagram[]) -> DiagramRow[] {
+        const ids = ds.map((d) => d.id)
+        const up = new Map<string, string>()
+        for (const d of ds) {
+            const p = d.id == "d-map" ? "" : app.parentOf(d.id)
+            up.set(d.id, d.id == "d-map" ? "" : p != "" && p != d.id && ids.includes(p) ? p : "d-map")
+            }
+        for (const d of ds) {
+            const chain: string[] = []
+            let at = d.id
+            while (at != "" && at != "d-map" && !chain.includes(at)) { chain.push(at); at = up.get(at) ?? "" }
+            if (at != "" && at != "d-map") for (const id of chain.slice(chain.indexOf(at))) up.set(id, "d-map")
+            }
+        // with no Overview loaded, its children are the top level
+        const under = (d: Diagram) => { const p = up.get(d.id) ?? ""; return ids.includes(p) ? p : "" }
+        const out: DiagramRow[] = []
+        const walk = (p: string, depth: number) => {
+            for (const d of ds.filter((x) => under(x) == p).sort((a, b) => a.name.localeCompare(b.name))) {
+                out.push(({ id: d.id, name: d.name, depth: depth }))
+                walk(d.id, depth + 1)
+                }
+            }
+        walk("", 0)
+        return out
         },
 
     // The tour: the toolkit's step machine over the stops. A stop on the diagram shown,
     // its own or appearing, is shown there; any other takes the viewer to its home diagram.
 
     touring: boolean = false,
-    tourRecord: Tour? = { app.files.flatMap((f) => f.tours ?? [])[0] ?? null },
+    // The tour picked from the Tours menu; until one is, the machine holds the map's first tour
+    // (nothing shows it until a tour starts).
+    tourId: string = "",
+    tours: Tour[] = { app.files.flatMap((f) => f.tours ?? []) },
+    tourRecord: Tour? = { app.tours.find((t) => t.id == app.tourId) ?? app.tours[0] ?? null },
     tour: StepMachine [ steps = { app.stepsOf(app.tourRecord) },
         titleOf(s: Step) -> string { return "Stop " + (steps.indexOf(s) + 1) + " of " + steps.length },
         entered(s: Step) { if (app.touring) app.showStop(s.id) }
@@ -1097,7 +1156,11 @@ App [ appName = "Cognitive Tours · Overview", theme = SanFrancisco,
             actionLabel: i < stops.length - 1 ? "Next" : "" }))
         },
     stopRecord: Waypoint? = { (app.shown.value?.waypoints ?? []).find((w) => w.id == app.tour.stepId) ?? null },
-    startTour() { touring = true; cardId = ""; editingText = false; tour.restart() },
+    // The machine's steps follow the tour picked, after this settle, so it starts over then.
+    startTour(id: string) {
+        tourId = id; touring = true; cardId = ""; editingText = false
+        afterSettle(() => app.tour.restart())
+        },
     nextStop() { tour.advance() },
     prevStop() { const s = tour.steps[tour.stepIndex - 1]; if (s) tour.jump(s.id) },
     showStop(id: string) {
@@ -1107,7 +1170,7 @@ App [ appName = "Cognitive Tours · Overview", theme = SanFrancisco,
         },
 
     canvas: FlowCanvas [ datapath = { app.shown.value },
-        y = { app.fit.y + app.fit.height + 8 }, width = 100%, height = { app.height - this.y },
+        y = { app.top.y + app.top.height + 8 }, width = 100%, height = { app.height - this.y },
         trackChanges = ["width", "height"],
         onChange() { afterSettle(() => app.placeCard()) },
         onClick() { app.closeCard(); app.selected = null },
@@ -1125,14 +1188,11 @@ App [ appName = "Cognitive Tours · Overview", theme = SanFrancisco,
         textAlign = center, wrap = true, fontSize = 16,
         text = { "Couldn't read " + (app.repo != "" ? "map “" + app.mapName + "” from " + app.repo + " (" + app.branch + ")"
             : "the map") + ": " + app.base + app.wanted + ".json" } ],
-    fit: Button [ x = 12, y = 12, label = "Fit diagram", onClick() { app.canvas.fitToContent(32); app.placeCard() } ],
-    top: View [ x = { app.fit.x + app.fit.width + 16 }, y = 12, height = { app.fit.height },
+    top: View [ x = 12, y = 12, height = { app.stack.diagrams.height },
         layout: SimpleLayout [ axis = x, spacing = 20, align = center ],
         crumbs: View [ datapath = { app.trail.value }, layout: SimpleLayout [ axis = x, spacing = 6, align = center ],
             Crumb [ datapath = :rows[] ]
             ],
-        Button [ visible = { app.tourRecord != null && !app.touring }, label = { "Tour: " + (app.tourRecord?.name ?? "") },
-            onClick() { app.startTour() } ],
         Text [ fontSize = 14, visible = { app.save.loading || app.save.loaded },
             textColor = { app.save.failed ? 0xb42318 : 0x067647 },
             text = { app.save.loading ? "Saving…" : app.save.failed ? "Not saved (" + app.save.failure + ")" : "Saved" } ],
@@ -1141,5 +1201,47 @@ App [ appName = "Cognitive Tours · Overview", theme = SanFrancisco,
         Text [ fontSize = 14, textColor = gray,
             text = { !app.editable ? (app.repo != "" ? "View only: " + app.repo + " · " + app.mapName : "View only")
                 : app.selected ? "Drag a ring to a blue port on the same box." : "Double-click the diagram to add a waypoint; select a link label to change it." } ]
-        ]
+        ],
+
+    // The stack, bottom left, view-only as well as editable: the Diagrams and Tours menus, and
+    // the zoom. Zoom in and out keep the middle of the diagram where it is; Fit frames it all.
+
+    stack: View [ x = 12, y = { app.height - this.height - 12 },
+        layout: SimpleLayout [ axis = y, spacing = 6 ],
+        diagrams: Button [ label = "Diagrams", menu = { app.diagramsMenu } ],
+        tours: Button [ label = "Tours", menu = { app.toursMenu } ],
+        zoom: View [ layout: SimpleLayout [ axis = x, spacing = 6 ],
+            zoomIn: Button [ label = "+", accessibilityLabel = "Zoom in", onClick() { app.zoomBy(1.25) } ],
+            zoomOut: Button [ label = "−", accessibilityLabel = "Zoom out", onClick() { app.zoomBy(0.8) } ],
+            fit: Button [ label = "Fit", accessibilityLabel = "Fit diagram", onClick() { app.canvas.fitToContent(32); app.placeCard() } ]
+            ]
+        ],
+    zoomBy(factor: number) { canvas.zoomAbout(canvas.width / 2, canvas.height / 2, factor) },
+
+    // Every diagram, indented by its depth in the tree, the one shown checked. A pick goes
+    // there through the URL, so Back comes back.
+
+    diagramsMenu: Menu [
+        items = { app.tree.map((r) => ({ id: r.id, label: "\u2003".repeat(r.depth) + r.name, group: "diagram",
+            checked: r.id == app.diagramId })) },
+        picked(id: string) { app.location = id }
+        ],
+
+    // Every tour, under its diagram's name, in the tree's order. A pick starts that tour.
+
+    toursMenu: Menu [
+        items = { app.tourItems() },
+        picked(id: string) { if (id.startsWith("tour:")) app.startTour(id.slice(5)) }
+        ],
+    tourItems() -> MenuItemRecord[] {
+        const out: MenuItemRecord[] = []
+        for (const r of app.tree) {
+            const tours = app.fileOf(r.id)?.tours ?? []
+            if (tours.length == 0) continue
+            out.push(({ id: "in:" + r.id, label: r.name, enabled: false }))
+            for (const t of tours) out.push(({ id: "tour:" + t.id, label: "\u2003" + t.name, group: "tour",
+                checked: app.touring && app.tourId == t.id }))
+            }
+        return out.length > 0 ? out : [({ id: "none", label: "No tours yet", enabled: false })]
+        }
     ]

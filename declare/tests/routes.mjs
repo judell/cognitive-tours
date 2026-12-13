@@ -67,6 +67,15 @@ try {
   check(() => assert.equal(ping.status, 200), "ping answers");
   const pong = await ping.json();
   check(() => assert.deepEqual(pong, { ok: true }), "ping says ok");
+
+  // ── the list of every diagram file, for the viewer to load those no door reaches.
+  const list = await fetch(`http://127.0.0.1:${port}/declare/api/diagrams`);
+  check(() => assert.equal(list.status, 200), "diagrams answers");
+  const listed = await list.json();
+  const onDisk = readdirSync(dir).filter((n) => n.endsWith(".json")).sort().map((n) => n.slice(0, -5));
+  check(() => assert.deepEqual(listed, { ok: true, diagrams: onDisk }), "diagrams lists every file, by id, sorted");
+  check(() => assert.ok(listed.diagrams.includes("d-screencast"), "Screencast, which no door opens, is listed"), "a diagram no door opens");
+  check(() => assert.ok(!listed.diagrams.some((id) => id.startsWith(".")), "a dotfile is listed"), "no dotfiles");
   const all = parsed();
   const files = Object.values(all);
   const waypoints = files.flatMap((f) => f.waypoints);
