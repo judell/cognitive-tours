@@ -1,4 +1,5 @@
 {
+  "launch": { "appFirst": true, "openApp": "/declare/?map=architecture" },
   "server": {
     "command": "node server.mjs --map maps/architecture",
     "port": 8300,
