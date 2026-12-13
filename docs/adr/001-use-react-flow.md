@@ -1,7 +1,7 @@
 # ADR 001: Use React Flow for Graph Visualization
 
 **Date**: 2026-05-21
-**Status**: Accepted
+**Status**: Superseded (Dec 13 2026, issue #4). The React app was removed; the Declare viewer (`declare/`) draws the map, and `server.mjs` takes its edits. Kept as the record of the choice; the React app is at 0ec24b6.
 
 ## Context
 

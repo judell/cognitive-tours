@@ -5,7 +5,7 @@
 //   POST /declare/api/move             { diagramId, waypointId, x, y }
 //   POST /declare/api/retitle          { waypointId, label }
 //   POST /declare/api/describe         { waypointId, description }
-//   POST /declare/api/set-type         { waypointId, type }   (type: one of app/lib/types.ts WAYPOINT_TYPES)
+//   POST /declare/api/set-type         { waypointId, type }   (type: one of WAYPOINT_TYPES, below)
 //   POST /declare/api/set-door         { waypointId, opensDiagramId }   (null or "" clears it; the
 //                                      waypoint's appearance on that diagram, if any, goes)
 //   POST /declare/api/add-waypoint     { id, label, type, position: { x, y }, diagramId }
@@ -40,7 +40,7 @@
 // folder name. It is served at /maps/<map>/, so the viewer, which reads ../maps/<map>/
 // beside declare/ (its ?map=, default studio), reads the folder the server writes. A
 // folder that isn't there is made, and a map with no d-map.json gets an empty Overview,
-// as the React app's GET /api/data does (map-files.ts ensureRootDiagram). The page's
+// so every map has a root diagram. The page's
 // address, with ?map= when the folder isn't studio, is printed at start.
 //
 // CHANGES: `changed` is when the map folder last changed, as a number that only grows
@@ -54,7 +54,7 @@
 // Each write answers { ok: true, before, changed } (a delete adds `removed`) or
 // { ok: false, error } with a 4xx status, and changes nothing when it refuses.
 //
-// File format: the rewrite reproduces app/lib/map-files.ts (render): one
+// File format: the rewrite is render() below, the definition of the format: one
 // diagram file = { diagram, waypoints, appearances, edges, tours }, one record
 // per line, the same key order. Records are sorted by id (appearances by
 // waypoint id, then diagram id), so a new record is inserted where it sorts:
@@ -62,37 +62,35 @@
 // waypoint's home file. A tour's stops keep their order. Only files whose text
 // changed are written, each through a temp file and a rename.
 //
-// Records are made as the React app's write routes make them (app/api/):
+// Records are made like this (the shapes the viewer and the maps use):
 //   waypoint  { id, label, type, position, diagramId, opensDiagramId: null }
 //   door      { id, label, type, position, diagramId, opensDiagramId: <the new diagram> }
 //   diagram   { id, name, createdAt }, in a file of its own, <id>.json, with nothing on it
 //   link      { id, source, target, sourceHandle, targetHandle }; set-link adds a field it sets
-//             at the record's end, as app/api/edges/[id] PUT does (label, then startMarker,
+//             at the record's end (label, then startMarker,
 //             endMarker, lineStyle), with markers none, arrow, diamond, circle, socket, bar and
-//             line styles solid, dashed, dotted, double (app/lib/types.ts, db-mappers.ts)
-//   appearance { waypointId, diagramId, position }, in the file of the diagram it is on, as
-//             app/api/appearances POST makes it: refused (400) for an unknown waypoint or
+//             line styles solid, dashed, dotted, double (EDGE_MARKERS, LINE_STYLES below)
+//   appearance { waypointId, diagramId, position }, in the file of the diagram it is on, :
+//             refused (400) for an unknown waypoint or
 //             diagram, the waypoint's home, the diagram it opens, or one it already appears on
 //   tour      { id, name, description: "", createdAt, updatedAt, diagramId, stops: [] }, in its
 //             diagram's file; set-tour keeps the key order and stamps updatedAt on every save,
-//             and keeps stops as map-store.ts storedStops does ({ waypointId, narrative? })
+//             and keeps stops as { waypointId, narrative? }
 // with ids `w-<ms>-<6 random>`, `d-<ms>-<6 random>`, `e-<ms>-<6 random>` and
 // `t-<ms>-<6 random>`, made by the viewer. A diagram id must be a safe file name (d- then
 // letters, digits and dashes).
 //
-// Where this differs from the React routes: a taken id is 409 (React answers 500); set-tour
-// refuses an empty name and a malformed list of stops (400; React stores the first and fails
-// on the second); a door's unknown diagram is 404, as add-waypoint's is; set-link takes only the
-// label and style (React's PUT also moves ends and pins handles: Reverse and Unpin were dropped);
-// set-door is React's waypoint PUT for opensDiagramId alone, with its rules and nothing more
-// (an unknown waypoint is 404 and an unknown diagram 400, as there), and requires the field.
+// Refusals: a taken id is 409; set-tour refuses an empty name and a malformed list of stops
+// (400); a door's unknown diagram is 404, as add-waypoint's is; set-link takes only the label
+// and style (it doesn't move ends or pin handles); set-door sets opensDiagramId alone, with its
+// rules and nothing more (an unknown waypoint is 404 and an unknown diagram 400), and requires
+// the field.
 //
 // Deleting a waypoint takes with it everything that names it, in any file:
 // its appearances, the links to and from it, and its stops in every tour.
 // The answer's `removed` holds all of it ({ waypoints, appearances, edges,
 // stops: [{ tourId, index, stop }] }; a deleted tour answers { …, tours: [tour] }; a removed
-// appearance answers { …, appearances: [it] }, and its links and tour stops stay, as React's
-// DELETE /api/appearances/[waypointId]/[diagramId] leaves them);
+// appearance answers { …, appearances: [it] }, and its links and tour stops stay);
 // restore puts each back where it sorts, and each stop back at its index, so a
 // delete and its restore leave the files byte for byte as they were.
 //
@@ -177,15 +175,15 @@ const TYPES = {
   '.md': 'text/markdown; charset=utf-8', '.txt': 'text/plain; charset=utf-8',
 };
 
-// app/lib/types.ts HANDLE_IDS: a waypoint's twelve attachment points.
+// HANDLE_IDS, the definition: a waypoint's twelve attachment points.
 const HANDLES = ['top-left', 'top', 'top-right', 'right-top', 'right', 'right-bottom',
   'bottom-right', 'bottom', 'bottom-left', 'left-bottom', 'left', 'left-top'];
 const MAP = 'd-map';
-// app/lib/types.ts WAYPOINT_TYPES: the types a waypoint may have.
+// WAYPOINT_TYPES, the definition: the types a waypoint may have.
 const WAYPOINT_TYPES = ['Goal', 'Product', 'User Need', 'Feature', 'ADR', 'Code Component', 'Operation',
   'Model', 'Data', 'Test', 'Risk', 'AI Instruction', 'Open Question', 'Deprecated', 'Group'];
 
-// map-files.ts render(), for one file.
+// render(), the definition of the file format, for one file.
 const lines = records => (records.length === 0 ? '[]' : '[\n' + records.map(r => JSON.stringify(r)).join(',\n') + '\n]');
 const render = f => [
   '{',
@@ -197,7 +195,7 @@ const render = f => [
   '}',
 ].join('\n') + '\n';
 
-// map-files.ts's orders.
+// The orders records are kept in.
 const byId = (a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
 const byAppearance = (a, b) =>
   a.waypointId === b.waypointId ? (a.diagramId < b.diagramId ? -1 : 1) : a.waypointId < b.waypointId ? -1 : 1;
@@ -360,7 +358,7 @@ const homeOf = (files, waypointId) => files.find(f => f.file.waypoints.some(w =>
 const waypointOf = (files, id) => homeOf(files, id)?.file.waypoints.find(w => w.id === id) ?? null;
 const titleOf = (files, id) => waypointOf(files, id)?.label ?? id;
 const linkName = (files, e) => `${titleOf(files, e.source)} → ${titleOf(files, e.target)}`;
-// map-files.ts fileFor: a diagram that isn't there falls back on d-map.
+// fileFor: a diagram that isn't there falls back on d-map.
 const fileFor = (files, diagramId) => diagramFile(files, diagramId ?? MAP) ?? diagramFile(files, MAP);
 
 const isString = v => typeof v === 'string';
@@ -406,7 +404,7 @@ function describe(files, { waypointId, description }) {
   return { journal: { diagram: home.file.diagram.name, what: 'described', waypoint: w.label, ids: [waypointId, home.file.diagram.id] } };
 }
 
-// The React route (app/api/waypoints/[id]) sets the type and nothing else.
+// Sets the type and nothing else.
 function setType(files, { waypointId, type }) {
   need(WAYPOINT_TYPES.includes(type), `type must be one of ${WAYPOINT_TYPES.join(', ')}`);
   const { home, w } = mustWaypoint(files, waypointId);
@@ -414,10 +412,10 @@ function setType(files, { waypointId, type }) {
   return { journal: { diagram: home.file.diagram.name, what: 'retyped', waypoint: w.label, type, ids: [waypointId, home.file.diagram.id] } };
 }
 
-// app/api/waypoints/[id] PUT, for opensDiagramId alone: null or "" clears it (stored as null);
+// Sets opensDiagramId alone: null or "" clears it (stored as null);
 // a diagram that isn't there is refused (400), and so is the waypoint's own home diagram (a door
 // never opens its own diagram, 400). An appearance of the waypoint on the diagram it now opens
-// goes (React's supersededOn: it is the frame box there). As in React, nothing else is refused:
+// goes (it is the frame box there). Nothing else is refused:
 // Overview, a diagram another door opens, or one whose door would make a cycle of doors (the
 // viewer's menu leaves those out; its tree puts a diagram caught in a cycle under Overview).
 function setDoor(files, { waypointId, opensDiagramId }) {
@@ -448,10 +446,10 @@ function addWaypoint(files, { id, label, type, position, diagramId }) {
   return { journal: { diagram: home.file.diagram.name, what: 'added', waypoint: label, ids: [id, diagramId] } };
 }
 
-// A new diagram and the door that opens it, in one write (React made them in two calls, with a
+// A new diagram and the door that opens it, in one write (not two calls with a
 // rollback): the diagram's own file, and the door on the diagram it is placed on, or neither.
-// The diagram as app/api/diagrams makes it, { id, name (trimmed), createdAt }; the door as
-// app/api/waypoints does, with opensDiagramId the new diagram.
+// The diagram is { id, name (trimmed), createdAt }; the door is a waypoint
+// with opensDiagramId the new diagram.
 function addDiagram(files, { diagram, door }) {
   need(diagram && typeof diagram === 'object' && door && typeof door === 'object', 'body must be { diagram, door }');
   const name = isString(diagram.name) ? diagram.name.trim() : '';
@@ -476,7 +474,7 @@ function addDiagram(files, { diagram, door }) {
   return { journal: { diagram: name, what: 'made a diagram', waypoint: label, ids: [diagram.id, diagramId] } };
 }
 
-// app/api/diagrams/[id] PUT: a new name, trimmed and not empty.
+// A new name, trimmed and not empty.
 function renameDiagram(files, { diagramId, name }) {
   const to = isString(name) ? name.trim() : '';
   need(to !== '', 'name is required');
@@ -529,8 +527,8 @@ function deleteLink(files, { edgeId }) {
     reply: { removed: { waypoints: [], appearances: [], edges: [edge], stops: [] } } };
 }
 
-// app/api/edges/[id] PUT, for what the viewer sends: the label (empty or null removes it) and
-// the style fields, each checked as db-mappers.ts edgeStyleData checks it (null or "" removes
+// What the viewer sends: the label (empty or null removes it) and
+// the style fields, each checked here (null or "" removes
 // the field) before the link is looked for. A field left out stays as it is.
 const EDGE_MARKERS = ['none', 'arrow', 'diamond', 'circle', 'socket', 'bar'];
 const LINE_STYLES = ['solid', 'dashed', 'dotted', 'double'];
@@ -554,8 +552,7 @@ function setLink(files, body) {
   return { journal: { diagram: f.file.diagram.name, what: 'changed a link', link: linkName(files, edge), ids: [edgeId, f.file.diagram.id] } };
 }
 
-// ── Appearances: app/api/appearances/route.ts (POST) and [waypointId]/[diagramId]/route.ts
-// (DELETE). An appearance is kept in the file of the diagram it is on, sorted by waypoint id.
+// ── Appearances. An appearance is kept in the file of the diagram it is on, sorted by waypoint id.
 
 function addAppearance(files, { waypointId, diagramId, position }) {
   need(isString(waypointId) && waypointId !== '' && isString(diagramId) && diagramId !== ''
@@ -583,7 +580,7 @@ function removeAppearance(files, { waypointId, diagramId }) {
     reply: { removed: { waypoints: [], appearances: gone, edges: [], stops: [] } } };
 }
 
-// ── Tours: app/api/tours/route.ts and [id]/route.ts. A tour is kept in its diagram's file,
+// ── Tours. A tour is kept in its diagram's file,
 // sorted by id, as { id, name, description, createdAt, updatedAt, diagramId, stops }.
 
 const tourOf = (files, id) => {
@@ -592,7 +589,7 @@ const tourOf = (files, id) => {
   if (!f) throw new HttpError(404, `no tour "${id}"`);
   return { f, t: f.file.tours.find(t => t.id === id) };
 };
-// map-store.ts storedStops: in order, each { waypointId }, a narrative only when it has words.
+// Stops are stored: in order, each { waypointId }, a narrative only when it has words.
 const storedStops = stops => stops.map(s => {
   const narrative = isString(s.narrative) ? s.narrative.trim() : '';
   return { waypointId: s.waypointId, ...(narrative ? { narrative } : {}) };

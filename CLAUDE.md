@@ -1,5 +1,5 @@
 @AGENTS.md
-Last updated: December 11 2026
+Last updated: December 13 2026
 
 # CLAUDE.md — The Cognitive Bridge
 > This file is the cognitive layer — the bridge between intent,
@@ -36,9 +36,10 @@ create yourself repair your own cognitive debt. AI is a scaffold, not a substitu
 
 Each of these has cost a session before; the procedures are in `docs/agent/operations.md`. (Upstream's release rules, migrating every Turso database and `main`/`stable`, don't apply here: this repo deploys only to GitHub Pages.)
 
-- **The map is the files in `maps/<name>/`; there is no database** (ADR 010). An edit in the app is a change in the working tree: commit `maps/<name>/` to share it, and don't hand-edit a file while the app may be writing it.
-- **Run tests only in a scratch copy on their own port, never in the repo or on 3000:** `PORT=3021 npx playwright test`. The suite starts its own `next dev` (on a fresh copy of `tests/fixtures/map/`), which would collide with the dev server on 3000 and with the repo's `.next`.
-- **Don't commit `.claude/settings.json`, `AGENTS.md`, `.claude/bram-reference/` or a leftover `dev.db`.** They are Bram's local setup and the pre-ADR-010 local database, not this project's work.
+- **The map is the files in `maps/<name>/`; there is no database** (ADR 010). An edit in the viewer is a change in the working tree: commit `maps/<name>/` to share it, and don't hand-edit a file while `server.mjs` may be writing it.
+- **The React app is gone** (Dec 13, issue #4). The app is the Declare viewer (`declare/`) and `server.mjs`; there is no `npm install`. The React code, its Playwright tests and their history are at 0ec24b6; `docs/agent/history/` keeps the feature record.
+- **Tests are two kinds, neither touches the real map:** the viewer's, run with the Declare checkout's `verify` (`~/declarelang`; the commands are in `declare/README.md`), and `node declare/tests/routes.mjs`, which runs `server.mjs` against a scratch copy of `maps/studio/`.
+- **Don't commit `.claude/settings.json`, `AGENTS.md` or `.claude/bram-reference/`.** They are Bram's local setup, not this project's work.
 - **Rotate any credential that has been exposed** (chat, docs, a commit message, a commit): treat it as a real leak.
 - **Everything in `maps/` except `local/` is public** once pushed: GitHub Pages serves the Declare viewer (`declare/`), which reads a map from its repo at view time (`?repo=<owner>/<name>&map=<folder>`; no `?repo=` reads this repo's `studio`), notes and file paths included. Review the `maps/` diff before committing. Pages rebuilds only when `declare/` changes; a map push needs no build.
 
@@ -166,18 +167,15 @@ filter presets put them in both; the type filter went Dec 11, `minimal-only`.)
   Cognitive Tours is about understanding construction. The graph is a scaffold,
   not a deliverable.
 - **Web app, not VS Code extension** — tool-agnostic, shareable URL.
-- **Layout adjustment, not auto-layout** (Nov 7): new waypoints get room 
-  by pushing neighbours aside (`app/lib/make-room.ts`), never by 
-  re-laying out the map, to preserve the user's mental map.
-  **The one sanctioned auto-arrangement** (Dec 11, `app/lib/arrange.ts`): boxes linked to a diagram's frame are laid out under it (inputs left, outputs below, runs on right), only on a just-made diagram or when asked (the diagram menu's Arrange around frame, undoable); never on load or any other edit.
+- **Layout adjustment, not auto-layout** (Nov 7): never re-lay out the map, to preserve the user's mental map. The React app pushed neighbours aside for a new waypoint (make-room) and had one sanctioned auto-arrangement (Arrange around frame, Dec 11). **Both were dropped with the viewer** (Dec 12): a new waypoint appears where asked and nothing is pushed aside. Bring them back on demand.
 - **Waypoint content must be context-free.** A waypoint's description should make sense regardless of which tour (or no tour) brought a reader to it. Tour-specific transition narrative ("now that you've seen X, let's look at Y") does not belong in a waypoint's description — it contaminates the waypoint for every other entry point. For now, if a transition insight is worth keeping, prefer rephrasing it as a standalone true fact about the waypoint itself, or hold it in the tour's own description field as a stopgap.
 - **One mode: the minimal map is the app** (Dec 11, `minimal-only`; Jon:
   "Everything that can go should go. We can bring things back on demand").
   No tour bar, markdown view, exports, Intro, search, type filter, halos,
-  file links, Notes, edit passcode, per-site settings or seeding; the app
-  opens on the first tour of the diagram it lands on. A waypoint's `notes`
-  and `filePath` stay in the map's JSON (a PUT leaves fields it isn't
-  sent), unseen. Restore any of it from 1c3da9e.
+  file links, Notes, edit passcode, per-site settings or seeding. A waypoint's
+  `notes` and `filePath` stay in the map's JSON (the server leaves fields it
+  isn't sent), unseen. Restore any of it from 1c3da9e (React). The viewer
+  keeps this one mode.
 
 ---
 
@@ -196,158 +194,37 @@ filter presets put them in both; the type filter went Dec 11, `minimal-only`.)
 ## Stack reference
 
 ```
-app/
-  layout.tsx, page.tsx, globals.css
-  page.presentation.tsx, layout.presentation.tsx, [name]/page.presentation.tsx — the view-only Pages build's routes
-  components/
-    CognitiveToursApp.tsx — root state and every mutation handler; the title row, diagrams (?d=), tours, open on a tour, undo, batch actions, the tab-return refresh
-    WaypointGraph.tsx  — React Flow canvas (the map), with the breadcrumb/tour-title row above it and the bottom-left stack (New waypoint, the Diagrams menu, the Tours menu, React Flow's controls)
-    WaypointDialog.tsx — the card docked over the map's bottom-right that hosts WaypointDetail or LinkDetail, with Stop N of M / Prev / Next for a tour stop (Dec 10)
-    WaypointDetail.tsx — About this waypoint, the editor: type, title, Markdown description, Opens, Also on, Add to / Remove from tour, Show on another diagram, Delete
-    LinkDetail.tsx     — About this link: label, Reverse, Delete, end symbols, line style (Dec 9)
-    WaypointForm.tsx   — the New waypoint form, with "Opens a diagram" (a door, or a new diagram named after the waypoint)
-    Markdown.tsx       — a description rendered as Markdown
-  lib/
-    types.ts           — TypeScript interfaces (source of truth; waypoint types, Diagram, Appearance, MAP_DIAGRAM_ID)
-    project.ts         — PRESENTATION, the opening tour pick, the diagram URL (?d=), breadcrumb path and diagram tree
-    map-files.ts       — the map's file format: one JSON file per diagram, one record per line (ADR 010)
-    map-store.ts       — the store: reads MAP_DIR on every request, queued writes of changed files
-    db-mappers.ts      — the write routes' shared rules: link style and pin checks, where a link may go (linkAcrossDiagrams), positionOf
-    waypoint-colors.ts, waypoint-icons.tsx — per-type colours and lucide icons
-    make-room.ts       — layout adjustment around new waypoints
-    arrange.ts         — Arrange around frame
-  api/
-    data/route.ts      — GET the whole map (an empty folder gets only d-map)
-    waypoints/         — POST create, PUT/DELETE by id
-    edges/             — POST create, PUT/DELETE by id
-    tours/             — POST create, PUT/DELETE by id
-    diagrams/          — POST create, PUT rename / DELETE by id (Dec 10; d-map can't be deleted)
-    appearances/       — POST, PUT/DELETE by waypoint and diagram (Dec 11: a waypoint on another diagram)
-tests/                 — Playwright tests against tests/fixtures/map/, copied fresh to tests/.map/ per run (snapshot-positions.ts and keep-positions.ts put pushed waypoints back; tours-menu.ts and zoom-to.ts are shared helpers)
-scripts/
-  map-dev.ts           — map:dev: next dev with MAP_DIR=maps/<name>
-  import-map.ts        — map:import: an /api/data dump (URL or file) into maps/<name>/
-  build-presentation-data.ts — presentation:data: every maps/<name>/ (not local/) into public/presentation/<name>/data.json for the Pages build (generated, gitignored)
+declare/
+  index.html           — the page: imports the Declare engine from a URL and boots app.declare
+  app.declare          — the viewer and editor: diagrams, doors, tours, cards, links, undo, the toolbar (Diagrams, Tours, zoom, Fit, Commit)
+  README.md            — what the viewer does, how to run it, its tests and the log vocabulary
+  tests/               — viewer checks (verify scripts, stubs in tests/stub/) and routes.mjs (the server, no browser)
+server.mjs             — dependency-free Node: serves the repo, takes the viewer's writes (one route per edit), keeps the file format byte for byte, journals every edit; its header lists the routes and the records
 maps/
-  <name>/              — one subproject's map: <diagram id>.json per diagram, committed, read and written by the app (local/ is plain npm run dev's, gitignored)
-docs/adr/              — Architectural Decision Records (001: React Flow; 009: nested diagrams; 010: the map is JSON files)
-docs/agent/            — the reference files below
+  <name>/              — one subproject's map: <diagram id>.json per diagram, committed (local/ is scratch, gitignored)
+skills/commit-map/     — turns a map's journal and diff into commits
+.github/workflows/pages.yml — uploads declare/ to GitHub Pages; runs only when declare/ changes
+docs/adr/              — ADRs (001: React Flow, superseded; 009: nested diagrams; 010: the map is JSON files)
+docs/agent/            — operations.md, built-declare.md; history/ is the React app's feature record
 ```
+
+Run it: `node server.mjs --map maps/<name>` (port 8300), then open `http://127.0.0.1:8300/declare/`. Pages and any plain file server show the map view-only.
 
 ---
 
 ## Feature index (what is built and working)
 
-One line per built feature, by area, in the order of its file; the entry itself, under this title, is in the file named. Undated lines are May–October.
+The viewer's features, one line each. The detail is in `declare/README.md` (what each does) and `docs/agent/built-declare.md` (how it came about). The React app's index, with the user's words, is in `docs/agent/history/`.
 
-### Map and card → `docs/agent/built-map-and-card.md`
-
-- **Three-panel layout**
-- **8 waypoint types with colour coding**
-- **Create, edit, delete waypoints and tours**
-- **Optional waypoint description**
-- **Full map mode added**
-- **Waypoint panel restructured**
-- **Fixed a bug where the waypoint panel wrongly stayed hidden when**
-- **Simplified empty-panel onboarding text**
-- **New waypoint type: Deprecated**
-- **Waypoint panel consistency pass** (Session 14)
-- **Full map mode cleanup** (Session 14)
-- **New waypoints appear where the cursor last was on the map** (Oct 27)
-- **Double-click a waypoint on the graph to edit it** (Nov 4)
-- **New waypoint, edge and tour ids get a random ending** (Nov 5)
-- **An icon per waypoint type** (Nov 5)
-- **The map makes room for new waypoints** (Nov 7)
-- **Deletes can be undone** (Nov 10)
-- **Select several waypoints and delete them as one** (Dec 9)
-- **Two more waypoint types, Operation and Model** (Dec 9)
-- **The panel floats over the map** (Dec 9)
-- **The map refreshes when you come back to the tab** (Nov 11)
-- **Edit a waypoint's words in place, in the panel** (Dec 7)
-- **The card's buttons are top-level on a minimal map** (Dec 11)
-- **On a minimal map the card is the editor** (Dec 11)
-- **Descriptions and notes render as Markdown** (Dec 11)
-
-### Tours → `docs/agent/built-tours.md`
-
-- **Tours with Next/Prev navigation and tour focus mode**
-- **Edge dimming fixed**
-- **End-to-end docent feature tour**
-- **Tour zoom/fit**
-- **Tour stop focus** (Oct 20)
-- **Tour title/description given their own non-overlapping row above the**
-- **Tour Controls panel** (Session 14)
-- **Tour Controls panel completed** (Session 14)
-- **Tour suspend/resume** (Session 14)
-- **Tour Controls text one more size larger** (Nov 3)
-- **The whole tour stays in frame; emphasis moves** (Dec 9)
-- **A tour is read by clicking; the map stays whole** (Dec 10)
-- **The current stop speaks in a speech bubble on the map, and one panel says what it is** (Dec 7)
-- **A Tours menu on the map, and a tour's stops defined from the card** (Dec 10)
-- **Closing the card refits the diagram on a minimal map; no phantom selection bar** (Dec 11)
-- **The Tours menu and the Tour: selector list every tour on the site** (Dec 11)
-- **A tour's name is editable in place on the map** (Dec 11)
-- **Dimmed links keep faded labels; links between tour stops show at 60 %** (Dec 11)
-
-### Diagrams → `docs/agent/built-diagrams.md`
-
-- **Diagrams: the data and API** (Dec 10)
-- **Diagram navigation: one diagram at a time, doors, breadcrumb and the URL** (Dec 10)
-- **Doors and tours from the app: a door from the waypoint form, rename and delete a diagram from the breadcrumb, and a tour belongs to its diagram** (Dec 10)
-- **Double-click descends; a plain breadcrumb trail** (Dec 10)
-- **The child is the parent box opened; links that leave a diagram are stubs; a Product type** (Dec 10)
-- **A New diagram icon in the stack** (Dec 11)
-- **The door is a member of its diagram: a tour may open with it, links may join it; no guide lines** (Dec 11)
-- **A Diagrams menu in the stack** (Dec 11)
-- **A Group type, and "Door type"** (Dec 11)
-- **Make a diagram from a selection** (Dec 11)
-- **Links that leave a diagram are chips, not stubs** (Dec 11)
-- **A waypoint can appear on several diagrams** (Dec 11)
-- **No chips: a link is drawn where both its ends are** (Dec 11)
-- **The frame box takes links like any waypoint** (Dec 11)
-- **A tour can cross diagrams** (Dec 11)
-- **Soft door arrows** (Dec 11)
-- **Arrange around frame** (Dec 11)
-
-### Links → `docs/agent/built-links.md`
-
-- **Edge labels showing relationships between waypoints**
-- **Drag to connect waypoints with optional edge label prompt**
-- **Links can be edited: a panel, end symbols, and reattachable ends** (Dec 9)
-- **Link size follows the zoom; the Aa button is gone** (Dec 11)
-- **Link vocabulary: socket and bar symbols, dotted and double lines** (Dec 11)
-- **Links attach at facing sides on each diagram unless pinned there by hand; Unpin** (Dec 11; migration `20261211180000_add_edge_handles_diagram`)
-
-### Sites and chrome → `docs/agent/built-sites-and-chrome.md`
-
-- **Next.js 16 + TypeScript + Tailwind + React Flow**
-- **SQLite + Prisma persistence**
-- **30+ seeded waypoints and 4 tours**
-- **Spec Kit installed with constitution at**
-- **Deployed to Vercel with Turso persistent SQLite**
-- **Root component renamed CognitiveToursApp, repo renamed to**
-- **Page title fixed**
-- **Git repository reconnected in Vercel project settings**
-- **README written and reflects current project state**
-- **Constitution updated to Cognitive Tours**
-- **ADR 003**
-- **Playwright test isolation fixed** (June 30)
-- **UI polish pass** (Sessions 11-12)
-- **Seed-from-backup script**
-- **SETUP.md written**
-- **No blank page on an unfamiliar repo** (Nov 5)
-- **The skills are a Claude Code plugin** (Nov 5)
-- **A "Claude Code skills" button on every site** (Nov 5)
-- **A site can open on a tour** (Dec 10)
-- **Stays light in dark-mode browsers** (Dec 1)
-- **An audit for intent drift: `/audit-intent`** (Dec 3)
-- **A minimal map: the first stop glows, and a setting strips the chrome** (Dec 10)
-- **View-only presentations on GitHub Pages** (Dec 11)
-- **A map in the repo, one folder per subproject** (Dec 11)
-- **No database: the app reads and writes the map's JSON files** (Dec 11; ADR 010)
-- **One mode: the minimal map is the app** (Dec 11, `minimal-only`)
-- **Pages builds from maps/** (Dec 11): push `maps/<name>/` and the workflow generates the data; no snapshot step
-- **Pages serves the Declare viewer, reading a map from its home repo** (Dec 12, `pages-from-home-repo`): `?repo=&map=&branch=` through raw.githubusercontent.com, no build; view-only wherever `server.mjs` doesn't answer `api/ping`
+- **Declare viewer, a small write server and the commit-map skill** (Dec 12)
+- **Edits: words, waypoints, links, undo** (Dec 12): title and description in place, double-click to add a waypoint, drag a grip to link, Delete, Undo for deletes
+- **Pages serves the viewer, reading a map from its home repo** (Dec 12, `pages-from-home-repo`): `?repo=&map=&branch=` through raw.githubusercontent.com, no build
+- **A toolbar: Diagrams, Tours, zoom and Fit** (Dec 12, `stack-menus`)
+- **Set a waypoint's type, every type has a colour** (Dec 12, `waypoint-type`)
+- **Viewer parity** (Dec 13, `viewer-parity`): doors and Opens, appearances (Show on, Remove from), New diagram, rename, New tour, tour stops from the card, link end symbols and line styles, the log, the Commit review and handoff to Bram
+- **A waypoint's card sits beside it; tour Prev and Next are in the toolbar** (Dec 13)
+- **Boxes sized to their titles; links selectable along the curve; empty labels hidden** (Dec 13)
+- **Not ported from the React app** (bring back on demand): batch selection, Reverse and Unpin on a link, setting "Opens" on an existing waypoint from elsewhere, per-type icons, make-room, Arrange around frame
 
 ---
 
@@ -355,14 +232,10 @@ One line per built feature, by area, in the order of its file; the entry itself,
 
 The detail lives in `docs/agent/`. Read the one that fits before you act:
 
-- **Before changing a feature**, read its entry in `docs/agent/built-<area>.md` (find it from the Feature index above; search for the title). Entries record the user's words, testids, what each change reversed and which tests cover it.
-  - `built-map-and-card.md`: the canvas, waypoint types, the card, in-place editing, make-room, undo, batch selection.
-  - `built-tours.md`: reading and stepping a tour, the Tours menu, adding stops from the card.
-  - `built-diagrams.md`: the diagram tree, doors, the frame box, appearances, the Diagrams menu, tours that cross diagrams.
-  - `built-links.md`: the link panel, end symbols, reconnecting, label size.
-  - `built-sites-and-chrome.md`: the stack, the header, the minimal map and opening on a tour, the Pages presentations, the map in the repo.
-- **Before sharing a map, a change to a setting, or publishing a presentation**, read `docs/agent/operations.md`: local development, sharing a map through the repo, the settings that still apply, credential rotation, publishing to GitHub Pages. Upstream's backup, restore, Turso and `main`/`stable` procedures were removed from it on Dec 11.
-- **When you add a feature**, put its entry at the end of the right `built-<area>.md` and one line for it in the Feature index here.
+- **Before changing the viewer or the server**, read `declare/README.md` (what each feature does, the tests, the log) and the header of `server.mjs` (the routes and the records). `docs/agent/built-declare.md` says why each stage was built.
+- **Before sharing a map, a change to a setting, or publishing**, read `docs/agent/operations.md`: local development, sharing a map through the repo, credential rotation, publishing to GitHub Pages.
+- **For prior art**, `docs/agent/history/built-*.md` is the React app's record (map and card, tours, diagrams, links, sites and chrome), with the user's words. It describes code that is gone; read it for the reasoning, not as a guide to the files.
+- **When you add a feature**, put its entry at the end of `docs/agent/built-declare.md` and one line for it in the Feature index here; describe it in `declare/README.md`.
 
 <!-- COGNITIVE LAYER END -->
 

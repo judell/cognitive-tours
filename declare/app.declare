@@ -572,8 +572,8 @@ schema Job [ route: string, body: any ]
 schema Ping [ ok: boolean, map?: string, changed?: number, dirty?: boolean ]
 schema MapReview [ ok: boolean, summary: string, journaled: boolean, clean: boolean, warning?: string ]
 
-// Ids as the React app makes them (w-<ms>-<6 random>), and the order map-files.ts keeps
-// records in, so a record added here sits where the server's copy sits.
+// Ids are w-<ms>-<6 random>, and records are kept in the order server.mjs's render() and
+// orders keep them, so a record added here sits where the server's copy sits.
 
 // The undo list, in the tab's session storage under one key per map, so it outlives a reload.
 // Storage that refuses (private mode, full) means an undo list for this page view only.
@@ -901,7 +901,7 @@ class Crumb [ layout: SimpleLayout [ axis = x, spacing = 6, align = center ],
 
 // The New diagram form, in a popover by the Diagrams button: a name and the door's type, then
 // Create (or Return). It exists only while open, so each opening starts fresh, with Feature
-// as the door's type (the React app's default); Create can't be pressed until there is a name.
+// as the door's type (the default); Create can't be pressed until there is a name.
 
 class DiagramForm [ width = 300,
     name: string = "",
@@ -1479,7 +1479,7 @@ App [ appName = "Cognitive Tours · Overview", theme = SanFrancisco,
     // open, on its home diagram where the map can be saved. Left out: its home, and every
     // diagram above its home in the tree (Overview among them), whose door here would make a
     // cycle; and a diagram a door on another diagram already opens, since a diagram sits under
-    // one diagram in the tree. (server.mjs, like the React app, refuses only an unknown diagram
+    // one diagram in the tree. (server.mjs refuses only an unknown diagram
     // and the home.) A pick puts the door in the atlas at once, takes away the waypoint's
     // appearance on the diagram it now opens (it is the frame box there), and sends set-door.
     cardOpens: string = { app.cardShown?.opensDiagramId ?? "" },
@@ -1765,8 +1765,8 @@ App [ appName = "Cognitive Tours · Overview", theme = SanFrancisco,
         save.send("describe", ({ waypointId: id, description: text }))
         },
 
-    // The waypoint types, in app/lib/types.ts's order (WAYPOINT_TYPES), each with its fill:
-    // the bg- shade app/lib/waypoint-colors.ts gives it, as hex. A type not listed is slate.
+    // The waypoint types, in their order (server.mjs's WAYPOINT_TYPES must list the same), each
+    // with its fill, as hex: this dataset is where the colours are defined. A type not listed is slate.
 
     kinds: Dataset [ schema = [ rows[]: WaypointKind ] ] { { "rows": [
         { "name": "Goal", "fill": "#ddd6fe" },
@@ -1831,7 +1831,7 @@ App [ appName = "Cognitive Tours · Overview", theme = SanFrancisco,
             targetHandle: across ? (dx >= 0 ? "left" : "right") : (dy >= 0 ? "top" : "bottom") })
         atlas.set(["files", i, "edges"], insertSorted(files[i].edges, e, byId))
         save.send("add-link", e)
-        // Its card opens with the label field ready, as React's label prompt did; the link's
+        // Its card opens with the label field ready, as a label prompt does; the link's
         // view exists once this settle has closed, and the field once the card shows.
         afterSettle(() => {
             const v = app.canvas.edgeById(e.id)
@@ -1968,7 +1968,7 @@ App [ appName = "Cognitive Tours · Overview", theme = SanFrancisco,
 
     // The trail: up through the diagrams whose doors lead here. A diagram no door opens
     // starts from Overview, as it sits under Overview in the Diagrams menu, so Up always has
-    // somewhere to go (the React app's diagramPathTo).
+    // somewhere to go (diagramPathTo).
 
     trail: Dataset [ schema = [ rows[]: Diagram ], contents = { { rows: app.trailTo(app.diagramId) } } ],
     // Going through a door (its arrow) and back up a level (the arrow at the trail's head):
@@ -1992,7 +1992,7 @@ App [ appName = "Cognitive Tours · Overview", theme = SanFrancisco,
         return rows
         },
 
-    // Every diagram loaded, as a tree (the React app's diagramTree): Overview first, then each
+    // Every diagram loaded, as a tree (diagramTree): Overview first, then each
     // diagram under the diagram whose door opens it, a level deeper, by name within a level.
     // A diagram no door opens, or one caught in a cycle of doors, sits under Overview.
 
@@ -2197,8 +2197,8 @@ App [ appName = "Cognitive Tours · Overview", theme = SanFrancisco,
     // short before it reaches the toolbar); at the right the toolbar.
     top: View [ x = 12, y = 12, height = 32, width = { app.width - app.tools.width - 36 }, clip = true,
         layout: SimpleLayout [ axis = x, spacing = 16, align = center ],
-        // Up a level, at the top left (the React app's arrow at the head of the frame box; this
-        // viewer draws no frame box, so it heads the trail): there on every diagram but Overview.
+        // Up a level, at the top left (this viewer draws no frame box, so the arrow
+        // heads the trail): there on every diagram but Overview.
         up: Glyph [ visible = { app.upId != "" }, shape = "up-left", ink = { provided("theme").text },
             accessibilityLabel = { "Back up to " + app.diagramName(app.upId) },
             press() { if (app.upId != "") app.location = app.upId } ],

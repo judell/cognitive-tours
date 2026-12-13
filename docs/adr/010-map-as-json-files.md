@@ -3,7 +3,8 @@
 **Status:** Accepted on this repo, a separate implementation of Cognitive Tours (Dec 11 2026). Supersedes ADR 003 (Turso) and ADR 005 (SQLite + Prisma) here; upstream keeps them.  
 **Date:** 2026-12-11  
 **Related:** issues #1 (fewest moving parts), #2 (editing through the Contents API), #3 (the map as a file); worklist items `map-in-repo` (`6ba002a`), `json-store`, `remove-prisma`  
-**Author:** Jon Udell (decision), Claude (write-up)
+**Author:** Jon Udell (decision), Claude (write-up)  
+**Note (Dec 13):** the React app that implemented this is gone (issue #4). `server.mjs` is now the store and `render()` in it defines the format. The decision stands; the paths below (`app/lib/...`, `map:dev`, `tests/fixtures/map/`) name the removed implementation, at 0ec24b6.
 
 ---
 

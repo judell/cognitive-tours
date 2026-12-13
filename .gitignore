@@ -1,48 +1,15 @@
-# See https://help.github.com/articles/ignoring-files/ for more about ignoring files.
-
-# dependencies
-/node_modules
-/.pnp
-.pnp.*
-.yarn/*
-!.yarn/patches
-!.yarn/plugins
-!.yarn/releases
-!.yarn/versions
-
-# testing
-/coverage
-
-# next.js
-/.next/
-/out/
-
-# production
-/build
-
 # misc
 .DS_Store
 *.pem
 
-# debug
-npm-debug.log*
-yarn-debug.log*
-yarn-error.log*
-.pnpm-debug.log*
-
 # env files (can opt-in for committing if needed)
 .env*
 
-# vercel
-.vercel
+# Playwright, installed only to run declare/tests/card-link-viewer.mjs
+node_modules/
 
-# typescript
-*.tsbuildinfo
-next-env.d.ts
-
-# Plain `npm run dev`'s scratch map, and the test server's copy of its fixture (ADR 010)
+# Scratch map for `node server.mjs --map maps/local`
 maps/local/
-tests/.map/
 
 # Private project facts (team site addresses), read by Claude Code locally
 CLAUDE.local.md
@@ -54,9 +21,3 @@ docs/diary.md
 resources/
 .claude/bram-conventions.md
 .claude/skills/loose-ends/
-
-# Team site backups contain student work; keep them out of the repo
-backups/teams/
-# Restore files (scripts/restore-production-from-backup.ts) can hold student work too
-backups/restore/
-public/presentation/

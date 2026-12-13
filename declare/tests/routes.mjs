@@ -1,11 +1,11 @@
 // The write routes of server.mjs, against a scratch copy of maps/studio/ (the real map is never
-// touched). Each edit is checked at the byte level: the files stay in map-files.ts's format,
+// touched). Each edit is checked at the byte level: the files stay in server.mjs's format,
 // records stay sorted, a new record lands where it sorts in the right file, and an edit undone
 // (retitled back, added then deleted, deleted then restored) leaves every file as it was.
 // A diagram is made with its door (its own file, in the format, and the door where it sorts) and
 // renamed; a tour is made in its diagram's file, its name, description and stops set, deleted and
 // restored byte for byte. A link's label, end symbols and line are set (a new field at the
-// record's end, as React adds it) and taken off again, as it was. A waypoint is shown on another
+// record's end) and taken off again, as it was. A waypoint is shown on another
 // diagram (its appearance where it sorts in that diagram's file), removed and restored byte for
 // byte; an appearance the map had is removed with its links and stops left alone, and restored.
 // A door is set (set-door: one field of one line, an appearance on the diagram it opens taken
@@ -39,7 +39,7 @@ const dir = mkdtempSync(join(tmpdir(), "ct-routes-"));
 const spare = mkdtempSync(join(tmpdir(), "ct-fresh-"));       // a map folder made by the server
 cpSync(join(repo, "maps", "studio"), dir, { recursive: true, filter: (p) => !p.endsWith(".journal.jsonl") });
 
-// map-files.ts render(): the format every file must keep.
+// server.mjs render(): the format every file must keep.
 const lines = (rs) => (rs.length === 0 ? "[]" : "[\n" + rs.map((r) => JSON.stringify(r)).join(",\n") + "\n]");
 const render = (f) => ["{", `"diagram": ${JSON.stringify(f.diagram)},`, `"waypoints": ${lines(f.waypoints)},`,
   `"appearances": ${lines(f.appearances)},`, `"edges": ${lines(f.edges)},`, `"tours": ${lines(f.tours)}`, "}"].join("\n") + "\n";
@@ -54,7 +54,7 @@ let checks = 0;
 const check = (fn, what) => { fn(); checks++; if (process.env.VERBOSE) console.log("ok", what); };
 const checkAsync = async (fn, what) => { await fn(); checks++; if (process.env.VERBOSE) console.log("ok", what); };
 
-// Every file in the format, every list sorted as map-files.ts sorts it.
+// Every file in the format, every list sorted as server.mjs sorts it.
 function wellFormed() {
   for (const [name, t] of Object.entries(texts())) {
     const f = JSON.parse(t);
@@ -172,7 +172,7 @@ try {
   check(() => assert.deepEqual(texts(), original), "retyped back: as it was");
   check(() => assert.equal(journal().at(-1).type, w0.type), "two retypes within a minute are one line, the last type");
 
-  // ── a door set and cleared (app/api/waypoints/[id] PUT's opensDiagramId): one field of one line.
+  // ── a door set and cleared (opensDiagramId): one field of one line.
   const plain = all["d-map.json"].waypoints.find((w) => !w.opensDiagramId);
   check(() => assert.equal(plain.opensDiagramId, null), "a waypoint on Overview that opens nothing");
   r = await post("set-door", { waypointId: plain.id, opensDiagramId: "d-screencast" });
@@ -229,7 +229,7 @@ try {
   check(() => assert.equal(r.ok, true), "add ok");
   check(() => assert.deepEqual(changed(original), ["d-podcast.json"]), "added to its home diagram's file");
   const added = parsed()["d-podcast.json"].waypoints.find((w) => w.id === id);
-  check(() => assert.deepEqual(added, { id, label: "New waypoint", type: "Feature", position: { x: 10, y: 20 }, diagramId: podcast.diagram.id, opensDiagramId: null }), "the record React would make");
+  check(() => assert.deepEqual(added, { id, label: "New waypoint", type: "Feature", position: { x: 10, y: 20 }, diagramId: podcast.diagram.id, opensDiagramId: null }), "the record a new waypoint is");
   wellFormed();
   r = await post("add-waypoint", { id, label: "x", type: "Feature", position: { x: 0, y: 0 }, diagramId: "d-map" });
   check(() => assert.equal(r.status, 409), "an id is taken once");
@@ -284,12 +284,12 @@ try {
   check(() => assert.deepEqual(changed(original).sort(), [`${did}.json`, "d-podcast.json"].sort()), "the new file and the door's file, nothing else");
   const made = parsed()[`${did}.json`];
   check(() => assert.equal(texts()[`${did}.json`], render(made)), "the new diagram's file is in the format");
-  check(() => assert.deepEqual(Object.keys(made.diagram), ["id", "name", "createdAt"]), "the diagram record's fields, as React makes it");
+  check(() => assert.deepEqual(Object.keys(made.diagram), ["id", "name", "createdAt"]), "the diagram record's fields");
   check(() => assert.deepEqual([made.diagram.id, made.diagram.name], [did, "Signal flow"]), "the name trimmed");
   check(() => assert.ok(!Number.isNaN(Date.parse(made.diagram.createdAt))), "createdAt is a time");
   check(() => assert.deepEqual([made.waypoints, made.appearances, made.edges, made.tours], [[], [], [], []]), "with nothing on it");
   check(() => assert.deepEqual(parsed()["d-podcast.json"].waypoints.find((w) => w.id === door),
-    { ...doorBody, opensDiagramId: did }), "the door, as React makes it, opening the new diagram");
+    { ...doorBody, opensDiagramId: did }), "the door, opening the new diagram");
   wellFormed();
   const listedNow = await (await fetch(`http://127.0.0.1:${port}/declare/api/diagrams`)).json();
   check(() => assert.ok(listedNow.diagrams.includes(did), "api/diagrams lists the new diagram at once"), "new diagram listed");
@@ -342,7 +342,7 @@ try {
   rmSync(join(dir, `${did}.json`));
   check(() => assert.deepEqual(texts(), original), "door deleted and file removed: as it was");
 
-  // ── a tour made on a diagram, in that diagram's file, as React makes it.
+  // ── a tour made on a diagram, in that diagram's file.
   const tid = "t-1797000000000-abc123";
   r = await post("add-tour", { id: tid, name: "A walk", diagramId: podcast.diagram.id });
   check(() => assert.equal(r.ok, true), "add-tour ok");
@@ -350,7 +350,7 @@ try {
   check(() => assert.deepEqual(changed(original), ["d-podcast.json"]), "the tour goes in its diagram's file");
   const madeTour = parsed()["d-podcast.json"].tours.find((t) => t.id === tid);
   check(() => assert.deepEqual(Object.keys(madeTour), ["id", "name", "description", "createdAt", "updatedAt", "diagramId", "stops"]),
-    "the tour record's fields, in the order React writes them");
+    "the tour record's fields, in order");
   check(() => assert.deepEqual([madeTour.name, madeTour.description, madeTour.diagramId, madeTour.stops], ["A walk", "", podcast.diagram.id, []]),
     "a name, no description, no stops");
   check(() => assert.ok(!Number.isNaN(Date.parse(madeTour.createdAt)) && madeTour.updatedAt === madeTour.createdAt), "createdAt and updatedAt");
@@ -434,7 +434,7 @@ try {
   check(() => assert.deepEqual(texts(), original), "a tour restored twice is there once");
 
   // ── a link's label, end symbols and line (set-link): a field set where it is, a new field at the
-  //    record's end (as React's PUT adds it), an empty one taken off; set and taken off, as it was.
+  //    record's end, an empty one taken off; set and taken off, as it was.
   const allEdges = files.flatMap((f) => f.edges);
   const titleIn = (id) => waypoints.find((w) => w.id === id)?.label ?? id;
   const linkNameOf = (e) => `${titleIn(e.source)} → ${titleIn(e.target)}`;
@@ -450,7 +450,7 @@ try {
   check(() => assert.deepEqual(changed(original), [edgeFile(bare.id)]), "set-link touches the link's file only");
   check(() => assert.equal(oneLine(edgeFile(bare.id)), 1), "set-link changes one line");
   check(() => assert.deepEqual(Object.keys(edgeNow(bare.id)), [...Object.keys(bare), "startMarker", "endMarker", "lineStyle"]),
-    "new fields at the record's end, in React's order");
+    "new fields at the record's end, in order");
   check(() => assert.deepEqual(edgeNow(bare.id), { ...bare, startMarker: "diamond", endMarker: "bar", lineStyle: "dotted" }), "the symbols and line set");
   wellFormed();
   j = journal();
@@ -494,7 +494,7 @@ try {
     [{ edgeId: bare.id, label: 3 }, 400],
     [{ label: "x" }, 400],
     [{ edgeId: "e-nope", label: "x" }, 404],
-    [{ edgeId: "e-nope", lineStyle: "wavy" }, 400],                // the style is checked first, as React does
+    [{ edgeId: "e-nope", lineStyle: "wavy" }, 400],                // the style is checked first
     [{ edgeId: bare.id, label: "x", lineStyle: "wavy" }, 400],    // and nothing of a refused body is kept
   ]) {
     r = await post("set-link", body);
@@ -512,7 +512,7 @@ try {
   check(() => assert.ok(Number.isFinite(r.before) && r.changed >= r.before), "add-appearance answers before and changed");
   check(() => assert.deepEqual(changed(original), ["d-podcast.json"]), "the appearance goes in the file of the diagram it is on");
   const shownThere = parsed()["d-podcast.json"].appearances.find((a) => a.waypointId === guest.id);
-  check(() => assert.deepEqual(Object.keys(shownThere), ["waypointId", "diagramId", "position"]), "the appearance's fields, in React's order");
+  check(() => assert.deepEqual(Object.keys(shownThere), ["waypointId", "diagramId", "position"]), "the appearance's fields, in order");
   check(() => assert.deepEqual(shownThere, { waypointId: guest.id, diagramId: pod, position: { x: 12.5, y: -40 } }), "the appearance record");
   check(() => assert.equal(texts()["d-podcast.json"].split("\n").length - original["d-podcast.json"].split("\n").length,
     podcast.appearances.length ? 1 : 2), "one record added");
@@ -552,8 +552,8 @@ try {
   check(() => assert.deepEqual(texts(), withGuest), "an appearance restored twice is there once");
   await post("remove-appearance", { waypointId: guest.id, diagramId: pod });
   check(() => assert.deepEqual(texts(), original), "removed for good: as it was");
-  // An appearance the map had, removed: only its record goes (its links and tour stops stay, as in
-  // React), and restored, byte for byte.
+  // An appearance the map had, removed: only its record goes (its links and tour stops stay),
+  // and restored, byte for byte.
   const [had, hadFile] = Object.entries(all).flatMap(([n, f]) => f.appearances.map((a) => [a, n]))[0];
   r = await post("remove-appearance", { waypointId: had.waypointId, diagramId: had.diagramId });
   check(() => assert.deepEqual(r.removed.appearances, [had]), "the map's appearance removed");
@@ -740,7 +740,7 @@ try {
     const text = readFileSync(join(fresh, "d-map.json"), "utf-8");
     const root = JSON.parse(text);
     check(() => assert.equal(text, render(root)), "the new d-map is in the file format");
-    check(() => assert.deepEqual(Object.keys(root.diagram), ["id", "name", "createdAt"]), "the d-map record's fields, as React makes it");
+    check(() => assert.deepEqual(Object.keys(root.diagram), ["id", "name", "createdAt"]), "the d-map record's fields");
     check(() => assert.deepEqual([root.diagram.id, root.diagram.name], ["d-map", "Overview"]), "an empty Overview");
     check(() => assert.deepEqual([root.waypoints, root.appearances, root.edges, root.tours], [[], [], [], []]), "with nothing on it");
     const at2 = (p, options) => fetch(`http://127.0.0.1:${port2}${p}`, options);

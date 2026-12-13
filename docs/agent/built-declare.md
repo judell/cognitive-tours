@@ -1,0 +1,35 @@
+# Built: the Declare viewer
+
+Why each stage of the viewer and `server.mjs` was built. What a feature does now is in `declare/README.md`; the routes and records are in `server.mjs`'s header. The React app's record is in `history/`.
+
+## Viewer, write server, commit-map (Dec 12, 02ae614)
+
+A one-page viewer in Declare (`declare/`), a dependency-free `server.mjs` that serves the repo and takes edits, and the `commit-map` skill that turns the journal into commits. Why: the fewest moving parts (issue #1); the React app needed Node, npm and a build.
+
+## Edits: words, waypoints, links, undo (Dec 12, 37e200e)
+
+Title and description in place, double-click to add a waypoint, drag a grip to link, Delete, and Undo for deletes. Each edit is one route and one journal line. The server keeps the file format byte for byte, so a diff shows only what changed.
+
+## Pages serves the viewer (Dec 12, 79b3bfa, `pages-from-home-repo`)
+
+Pages uploads `declare/` as it is, with no build. The viewer reads a map from its home repo (`?repo=&map=&branch=`) through raw.githubusercontent.com, and the diagram list from the contents API. It is view-only wherever `server.mjs` doesn't answer `api/ping`. Why: a push of `maps/` is the whole publishing step.
+
+## stack-menus (Dec 12, 66b7d8c)
+
+A bottom-left stack with Diagrams, Tours, zoom and Fit, as the React app had. Later (Dec 13, f263cea) it became a quiet toolbar at the top right.
+
+## waypoint-type (Dec 12, 0ec24b6)
+
+A card pop-up sets a waypoint's type (`set-type`); every type has a colour. The `kinds` dataset in `app.declare` is where the colours are defined, and `WAYPOINT_TYPES` in `server.mjs` is where the types are.
+
+## viewer-parity (Dec 13, ccf4608 and cbfee31)
+
+The viewer caught up with what the React app did, so React could be retired (issue #4): doors and Opens, appearances, New diagram and rename, New tour and stops from the card, link end symbols and line styles, the log, the Commit review with the handoff to Bram's `commit-map` prompt. Jon's choices: quiet buttons ("dial down the size and emphasis"); a waypoint's card sits beside it, covering as little as it can; tour Prev and Next sit in the toolbar right of Tours.
+
+## Not ported (to bring back on demand)
+
+Batch selection and delete, Reverse and Unpin on a link, setting "Opens" on an existing waypoint from another diagram, per-type icons, make-room, Arrange around frame, the tab-return refresh (the 2-second ping replaces it).
+
+## React retired (Dec 13, `retire-react`)
+
+`app/`, the Playwright tests, `scripts/`, the Next.js config and `package.json` were removed. The React code is at 0ec24b6. `docs/agent/built-*.md` moved to `history/` unchanged. ADR 001 is superseded; ADR 010's decision stands, with `server.mjs` as the store.

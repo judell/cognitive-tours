@@ -2,7 +2,7 @@
 
 **Status:** Accepted on Jon Udell's instance (Dec 10 2026); proposed for the owner's sites, which run the schema unchanged until she decides  
 **Date:** 2026-12-10  
-**Related:** CLAUDE.md "Diagrams: the data and API", `diagram-navigation`, "Doors and tours from the app", "A minimal map" (all Dec 10); Key decision "Layout adjustment, not auto-layout"; ADR 001 (Use React Flow)  
+**Related:** CLAUDE.md "Diagrams: the data and API", `diagram-navigation`, "Doors and tours from the app", "A minimal map" (all Dec 10); Key decision "Layout adjustment, not auto-layout"; ADR 001 (Use React Flow, [superseded](001-use-react-flow.md))  
 **Author:** Jon Udell (decision), Claude (research and write-up)
 
 ---

@@ -6,30 +6,25 @@ Local development, the settings that still apply, credential rotation and publis
 
 ## Local development
 
-- **No database (ADR 010).** Setup is `npm install`, then `npm run map:dev -- <name>`. A leftover `dev.db` at the root from before Dec 11 is unused and can be deleted.
-- **Bringing in an old `/api/data` backup:** `npm run map:import -- <name> <backup.json>` (see below).
+- **No database (ADR 010), nothing to install.** `node server.mjs --map maps/<name>` (port 8300; `--port N` to run two side by side), then open <http://127.0.0.1:8300/declare/>. Bram starts it for you (`.bram.json`'s `server` block). Run one server at a time per map, since two would write the same files.
+- The React app (Next.js, Playwright tests, `map:dev`, `map:import`, `presentation:data`) was removed on Dec 13 (issue #4). Restore it from 0ec24b6 if it is ever wanted.
 
 ## Sharing a map through the repo
 
-A subproject's map is JSON in git, `maps/<name>/`, one file per diagram (`<diagram id>.json`), one record per line, and the app reads and writes it directly: there is no database (ADR 010). The first is `maps/studio/`, Bram Studio.
+A subproject's map is JSON in git, `maps/<name>/`, one file per diagram (`<diagram id>.json`), one record per line, and `server.mjs` reads and writes it directly: there is no database (ADR 010). The first is `maps/studio/`, Bram Studio.
 
-- **To work on it:** `npm run map:dev -- <name>` (`--port N` to run two side by side). Every edit is written to `maps/<name>/` at once.
-- **To hand off:** commit `maps/<name>/` and push. `git status` shows what you haven't shared.
-- **To pick up:** pull. The app reads the folder on every request, so reload the page.
+- **To work on it:** `node server.mjs --map maps/<name>`. Every edit is written to `maps/<name>/` at once.
+- **To hand off:** commit `maps/<name>/` and push (the `commit-map` skill turns the journal into commits). `git status` shows what you haven't shared.
+- **To pick up:** pull. The viewer notices the change and re-reads the map.
 - **A merge conflict in `maps/`** is resolved by hand, record by record: each line is one waypoint, link, appearance or tour.
-- **A new subproject** is a new name: `map:dev -- <name>` on a folder that doesn't exist starts an empty map (just the root diagram, `d-map`).
-- **Plain `npm run dev`** uses `maps/local/`, a gitignored scratch map; it starts empty too (nothing is seeded since Dec 11, `minimal-only`).
-- **Bringing in a map** from an `/api/data` dump (an upstream site, a backup): `npm run map:import -- <name> <url | backup.json>`, then review with `git diff`.
-- **The presentation data** is built from `maps/` (every folder but `local/`) by `npm run presentation:data`; no app need be running.
-- **Tests** run against `tests/fixtures/map/`, copied fresh into `tests/.map/` as the test server starts; in a scratch copy, `PORT=3021 npx playwright test` (any port but the dev server's).
+- **A new subproject** is a new name: `--map maps/<name>` on a folder that doesn't exist starts an empty map (just the root diagram, `d-map`). `--map` may name any folder, in this repo or not.
+- **`maps/local/`** is a gitignored scratch map for `node server.mjs --map maps/local`.
+- **Tests:** the viewer's checks run with the Declare checkout's `verify`, and `node declare/tests/routes.mjs` checks `server.mjs` with no browser. The commands are in `declare/README.md`.
 - **Update "Last updated" date** at the top of `CLAUDE.md` each session.
 
 ## Settings
 
-The app has one mode since Dec 11 (`minimal-only`): what upstream called the minimal map, opening on the first tour of the diagram it lands on. The per-site settings went with the full mode (`PROJECT_NAME`, `REPO_URL`, `SITE_NOTICE`, `SITE_COLOR`, `CANVAS_COLOR`, `START_HERE_TOUR`, `OPEN_ON_TOUR`, `MINIMAL_MAP`, `SEED_ON_EMPTY`, `EDIT_PASSCODE`); restore from 1c3da9e if one is wanted again. What is left:
-
-- `NEXT_PUBLIC_PRESENTATION=true`: the view-only GitHub Pages build (below). Baked in at build time; read in `app/lib/project.ts`.
-- `MAP_DIR` (server-only): the map folder the API reads and writes; `map:dev` sets it to `maps/<name>`.
+`server.mjs` takes `--map <folder>` and `--port <n>`. That is all. The per-site settings of the React app went with it.
 
 ## Credentials
 
@@ -44,6 +39,5 @@ Since Dec 12 (`pages-from-home-repo`) Pages serves the Declare viewer, `declare/
 - **The workflow** (`.github/workflows/pages.yml`, "Pages viewer") uploads `declare/` and runs only when `declare/**` or the workflow changes, or by hand (Actions → Pages viewer → **Run workflow**). One-time setup: Settings → Pages → Source: **GitHub Actions**.
 - **View-only:** the viewer offers editing only where `server.mjs` answers `GET /declare/api/ping` and the map is its own (no `?repo=`). On Pages, or any plain file server, it shows no edit controls.
 - **Try it locally:** `cd declare && python3 -m http.server 3014`, then open `http://localhost:3014/?repo=judell/cognitive-tours&map=studio`.
-- **The old React presentation** (`*.presentation.tsx`, `npm run presentation:data`, `NEXT_PUBLIC_PRESENTATION`) is no longer published. It stays in the tree until the React decision.
 - The workflow's actions are pinned to commit SHAs; bump them 
   deliberately.

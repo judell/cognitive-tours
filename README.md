@@ -12,9 +12,7 @@
 > [#3](https://github.com/judell/cognitive-tours/issues/3)). The idea and the
 > research below are hers.
 
-**[See an example](https://judell.github.io/cognitive-tours/studio/)** · [The research](#the-research)
-
-[![A tour in Cognitive Tours: the map of waypoints on the left, the current stop and the bridge to the next one in Tour Controls on the right](docs/images/graph-view.png)](https://judell.github.io/cognitive-tours/studio/)
+**[See an example](https://judell.github.io/cognitive-tours/)** · [The research](#the-research)
 
 ## Why
 
@@ -26,7 +24,8 @@
 
 ## Try it, no install
 
-- **[Bram Studio](https://judell.github.io/cognitive-tours/studio/):** a view-only map of a real project, an audio and video editor, published on GitHub Pages. Pick **"The transcription pipeline"** from the Tours menu and step through it.
+- **[Bram Studio](https://judell.github.io/cognitive-tours/):** a view-only map of a real project, an audio and video editor, published on GitHub Pages. Pick **"The transcription pipeline"** from the Tours menu and step through it.
+- **Any map in a public repo:** `https://judell.github.io/cognitive-tours/?repo=<owner>/<name>&map=<folder>` (optional `&branch=`). The viewer reads `maps/<folder>/` from that repo when the page opens.
 
 ## The research
 
@@ -39,25 +38,25 @@
 
 ## What it does
 
-Cognitive Tours lets you place waypoints on an interactive graph — each 
-waypoint is a meaningful place in your project: a user need, a design 
-decision, a risk, a key component, a test, or an open question. You then 
+Cognitive Tours lets you place waypoints on an interactive graph. Each
+waypoint is a meaningful place in your project: a user need, a design
+decision, a risk, a key component, a test, or an open question. You then
 connect waypoints into guided tours that tell the story of your codebase.
 
 A map is a tree of **diagrams**: a waypoint can be a door that opens the
-diagram below it, a breadcrumb leads back up, and a waypoint can appear on
-more than one diagram. Click a waypoint and its **card** opens: the card is
-the editor (type, title, a Markdown description, which diagram it opens).
-Links carry a label, end symbols and a line style.
+diagram below it, a breadcrumb and a back arrow lead up, and a waypoint can
+appear on more than one diagram. Click a waypoint and its **card** opens
+beside it. The card is the editor: type, title, a Markdown description,
+which diagram it opens. Links carry a label, end symbols and a line style.
 
 A **tour** is an ordered path through waypoints, across diagrams if need
-be. The app opens on the first tour; stop 1 glows, and Prev and Next on the
-card step through it. Stops are added and removed from the card.
+be. Pick one from the Tours menu; Prev and Next in the toolbar step through
+it, and the card says which stop you are on. Stops are added and removed
+from the card.
 
 Come back to the tab after a `git pull` and the map **reloads by itself**.
-A waypoint you add makes room by nudging only the waypoints in its way, so
-the layout you know stays put. Deleting a waypoint or a link can be
-**undone** (Undo, or Ctrl/⌘-Z).
+Deleting a waypoint, a link or a tour can be **undone** (Undo, or Ctrl/⌘-Z).
+On GitHub Pages the viewer is read-only.
 
 ---
 
@@ -71,7 +70,7 @@ Tours link waypoints according to a goal (name of the tour)
 
 ## Skills for Claude Code
 
-The Claude Code skills (starting map, suggest, audit) live in the upstream repo, [margaretstorey/cognitive-tours](https://github.com/margaretstorey/cognitive-tours); this fork doesn't ship them.
+The Claude Code skills (starting map, suggest, audit) live in the upstream repo, [margaretstorey/cognitive-tours](https://github.com/margaretstorey/cognitive-tours); this repo has its own `commit-map` skill in `skills/`.
 
 ---
 
@@ -80,14 +79,13 @@ The Claude Code skills (starting map, suggest, audit) live in the upstream repo,
 ```bash
 git clone https://github.com/judell/cognitive-tours
 cd cognitive-tours
-npm install
-npm run map:dev -- studio
+node server.mjs --map maps/studio
 ```
 
-Open http://localhost:3000. That's the Bram Studio map, from
-`maps/studio/`. A new name (`npm run map:dev -- myproject`) starts an
-empty map of your own; plain `npm run dev` opens a scratch map in
-`maps/local/`.
+Open http://127.0.0.1:8300/declare/. That's the Bram Studio map, from
+`maps/studio/`. A new folder (`--map maps/myproject`) starts an empty map of
+your own. `--port 8301` runs a second server. There is nothing to install
+except Node.
 
 **The map is files in the repo; there is no database**
 ([ADR 010](docs/adr/010-map-as-json-files.md)). Every edit is written to
@@ -95,16 +93,17 @@ empty map of your own; plain `npm run dev` opens a scratch map in
 link or tour. To share your work, commit and push; to pick up someone
 else's, pull and reload.
 
-**A note on Bram.** This repo is maintained using [Bram](https://github.com/judell/bram), a workspace that routes AI-agent changes through an approval Worklist. If you don't use Bram, ignore the Bram parts: the "driven through Bram" section of `AGENTS.md` and the `bram:start`/`bram:end` import at the end of `CLAUDE.md`. Nothing in the app depends on Bram. If your AI agent starts proposing "worklist items", tell it Bram isn't in use here, or delete those lines from your copy. To use Bram yourself, install it and run its Setup on your clone.
+**A note on Bram.** This repo is maintained using [Bram](https://github.com/judell/bram), a workspace that routes AI-agent changes through an approval Worklist. If you don't use Bram, ignore the Bram parts: the "driven through Bram" section of `AGENTS.md` and the `bram:start`/`bram:end` import at the end of `CLAUDE.md`. Nothing in the viewer or the server depends on Bram. If your AI agent starts proposing "worklist items", tell it Bram isn't in use here, or delete those lines from your copy. To use Bram yourself, install it and run its Setup on your clone.
 
 ---
 
 ## Architecture
 
-- **Next.js 16 + TypeScript + Tailwind + React Flow**
-- **One map:** the diagram fills the window; a card over its corner shows the selected waypoint or link
-- **Persistence:** JSON files in `maps/<name>/`, read and written by the API routes (`app/lib/map-store.ts`)
-- **State:** single root component `CognitiveToursApp.tsx` owns all app state
+- **Viewer:** `declare/`, one page written in [Declare](https://davidtemkin.github.io/declarelang/) (`app.declare`). It reads a map, and edits it where a server answers.
+- **Server:** `server.mjs`, dependency-free Node. It serves the repo and writes the viewer's edits to `maps/<name>/`, keeping the file format byte for byte.
+- **Pages:** serves `declare/` as it is. The viewer reads a map from a repo with `?repo=&map=`; there is no build.
+- **Persistence:** JSON files in `maps/<name>/`, in git.
+- **Tests:** the Declare checkout's `verify` for the viewer, and `node declare/tests/routes.mjs` for the server. See `declare/README.md`.
 
 See `CLAUDE.md` for the full project state, key decisions, and backlog.
 
@@ -126,8 +125,8 @@ start Claude Code from the repo root and it will read CLAUDE.md
 automatically.
 
 **Note for collaborators:** the map is in git, so `git diff maps/` shows
-every edit and `git checkout maps/` undoes it. In the app, deleting a
-waypoint or a link can be undone; nothing else can.
+every edit and `git checkout maps/` undoes it. In the viewer, deleting a
+waypoint, a link or a tour can be undone; nothing else can.
 
 ## License
 
