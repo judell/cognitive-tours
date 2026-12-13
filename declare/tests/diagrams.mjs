@@ -133,7 +133,7 @@ export default async ({ drive, expect, page }) => {
   expect(await crumbs()).toEqual(["Overview", "Signals"]);
   expect((await drive.read("app.tree")).find((r) => r.id == diagram.id).name).toBe("Signals");
   expect((await drive.read("app.diagramsMenu.items")).find((i) => i.id == diagram.id).label).toBe(" Signals");
-  // The door keeps its own label (a rename is the diagram's, as in the React app).
+  // The door keeps its own label (a rename is the diagram's).
   expect((await fileOf("d-map")).waypoints.find((w) => w.id == door.id).label).toBe("Signal flow");
 
   // Escape takes an edit back; an empty name isn't saved: neither sends anything.

@@ -19,7 +19,7 @@ const mapDir = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "maps",
 const ids = readdirSync(mapDir).filter((n) => n.endsWith(".json") && !n.startsWith(".")).sort().map((n) => n.slice(0, -5));
 const original = JSON.parse(readFileSync(join(mapDir, "d-map.json"), "utf-8"));
 
-// map-files.ts render(), so the d-map served is in the file format.
+// server.mjs render(), so the d-map served is in the file format.
 const lines = (rs) => (rs.length === 0 ? "[]" : "[\n" + rs.map((r) => JSON.stringify(r)).join(",\n") + "\n]");
 const render = (f) => ["{", `"diagram": ${JSON.stringify(f.diagram)},`, `"waypoints": ${lines(f.waypoints)},`,
   `"appearances": ${lines(f.appearances)},`, `"edges": ${lines(f.edges)},`, `"tours": ${lines(f.tours)}`, "}"].join("\n") + "\n";
