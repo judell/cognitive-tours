@@ -1,7 +1,7 @@
 // Proof 5: view-only where nothing can save. Served with no server.mjs (no api/ping answers),
 // as on GitHub Pages, the viewer shows the map and its tours but no way to edit it: no title
-// field, type pop-up, Delete, Edit description, grip, double-click to add, or Delete link, and a drag moves
-// nothing. The stack (Diagrams, Tours, zoom) is there all the same. Then ?repo=&map= reads a map
+// field, type pop-up, Delete, Edit description, grip, or double-click to add; a link's card shows
+// its label with nothing to change; and a drag moves nothing. The toolbar (Diagrams, Tours, zoom, Fit; no Commit) is there all the same. Then ?repo=&map= reads a map
 // from its home repo through raw.githubusercontent.com, every diagram in it as GitHub's contents
 // API lists them (this needs the network), and a map that isn't there says so.
 //   node ~/declarelang/tools/verify.mjs ~/cognitive-tours/declare/app.declare --assert ~/cognitive-tours/declare/tests/readonly.mjs
@@ -25,7 +25,23 @@ export default async ({ drive, expect, page }) => {
   expect(await drive.read("app.editable")).toBe(false);
   expect(await drive.read("app.repo")).toBe("");
   await expect.text("app.top", "View only");
-  for (const b of ["diagrams", "tours", "zoom.zoomIn", "zoom.zoomOut", "zoom.fit"]) await expect.visible("app.stack." + b);
+  for (const b of ["diagrams", "tours", "zoomIn", "zoomOut", "fit"]) await expect.visible("app.tools." + b);
+  await expect.hidden("app.tools.commit");                    // Commit only where the map can be saved
+  // The Diagrams menu offers no New diagram…, and the trail's last crumb is words, not a field.
+  expect((await drive.read("app.diagramsMenu.items")).some((i) => i.id == "new-diagram" || i.divider)).toBe(false);
+  expect(await page.evaluate(() => window.__declare.find("app").top.crumbs.childViews[0].name.visible)).toBe(false);
+  await expect(page.getByText("Overview", { exact: true })).toBeVisible();
+  // The Tours menu offers no New tour… or Delete tour, and a tour being read has nothing to edit.
+  expect((await drive.read("app.toursMenu.items")).some((i) => i.id == "new-tour" || i.id == "delete-tour" || i.divider)).toBe(false);
+  await drive.click("app.tools.tours");
+  await drive.settleMotion();
+  await page.getByRole("menuitemradio").first().click();
+  await drive.settleMotion();
+  expect(await drive.read("app.touring")).toBe(true);
+  expect(await drive.read("app.card.tourPart")).toBe(null);
+  await drive.click('app.card.header."End tour"');
+  await drive.settleMotion();
+  expect(await drive.read("app.pickedTour")).toBe(null);
 
   // The card shows the words, with nothing to edit them.
   await drive.click(podcast);
@@ -40,7 +56,7 @@ export default async ({ drive, expect, page }) => {
   await expect.hidden('app.card.body.content."Edit description"');
   expect(await page.evaluate((id) => window.__declare.find("app").canvas.nodeById(id).grip.visible, PODCAST)).toBe(false);
 
-  // A drag moves nothing; a double-click adds nothing; a link selected offers no delete.
+  // A drag moves nothing; a double-click adds nothing; a link selected offers nothing to change.
   const start = await where(PODCAST);
   await drive.drag(podcast, 90, 40);
   await drive.settleData();
@@ -56,7 +72,15 @@ export default async ({ drive, expect, page }) => {
   });
   await drive.click(tag);
   await drive.settleMotion();
-  await expect.hidden('app.top."Delete link"');
+  // Its card shows the label, with nothing to edit: no field, no symbols, no line, no Delete.
+  await expect.visible("app.linkCard");
+  const said = await page.evaluate(() => window.__declare.find("app").selectedLink?.label || "No label");
+  await expect.text("app.linkCard.said", said);
+  for (const v of ["label", "ends", "line"]) await expect.hidden(`app.linkCard.${v}`);
+  await expect.hidden('app.linkCard.header."Delete"');
+  await drive.key("Escape");
+  await drive.settleMotion();
+  await expect.hidden("app.linkCard");
   expect((await writes()).length).toBe(0);
 
   // ?repo=&map= reads the map from its home repo, view-only, the same diagrams and tours.
@@ -85,13 +109,14 @@ export default async ({ drive, expect, page }) => {
   expect(await drive.read("app.listing.failed")).toBe(false);
   expect(await page.evaluate(() => window.__declare.find("app").files.map((f) => f.diagram.id))).toContain("d-screencast");
   expect((await drive.read("app.tree")).map((r) => r.name)).toContain("Screencast");
-  for (const b of ["diagrams", "tours", "zoom.zoomIn", "zoom.zoomOut", "zoom.fit"]) await expect.visible("app.stack." + b);
-  await drive.click("app.stack.diagrams");
+  for (const b of ["diagrams", "tours", "zoomIn", "zoomOut", "fit"]) await expect.visible("app.tools." + b);
+  await expect.hidden("app.tools.commit");                    // Commit only where the map can be saved
+  await drive.click("app.tools.diagrams");
   await drive.settleMotion();
   await expect(page.getByRole("menuitemradio", { name: /Screencast/ })).toBeVisible();
   await drive.key("Escape");
   await drive.settleMotion();
-  await drive.click("app.stack.tours");
+  await drive.click("app.tools.tours");
   await drive.settleMotion();
   await expect(page.getByRole("menuitemradio", { name: /The transcription pipeline/ })).toBeVisible();
   await drive.key("Escape");

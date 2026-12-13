@@ -16,15 +16,22 @@ const maps = () => Object.fromEntries(readdirSync(here).filter((f) => f.endsWith
   .map((f) => [f, createHash("sha256").update(readFileSync(join(here, f))).digest("hex")]));
 
 const PODCAST = "w-1796923299565-zggpbh", ALIGN = "w-1796856716962-6k7kgw", TX = "d-1797023007774-gc8la4";
-const podcast = 'app.canvas.surface."Make a podcast: Edit/annotate an audio or video recording"';
+const PODCAST_LABEL = "Make a podcast: Edit/annotate an audio or video recording";
+const podcast = `app.canvas.surface."${PODCAST_LABEL}"`;
 const transcribe = 'app.canvas.surface."Transcribe the words"';
 const appearance = 'app.canvas.surface."When each word was said: forced_align.py times the words"';
 
 export default async ({ drive, expect, page }) => {
+  // A door's arrow, through its box (a path step by the label's words names the label, not the box).
+  const doorOf = (label) => page.evaluate((label) => {
+    const kids = window.__declare.find("app").canvas.surface.childViews;
+    return "app.canvas.surface." + kids.findIndex((v) => v.nodeId && v.visible && v.childViews.some((t) => t.text == label)) + ".door";
+  }, label);
   const before = maps();
   expect(Object.keys(before).length).toBe(8);
   await drive.settleData();
-  const writes = async () => (await drive.requests()).filter((r) => r.method != "GET");
+  // Writes: every request that isn't a read, less the lines the viewer sends server.mjs's log (api/log).
+  const writes = async () => (await drive.requests()).filter((r) => r.method != "GET" && !r.path.endsWith("/declare/api/log"));
   const where = (id) => page.evaluate((id) => {
     const b = window.__declare.find("app").canvas.nodeById(id);
     return { x: b.x, y: b.y };
@@ -45,6 +52,13 @@ export default async ({ drive, expect, page }) => {
   expect((await writes()).length).toBe(0);
   expect(await where(PODCAST)).toEqual(start);
 
+  // A drag that starts on a door's arrow moves nothing and goes nowhere.
+  await drive.drag(await doorOf(PODCAST_LABEL), 60, 30);
+  await drive.settleData();
+  expect((await writes()).length).toBe(0);
+  expect(await where(PODCAST)).toEqual(start);
+  expect(await drive.read("app.diagramId")).toBe("d-map");
+
   // A finished drag sends exactly one request, with where the box now stands.
   await drive.drag(podcast, 90, 40);
   await drive.settleData();
@@ -59,9 +73,9 @@ export default async ({ drive, expect, page }) => {
   expect(await drive.read("app.save.failed")).toBe(false);
 
   // An appearance moves on its own diagram, not at home.
-  await drive.dblclick(podcast);
+  await drive.click(await doorOf(PODCAST_LABEL));
   await drive.settleMotion();
-  await drive.dblclick(transcribe);
+  await drive.click(await doorOf("Transcribe the words"));
   await drive.settleMotion();
   await drive.drag(appearance, -60, 30);
   await drive.settleData();

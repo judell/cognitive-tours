@@ -1,8 +1,11 @@
 {
   "server": {
-    "command": "node server.mjs --map maps/studio",
+    "command": "node server.mjs --map maps/architecture",
     "port": 8300,
-    "path": "/declare/",
+    "path": "/declare/?map=architecture",
     "data": ["maps/"]
+  },
+  "prompts": {
+    "commit-map": { "file": "docs/prompts/commit-map.md", "context": true }
   }
 }

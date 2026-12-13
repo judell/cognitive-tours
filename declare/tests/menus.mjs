@@ -1,4 +1,4 @@
-// Proof 6: the stack, bottom left. The Diagrams menu lists every diagram in the map as a tree
+// Proof 6: the toolbar, top right. The Diagrams menu lists every diagram in the map as a tree
 // and goes to the one picked (Back comes back); the Tours menu lists every tour under its
 // diagram's name and starts the one picked; Zoom in, Zoom out and Fit move the view.
 //   node ~/declarelang/tools/verify.mjs ~/cognitive-tours/declare/app.declare --assert ~/cognitive-tours/declare/tests/menus.mjs
@@ -49,7 +49,7 @@ export default async ({ drive, expect, page }) => {
   expect(items.find((i) => i.id == "d-screencast").label).toBe(" Screencast");   // indented by its depth
 
   // Diagrams: the one shown is checked; a pick goes there, and Back comes back.
-  await drive.click("app.stack.diagrams");
+  await drive.click("app.tools.diagrams");
   await drive.settleMotion();
   await expect(page.getByRole("menuitemradio", { name: /Overview/, checked: true })).toBeVisible();
   await expect(page.getByRole("menuitemradio", { name: /Screencast/, checked: false })).toBeVisible();
@@ -59,7 +59,7 @@ export default async ({ drive, expect, page }) => {
   expect(await drive.read("app.location")).toBe("d-screencast");
   await expect(page.getByRole("link", { name: "Overview" })).toBeVisible();     // the trail starts from Overview
   await expect(page.getByText("Screencast", { exact: true })).toBeVisible();
-  await drive.click("app.stack.diagrams");
+  await drive.click("app.tools.diagrams");
   await drive.settleMotion();
   await expect(page.getByRole("menuitemradio", { name: /Screencast/, checked: true })).toBeVisible();
   await drive.key("Escape");
@@ -70,7 +70,7 @@ export default async ({ drive, expect, page }) => {
 
   // Tours: each under its diagram's name; a pick starts it at its first stop.
   expect(await drive.read("app.touring")).toBe(false);
-  await drive.click("app.stack.tours");
+  await drive.click("app.tools.tours");
   await drive.settleMotion();
   await expect(page.getByRole("menuitem", { name: "Overview" })).toBeVisible();   // the heading, not a choice
   await page.getByRole("menuitemradio", { name: /The transcription pipeline/ }).click();
@@ -78,8 +78,8 @@ export default async ({ drive, expect, page }) => {
   expect(await drive.read("app.touring")).toBe(true);
   expect(await drive.read("app.tourRecord.name")).toBe("The transcription pipeline");
   expect(await drive.read("app.tour.stepIndex")).toBe(0);
-  await expect(page.getByText("Stop 1 of 16", { exact: true })).toBeVisible();
-  await drive.click("app.stack.tours");
+  await expect.text("app.card.stepper.count", "1 of 16");
+  await drive.click("app.tools.tours");
   await drive.settleMotion();
   await expect(page.getByRole("menuitemradio", { name: /The transcription pipeline/, checked: true })).toBeVisible();
   await drive.key("Escape");
@@ -88,31 +88,31 @@ export default async ({ drive, expect, page }) => {
   await drive.settleMotion();
   expect(await drive.read("app.touring")).toBe(false);
 
-  // Zoom in and out about the middle of the view; Fit frames the diagram again. The stack
+  // Zoom in and out about the middle of the view; Fit frames the diagram again. The toolbar
   // stays reachable with a card open: the card takes another corner.
   await drive.click(podcast);
   await drive.settleMotion();
   expect(await drive.read("app.card.visible")).toBe(true);
-  await drive.click("app.stack.zoom.fit");
+  await drive.click("app.tools.fit");
   await drive.settleMotion();
   const fitted = await view();
   const middle = (v) => ({ x: (v.w / 2 - v.x) / v.z, y: (v.h / 2 - v.y) / v.z });
-  await drive.click("app.stack.zoom.zoomIn");
+  await drive.click("app.tools.zoomIn");
   await drive.settleMotion();
   let now = await view();
   expect(Math.abs(now.z - fitted.z * 1.25)).toBeLessThan(1e-9);
   expect(Math.abs(middle(now).x - middle(fitted).x)).toBeLessThan(1e-6);
   expect(Math.abs(middle(now).y - middle(fitted).y)).toBeLessThan(1e-6);
-  await drive.click("app.stack.zoom.zoomOut");
+  await drive.click("app.tools.zoomOut");
   await drive.settleMotion();
   now = await view();
   expect(Math.abs(now.z - fitted.z)).toBeLessThan(1e-9);
-  await drive.click("app.stack.zoom.zoomIn");
-  await drive.click("app.stack.zoom.zoomIn");
+  await drive.click("app.tools.zoomIn");
+  await drive.click("app.tools.zoomIn");
   await drive.drag("app.canvas", 120, 60);
   await drive.settleMotion();
   expect((await view()).z).toBeGreaterThan(fitted.z);
-  await drive.click("app.stack.zoom.fit");
+  await drive.click("app.tools.fit");
   await drive.settleMotion();
   now = await view();
   expect([now.z, now.x, now.y]).toEqual([fitted.z, fitted.x, fitted.y]);
