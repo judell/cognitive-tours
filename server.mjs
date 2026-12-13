@@ -58,6 +58,7 @@
 // retitles is one line.
 // This is the format the commit-map skill reads.
 
+import { execFile } from 'node:child_process';
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -70,6 +71,13 @@ const arg = (name, dflt) => {
 };
 const mapDir = path.resolve(root, arg('map', 'maps/studio'));
 const port = Number(arg('port', '8300'));
+
+// Git sees staged, unstaged, deleted and new diagrams, even after an external
+// commit that leaves file times unchanged. Outside Git, omit the unknown state.
+function mapStatus(done) {
+  execFile('git', ['--no-optional-locks', 'status', '--porcelain', '--untracked-files=all', '--', ':(glob)*.json'],
+    { cwd: mapDir, timeout: 1500 }, (error, output) => done(error ? undefined : output.length > 0));
+}
 
 const TYPES = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8',
@@ -348,7 +356,7 @@ http.createServer((req, res) => {
   }
   if (req.method !== 'GET' && req.method !== 'HEAD') return send(res, 405, '{"ok":false,"error":"method not allowed"}');
   // The viewer asks this once: an answer means its edits can be saved here.
-  if (url.pathname === '/declare/api/ping') return send(res, 200, JSON.stringify({ ok: true }));
+  if (url.pathname === '/declare/api/ping') return mapStatus(dirty => send(res, 200, JSON.stringify({ ok: true, dirty })));
   // Every diagram in the map folder, so the viewer can load those no door reaches.
   if (url.pathname === '/declare/api/diagrams') {
     const diagrams = fs.readdirSync(mapDir).filter(n => n.endsWith('.json') && !n.startsWith('.')).sort().map(n => n.slice(0, -5));

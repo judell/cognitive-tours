@@ -569,7 +569,7 @@ schema Job [ route: string, body: any ]
 // What server.mjs's api/ping answers: the map it writes, and when that map last changed
 // (a number that only grows). A plain file server has no ping; a stub answers { ok }.
 
-schema Ping [ ok: boolean, map?: string, changed?: number ]
+schema Ping [ ok: boolean, map?: string, changed?: number, dirty?: boolean ]
 
 // Ids as the React app makes them (w-<ms>-<6 random>), and the order map-files.ts keeps
 // records in, so a record added here sits where the server's copy sits.
@@ -1487,8 +1487,12 @@ App [ appName = "Cognitive Tours · Overview", theme = SanFrancisco,
     // Editing is offered only where it can be saved: server.mjs answers api/ping, and the map
     // is the one it writes (its `map`; not one read from GitHub). Anywhere else the viewer is
     // view-only.
+    mapDirty: boolean | null = null,
     ping: DataSource [ url = "api/ping", autoFetch = true, schema = Ping,
-        onLoad() { app.seenChange = this.value?.changed ?? 0 }
+        onLoad() {
+            app.seenChange = this.value?.changed ?? 0
+            app.mapDirty = this.value?.dirty ?? null
+            }
         ],
     editable: boolean = { app.repo == "" && app.ping.loaded && !app.ping.failed && (app.ping.value?.map ?? app.mapName) == app.mapName },
 
@@ -1515,7 +1519,10 @@ App [ appName = "Cognitive Tours · Overview", theme = SanFrancisco,
         onTick() { app.poll.fetch() }
         ],
     poll: DataSource [ url = "api/ping", schema = Ping,
-        onLoad() { app.polled(this.value?.changed ?? 0) }
+        onLoad() {
+            if (!app.save.busy) app.mapDirty = this.value?.dirty ?? app.mapDirty
+            app.polled(this.value?.changed ?? 0)
+            }
         ],
     // Why the map is stale, for the [reload] line of the re-read that follows: "changed" (the
     // ping's `changed` moved), "before-write" (another write came before one of this tab's),
@@ -1776,6 +1783,8 @@ App [ appName = "Cognitive Tours · Overview", theme = SanFrancisco,
         return next
         },
     heard(j: Job, reply: object) {
+        // Light up on a successful save. The next ping reconciles undo and external commits.
+        mapDirty = true
         // The map's change by this write is known; one made by another before it is not.
         const when = reply as { before?: number, changed?: number }
         if (when.changed != null) {
@@ -2067,8 +2076,11 @@ App [ appName = "Cognitive Tours · Overview", theme = SanFrancisco,
         fit: Glyph [ shape = "fit", size = 20, weight = 2, ink = { provided("theme").text },
             accessibilityLabel = "Fit diagram", tooltipLabel = "Fit diagram",
             press() { app.canvas.fitToContent(32); app.viewMoved(); app.placeCard() } ],
-        commit: Glyph [ visible = { app.editable }, shape = "commit", size = 20, weight = 2, ink = { provided("theme").text },
-            accessibilityLabel = "Commit the map", tooltipLabel = "Commit the map: ask the agent", press() { app.commitMap() } ]
+        commit: Glyph [ visible = { app.editable }, shape = "commit", size = 20, weight = 2,
+            disabled = { app.mapDirty == false }, lit = { app.mapDirty == true },
+            fill = { lit ? provided("theme").accent : null }, ink = { lit ? Color.from("#ffffff") : provided("theme").text },
+            accessibilityLabel = "Commit the map", tooltipLabel = { disabled ? "No map changes to commit" : "Commit the map: ask the agent" },
+            press() { app.commitMap() } ]
         ],
     zoomBy(factor: number) { canvas.zoomAbout(canvas.width / 2, canvas.height / 2, factor); viewMoved() },
     // Commit: Bram's window comes forward with "commit my map" in its message box (the
