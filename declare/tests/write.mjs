@@ -1,0 +1,85 @@
+// Proof 3: one write. A completed drag sends exactly one request, carrying the diagram,
+// the waypoint and its final coordinates, to a local stub (stub/api/move); a click or a
+// canceled drag sends none; the map files in maps/studio/ are left as they were.
+//   node ~/declarelang/tools/verify.mjs ~/cognitive-tours/declare/app.declare --assert ~/cognitive-tours/declare/tests/write.mjs --fixtures ~/cognitive-tours/declare/tests/stub
+//   verify serves a program outside ~/declarelang at /__app__/, where "../maps/studio/" resolves to nothing. Give it a
+//   path inside its tree: ln -s ~/cognitive-tours ~/declarelang/my-apps/ct-repo, run from ~/declarelang with
+//   my-apps/ct-repo/declare/app.declare in place of the app path above, then rm the link.
+
+import { createHash } from "node:crypto";
+import { readFileSync, readdirSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const here = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "maps", "studio");
+const maps = () => Object.fromEntries(readdirSync(here).filter((f) => f.endsWith(".json")).sort()
+  .map((f) => [f, createHash("sha256").update(readFileSync(join(here, f))).digest("hex")]));
+
+const PODCAST = "w-1796923299565-zggpbh", ALIGN = "w-1796856716962-6k7kgw", TX = "d-1797023007774-gc8la4";
+const podcast = 'app.canvas.surface."Make a podcast: Edit/annotate an audio or video recording"';
+const transcribe = 'app.canvas.surface."Transcribe the words"';
+const appearance = 'app.canvas.surface."When each word was said: forced_align.py times the words"';
+
+export default async ({ drive, expect, page }) => {
+  const before = maps();
+  expect(Object.keys(before).length).toBe(8);
+  await drive.settleData();
+  const writes = async () => (await drive.requests()).filter((r) => r.method != "GET");
+  const where = (id) => page.evaluate((id) => {
+    const b = window.__declare.find("app").canvas.nodeById(id);
+    return { x: b.x, y: b.y };
+  }, id);
+
+  // A click sends nothing.
+  await drive.click(podcast);
+  await drive.settleData();
+  expect((await writes()).length).toBe(0);
+
+  // A drag taken back with Escape sends nothing, and the box returns.
+  const start = await where(PODCAST);
+  await drive.press(podcast);
+  await drive.moveBy(70, 30);
+  await drive.key("Escape");
+  await drive.release();
+  await drive.settleData();
+  expect((await writes()).length).toBe(0);
+  expect(await where(PODCAST)).toEqual(start);
+
+  // A finished drag sends exactly one request, with where the box now stands.
+  await drive.drag(podcast, 90, 40);
+  await drive.settleData();
+  const moved = await where(PODCAST);
+  expect(moved).not.toEqual(start);
+  let sent = await writes();
+  expect(sent.length).toBe(1);
+  expect(sent[0].method).toBe("POST");
+  expect(sent[0].path.endsWith("/declare/api/move")).toBe(true);   // under verify, mounted at /my-apps/<link>/declare/
+  expect(sent[0].body).toEqual({ diagramId: "d-map", waypointId: PODCAST, x: moved.x, y: moved.y });
+  expect(sent[0].status).toBe(200);
+  expect(await drive.read("app.save.failed")).toBe(false);
+
+  // An appearance moves on its own diagram, not at home.
+  await drive.dblclick(podcast);
+  await drive.settleMotion();
+  await drive.dblclick(transcribe);
+  await drive.settleMotion();
+  await drive.drag(appearance, -60, 30);
+  await drive.settleData();
+  const there = await where(ALIGN);
+  sent = await writes();
+  expect(sent.length).toBe(2);
+  expect(sent[1].body).toEqual({ diagramId: TX, waypointId: ALIGN, x: there.x, y: there.y });
+
+  // The atlas keeps both moves across a round trip through the trail.
+  await drive.click('app.top.crumbs."Overview"');
+  await drive.settleMotion();
+  expect(await where(PODCAST)).toEqual(moved);
+  await page.goBack();
+  await drive.settleMotion();
+  expect(await drive.read("app.diagramId")).toBe(TX);
+  expect(await where(ALIGN)).toEqual(there);
+  expect((await writes()).length).toBe(2);       // navigating writes nothing
+
+  // The map files are untouched.
+  expect(maps()).toEqual(before);
+};

@@ -1,0 +1,836 @@
+// ---- Toolkit (pasted) ------------------------------------------------------
+// flow.declare and steps.declare are copied unchanged from declarelang,
+// apps/explainers/toolkit/, at commit 07c7f72f. They are pasted here because
+// `include` resolves against the engine's site when the engine is loaded from
+// another origin (tested Dec 12), so a relative include would not find them.
+// Delete the copy once includes resolve beside the program.
+
+/*
+# Flow toolkit — the canvas
+
+The classes an interactive explainer's diagram is made of: a canvas you pan and
+zoom, nodes you drag, and edges drawn between named points on them. A program
+includes this file and writes its nodes and edges as children of a `FlowCanvas`.
+
+- **`FlowCanvas`** holds the diagram. Its `panX`, `panY` and `zoom` are the
+  viewport; dragging the background pans, the wheel and a pinch zoom about the
+  pointer, and `fitToContent(pad)` frames everything once. Nodes and edges
+  written at a use site land in its `surface`, the one view the viewport moves.
+- **`FlowNode`** is a box in canvas coordinates: `x`, `y`, `width`, `height` as
+  the use site sets them. Dragging moves it; `snap` rounds the drop to a grid.
+  `port(name)` answers a point on its border for an edge to end at (a port).
+- **`FlowEdge`** is a leaf with a `draw()`: a cubic curve from one node's port
+  to another's, an arrowhead, a label a person can press, and a `pulse` — a dot
+  at that fraction of the way along, drawn only while 0 ≤ pulse ≤ 1. The edge
+  animates it itself: `runPulse(ms)` sends the dot along once, and
+  `runRoundTrip(ms)` sends it there and back with the arrowhead swapping ends
+  for the return. The step machine (`steps.declare`) calls these by `edgeId`.
+
+Port names are a side and, after a dash, where along it: `top`, `bottom`,
+`left`, `right` alone are the midpoint; `right-top` is a quarter of the way
+down the right side, `bottom-left` a quarter of the way along the bottom,
+`right-bottom` three quarters down. The curve leaves and arrives perpendicular
+to the side named.
+*/
+
+// A point. A method returns a schema, never a record written out in place.
+
+schema Pt [ x: number, y: number ]
+
+
+// ── The canvas ──────────────────────────────────────────────────────────────
+//
+// The viewport is three numbers; `surface` reads them and nothing else does.
+// Every gesture writes the three, and the point under the hand stays under
+// the hand: a drag moves the pan by exactly the pointer's travel, a zoom keeps
+// the canvas point under the pointer where it is. The grid is drawn on the
+// canvas itself, in screen space, from the same three numbers.
+
+class FlowCanvas [ clip = true,
+    panX: number = 0,
+    panY: number = 0,
+    zoom: number = 1,
+    minZoom: number = 0.2,
+    maxZoom: number = 4,
+    grid: number = 24,                  // canvas units between grid lines; 0 for none
+    gridInk: Color = { provided("theme").line },
+    defaultPlacement = surface,
+
+    // The screen point (x, y) keeps the canvas point under it while the zoom
+    // becomes the old one times `factor`.
+
+    zoomAbout(x: number, y: number, factor: number) {
+        const z = Math.max(minZoom, Math.min(maxZoom, zoom * factor))
+        const cx = (x - panX) / zoom
+        const cy = (y - panY) / zoom
+        zoom = z
+        panX = x - cx * z
+        panY = y - cy * z
+        },
+
+    // Frame every child of the surface, `pad` screen pixels in from the edges.
+    // Imperative by nature — it reads the geometry once and writes the
+    // viewport — so it is a method, called from a handler such as `onReady`.
+
+    fitToContent(pad: number) {
+        const kids = surface.childViews as View[]
+        if (kids.length == 0) return
+        let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity
+        for (const c of kids) {
+            if (!c.visible) continue
+            x0 = Math.min(x0, c.x); y0 = Math.min(y0, c.y)
+            x1 = Math.max(x1, c.x + c.width); y1 = Math.max(y1, c.y + c.height)
+            }
+        const bw = Math.max(1, x1 - x0), bh = Math.max(1, y1 - y0)
+        const z = Math.max(minZoom, Math.min(maxZoom, (width - 2 * pad) / bw, (height - 2 * pad) / bh))
+        zoom = z
+        panX = (width - bw * z) / 2 - x0 * z
+        panY = (height - bh * z) / 2 - y0 * z
+        },
+
+    // A drag on the background pans. A node declares its own drag, so a press
+    // that lands on one is the node's; this handler hears only the rest.
+
+    _px0: number = 0,
+    _py0: number = 0,
+    onDragStart(e: PointerEvent) { _px0 = panX; _py0 = panY },
+    onDrag(e: PointerEvent) { panX = _px0 + e.deltaX; panY = _py0 + e.deltaY },
+
+    // The wheel zooms about the pointer; a trackpad pinch arrives here too,
+    // with `e.pinch`, and is given the larger gain a pinch expects.
+
+    onWheel(e: WheelEvent) { zoomAbout(e.x, e.y, Math.exp(-e.deltaY * (e.pinch ? 0.01 : 0.0025))) },
+
+    // Two fingers: the same zoom, anchored on the values at the pinch's start.
+
+    _z0: number = 1,
+    _cx0: number = 0,
+    _cy0: number = 0,
+    onPinchStart(e: PinchEvent) {
+        const o = rootOrigin()
+        _z0 = zoom; _cx0 = e.center.x - o.x; _cy0 = e.center.y - o.y
+        },
+    onPinch(e: PinchEvent) {
+        const o = rootOrigin()
+        zoomAbout(e.center.x - o.x, e.center.y - o.y, _z0 * e.scale / zoom)
+        },
+
+    // The grid, in screen space: one line every `grid` canvas units, offset so
+    // it moves with the pan and spreads with the zoom.
+
+    draw(d: DrawContext) {
+        if (grid <= 0) return
+        const s = grid * zoom
+        if (s < 6) return
+        d.strokeStyle = gridInk
+        d.lineWidth = 1
+        d.globalAlpha = 0.6
+        d.beginPath()
+        for (let gx = ((panX % s) + s) % s; gx < d.w; gx = gx + s) { d.moveTo(gx, 0); d.lineTo(gx, d.h) }
+        for (let gy = ((panY % s) + s) % s; gy < d.h; gy = gy + s) { d.moveTo(0, gy); d.lineTo(d.w, gy) }
+        d.stroke()
+        },
+
+    // Tab and a screen reader take the diagram in reading order, top to
+    // bottom and left to right, whatever order the nodes and edges were
+    // declared in — edges usually come last, so they paint over the nodes.
+
+    surface: View [ x = { classroot.panX }, y = { classroot.panY }, scale = { classroot.zoom }, pivotX = 0, pivotY = 0,
+        tabOrder() {
+            // an edge's pressable part is its label, so an edge sorts by where that sits
+            const at = (v: View) => {
+                const tag = (v as FlowEdge).tag
+                return tag != null ? ({ x: v.x + tag.x, y: v.y + tag.y }) : ({ x: v.x, y: v.y })
+                }
+            // views within a band of each other read as one row, left to right
+            const row = (v: View) => Math.round(at(v).y / 48)
+            return this.tabDefault().slice().sort((p, q) => (row(p) - row(q)) || (at(p).x - at(q).x))
+            }
+        ]
+    ]
+
+
+// ── A node ──────────────────────────────────────────────────────────────────
+//
+// A node's place is its own `x` and `y`, in canvas units: the use site sets
+// them as numbers, and a drag assigns them. (A `{ }` on either would refuse the
+// drag; give a node that must not move `draggable = false` instead.) Its
+// content is whatever the use site writes inside it, stacked by the node's own
+// layout. `chrome = false` makes it a bare box, for a heading or a button that
+// should sit on the canvas without a card around it.
+
+class FlowNode [ width = 240, cornerRadius = 12, padding = 16,
+    nodeId: string = "",
+    draggable: boolean = true,
+    chrome: boolean = true,
+    snap: number = 8,                   // the grid a drop rounds to; 0 for none
+    magnetAt: number = 0.5,             // where along a side the `-magnet` port sits, 0–1
+    fill = { chrome ? provided("theme").surface : null },
+    stroke = { chrome ? Stroke(1, provided("theme").line) : null },
+    layout: SimpleLayout [ axis = y, spacing = 6 ],
+
+    // A point on the border, in canvas coordinates. See the header for names.
+
+    port(name: string) -> Pt {
+        const p = name.split("-")
+        const side = p[0]
+        const at = p.length > 1 ? p[1] : ""
+        const f = at == "top" || at == "left" ? 0.25 : at == "bottom" || at == "right" ? 0.75 : at == "magnet" ? magnetAt : 0.5
+        if (side == "top") return ({ x: x + width * f, y: y })
+        if (side == "bottom") return ({ x: x + width * f, y: y + height })
+        if (side == "left") return ({ x: x, y: y + height * f })
+        return ({ x: x + width, y: y + height * f })
+        },
+
+    // The outward direction of a side, for an edge's curve to leave along.
+
+    portDir(name: string) -> Pt {
+        const side = name.split("-")[0]
+        if (side == "top") return ({ x: 0, y: -1 })
+        if (side == "bottom") return ({ x: 0, y: 1 })
+        if (side == "left") return ({ x: -1, y: 0 })
+        return ({ x: 1, y: 0 })
+        },
+
+    // The drag: where the node stood at the press, plus the pointer's travel,
+    // which arrives in the surface's own units however the canvas is zoomed.
+
+    _x0: number = 0,
+    _y0: number = 0,
+    onDragStart(e: PointerEvent) { _x0 = x; _y0 = y },
+    onDrag(e: PointerEvent) {
+        if (!draggable) return
+        x = _x0 + e.deltaX
+        y = _y0 + e.deltaY
+        },
+    onDragEnd(e: DragEndEvent) {
+        if (!draggable) return
+        if (e.canceled) { x = _x0; y = _y0; return }
+        if (snap > 0) { x = Math.round(x / snap) * snap; y = Math.round(y / snap) * snap }
+        }
+    ]
+
+
+// ── An edge ─────────────────────────────────────────────────────────────────
+//
+// An edge's geometry derives from its two nodes: move either and the curve,
+// the arrowhead, the label and the pulse follow, because each is a constraint
+// on the nodes' `x`, `y`, `width` and `height`. The edge sizes itself to the
+// curve's hull plus a margin, so it draws in its own small box and takes no
+// presses of its own — a click on the curve's empty box reaches whatever is
+// beneath. Only the label is pressable: a `Control`, so the keyboard reaches
+// it too, and the use site says what a press means by writing `pressLabel()`.
+
+class FlowEdge [
+    from: FlowNode? = null,
+    to: FlowNode? = null,
+    fromPort: string = "right",
+    toPort: string = "left",
+    label: string = "",
+    labelAt: number = 50,               // where along the curve the label sits, 0–100
+    noArrow: boolean = false,
+    pulse: number = -1,                 // 0–1 draws a dot that far along; anything else, none
+    thickness: number = 1.5,
+    tint: Color = { provided("theme").textMuted },
+    pulseTint: Color = { provided("theme").accent },
+    margin: number = 14,                // room past the hull for the stroke, arrowhead and dot
+
+    pressLabel() { },
+
+    // The pulse's motion. `pulse` is the edge's own: an Animator inside the
+    // edge drives it 0→1 over `ms`, and a round trip runs a second leg back
+    // with `reverse` set, so the arrowhead swaps ends for the return. A step
+    // machine calls these by the edge's `edgeId` (or its label).
+
+    edgeId: string = "",
+    reverse: boolean = false,
+    _legs: number = 0,                  // return legs still to run after this one
+    mover: Animator [ attribute = pulse, from = 0, to = 1, duration = 1800, easing = quadBoth,
+        onStop() { classroot.legDone() }
+        ],
+    runPulse(ms: number) { _legs = 0; reverse = false; startLeg(0, 1, ms) },
+    runRoundTrip(ms: number) { _legs = 1; reverse = false; startLeg(0, 1, ms) },
+    clearPulse() { _legs = 0; mover.stop(); reverse = false; pulse = -1 },
+    startLeg(f: number, t: number, ms: number) {
+        pulse = f
+        mover.from = f; mover.to = t; mover.duration = ms
+        mover.start()
+        },
+    legDone() {
+        if (!mover.arrived) { pulse = -1; return }       // stopped mid-flight
+        if (_legs > 0) { _legs = _legs - 1; reverse = true; startLeg(1, 0, mover.duration); return }
+        reverse = false
+        pulse = -1
+        },
+
+    // The curve's four points, in canvas coordinates. The control points leave
+    // each port perpendicular to its side, a distance that grows with the
+    // span so a long edge bows gently and a short one still curves.
+
+    a: Pt = { from?.port(fromPort) ?? ({ x: 0, y: 0 }) },
+    b: Pt = { to?.port(toPort) ?? ({ x: 0, y: 0 }) },
+    reach: number = { Math.max(40, Math.hypot(b.x - a.x, b.y - a.y) * 0.35) },
+    c1: Pt = { classroot.lead(a, from?.portDir(fromPort) ?? ({ x: 1, y: 0 }), reach) },
+    c2: Pt = { classroot.lead(b, to?.portDir(toPort) ?? ({ x: -1, y: 0 }), reach) },
+    lead(p: Pt, dir: Pt, k: number) -> Pt { return ({ x: p.x + dir.x * k, y: p.y + dir.y * k }) },
+
+    // The box: the hull of the four points, plus the margin. Set with `{ }`,
+    // so nothing can drag an edge out of place.
+
+    x = { Math.min(a.x, b.x, c1.x, c2.x) - margin },
+    y = { Math.min(a.y, b.y, c1.y, c2.y) - margin },
+    width = { Math.max(a.x, b.x, c1.x, c2.x) - Math.min(a.x, b.x, c1.x, c2.x) + 2 * margin },
+    height = { Math.max(a.y, b.y, c1.y, c2.y) - Math.min(a.y, b.y, c1.y, c2.y) + 2 * margin },
+
+    // A point along the curve, in the edge's own coordinates.
+
+    at(t: number) -> Pt {
+        const u = 1 - t
+        const px = u * u * u * a.x + 3 * u * u * t * c1.x + 3 * u * t * t * c2.x + t * t * t * b.x
+        const py = u * u * u * a.y + 3 * u * u * t * c1.y + 3 * u * t * t * c2.y + t * t * t * b.y
+        return ({ x: px - x, y: py - y })
+        },
+
+    draw(d: DrawContext) {
+        const p0 = at(0), p3 = at(1)
+        d.strokeStyle = tint
+        d.fillStyle = tint
+        d.lineWidth = thickness
+        d.lineCap = "round"
+        d.lineJoin = "round"
+        d.beginPath()
+        d.moveTo(p0.x, p0.y)
+        d.bezierCurveTo(c1.x - x, c1.y - y, c2.x - x, c2.y - y, p3.x, p3.y)
+        d.stroke()
+        if (!noArrow) {
+            // the arrowhead points along the curve's tangent at its end: from
+            // c2 to b, or, on a round trip's return leg, from c1 back to a
+            const tip = reverse ? p0 : p3
+            const dx = reverse ? a.x - c1.x : b.x - c2.x
+            const dy = reverse ? a.y - c1.y : b.y - c2.y
+            const len = Math.max(1, Math.hypot(dx, dy))
+            const ux = dx / len, uy = dy / len
+            const size = 10
+            d.beginPath()
+            d.moveTo(tip.x, tip.y)
+            d.lineTo(tip.x - ux * size - uy * size * 0.5, tip.y - uy * size + ux * size * 0.5)
+            d.lineTo(tip.x - ux * size + uy * size * 0.5, tip.y - uy * size - ux * size * 0.5)
+            d.closePath()
+            d.fill()
+            }
+        if (pulse >= 0 && pulse <= 1) {
+            const q = at(pulse)
+            d.fillStyle = pulseTint
+            d.globalAlpha = 0.25
+            d.beginPath(); d.arc(q.x, q.y, 11, 0, Math.PI * 2); d.fill()
+            d.globalAlpha = 1
+            d.beginPath(); d.arc(q.x, q.y, 6, 0, Math.PI * 2); d.fill()
+            }
+        },
+
+    // The label: a pill on the curve, centered on its point. Drawn text is
+    // pixels a screen reader never hears, so the label is a Text in a Control.
+
+    tag: Control [ visible = { classroot.label != "" }, height = 28, cornerRadius = 14, padding = [0, 10, 0, 10],
+        pt: Pt = { classroot.at(classroot.labelAt / 100) },
+        x = { pt.x - width / 2 },
+        y = { pt.y - height / 2 },
+        fill = { hovered || pressed ? provided("theme").controlHovered : provided("theme").surface },
+        stroke = { Stroke(1, provided("theme").line) },
+        accessibilityLabel = { classroot.label },
+        press() { classroot.pressLabel() },
+        TextLabel [ x = center, y = center, fontSize = 14, wrap = false,
+            textColor = { provided("theme").textMuted }, text = { classroot.label } ]
+        ]
+    ]
+
+/*
+# Flow toolkit — the step machine
+
+An explainer walks a person through a process one step at a time: a numbered
+phase with a message, a button that runs it, edges that pulse while it runs,
+and nodes whose contents change as the phases pass. This file is that
+machinery, on top of the canvas in `flow.declare`.
+
+- **`Step`** and **`Effect`** are the data an explainer is written as: an
+  array of steps, each with the effects it runs on the canvas. The XMLUI
+  explainers (myterms, cc-architecture) declared steps this same way, in a
+  script array; here the array is typed, and the compiler checks it.
+- **`StepMachine`** interprets them. It is a class with no view, and its state
+  — `stepIndex`, `running`, and `phase`, `title`, `message`, `actionLabel`
+  derived from them — is ordinary reactive state in the same tree as the
+  nodes, so a node gating its body on `app.flow.phase` is one constraint.
+  (This is the thing the XMLUI version could not be: its attempt to make the
+  step machine a component failed at the React boundary, and state had to
+  stay in globals.)
+- **`PhaseHeader`** shows the step and its button, on the canvas.
+- **`ExplainerNode`** is the node idiom every explainer's nodes share: a
+  title, an ⓘ that opens a dialog of detail, and a body the use site fills.
+
+Effects name an edge by its `edgeId` (or its label): `pulse` runs its dot
+along once, `pulseRoundTrip` there and back, `clearPulse` stops it; `show` and
+`hide` set a declared edge's `visible`, which is how a transient edge is done
+here — declared once, shown while its step needs it — where the XMLUI version
+added and removed edges imperatively.
+*/
+
+
+// ── The data ────────────────────────────────────────────────────────────────
+
+schema Effect [ type: "pulse" | "pulseRoundTrip" | "clearPulse" | "show" | "hide", edge?: string, durationMs?: number ]
+
+schema Step [ id: string, title: string, message: string,
+    actionLabel?: string,               // the button; none, or "", means the step has no button
+    actionEnabled?: boolean,
+    phase: number,                      // what the nodes read while this step waits
+    runningPhase?: number,              // what they read while it runs; the same, if absent
+    completeAfterMs?: number,           // the run's length; the machine's pulseDuration, if absent
+    run[]?: Effect,                     // what the run does to the canvas
+    cleanup[]?: Effect,                 // what completing it undoes (a transient edge hidden)
+    next?: string,                      // the step after this one, by id; the following one, if absent
+    restartOnAction?: boolean ]         // the button starts over instead of running
+
+
+// ── The machine ─────────────────────────────────────────────────────────────
+//
+// What the data cannot say, the use site says in methods it overrides: which
+// step follows a branch (`nextAfter`), what a step's arrival or completion
+// changes in the program's own state (`entered`, `completed`), what a
+// restart resets (`restarted`), and how a step is numbered (`titleOf`). A node
+// can also drive a step itself — a choice made inside a node is `jump(id)`
+// and then `advance()`.
+
+class StepMachine extends Node [
+    steps: Step[] = [],
+    canvas: FlowCanvas? = null,
+    pulseDuration: number = 1800,
+    resets: Effect[] = [],              // run when the machine starts over
+    restartAt: number = 0,              // the step a restart returns to
+
+    // where the machine is: two facts, and everything the screen shows derived from them
+
+    stepIndex: number = 0,
+    running: boolean = false,
+
+    step: Step? = { steps[stepIndex] ?? null },
+    stepId: string = { step?.id ?? "" },
+    title: string = { step == null ? "" : titleOf(step) },
+    message: string = { step?.message ?? "" },
+    actionLabel: string = { step?.actionLabel ?? "" },
+    actionEnabled: boolean = { !running && (step?.actionEnabled ?? true) && actionLabel != "" },
+    phase: number = { running ? (step?.runningPhase ?? step?.phase ?? 0) : (step?.phase ?? 0) },
+
+    // the hooks a use site overrides
+
+    titleOf(s: Step) -> string { return s.title },
+    nextAfter(s: Step) -> string? { return null },
+    entered(s: Step) { },
+    completed(s: Step) { },
+    restarted() { },
+
+    trackChanges = ["stepIndex"],
+    onChange() { const s = step; if (s != null) entered(s) },
+
+    // The button's action: run this step's effects, and complete it after its
+    // time; or start over.
+
+    advance() {
+        const s = step
+        if (s == null || running) return
+        if (s.restartOnAction) { restart(); return }
+        running = true
+        for (const fx of s.run ?? []) apply(fx)
+        afterDelay(s.completeAfterMs ?? pulseDuration, () => complete())
+        },
+    complete() {
+        running = false
+        const s = step
+        if (s == null) return
+        for (const fx of s.cleanup ?? []) apply(fx)
+        completed(s)
+        const to = nextAfter(s) ?? s.next ?? null
+        const i = to != null ? steps.findIndex((t) => t.id == to) : stepIndex + 1
+        stepIndex = Math.min(Math.max(0, i), steps.length - 1)
+        },
+    jump(id: string) {
+        const i = steps.findIndex((t) => t.id == id)
+        if (i >= 0) { running = false; stepIndex = i }
+        },
+    restart() {
+        clearPulses()
+        for (const fx of resets) apply(fx)
+        running = false
+        restarted()
+        const same = stepIndex == restartAt
+        stepIndex = restartAt
+        if (same) { const s = step; if (s != null) entered(s) }     // no change, so onChange won't
+        },
+
+    // Effects reach the canvas's edges. The machine finds an edge by walking
+    // the surface's children once, in a method; nothing reactive hangs on it.
+
+    apply(fx: Effect) {
+        if (fx.type == "clearPulse") { clearPulses(); return }
+        const e = fx.edge != null ? edge(fx.edge) : null
+        if (e == null) return
+        const ms = fx.durationMs ?? pulseDuration
+        if (fx.type == "pulse") e.runPulse(ms)
+        else if (fx.type == "pulseRoundTrip") e.runRoundTrip(ms)
+        else if (fx.type == "show") e.visible = true
+        else if (fx.type == "hide") e.visible = false
+        },
+    edges() -> FlowEdge[] {
+        const kids = (canvas?.surface.childViews ?? []) as View[]
+        return kids.filter((c) => (c as FlowEdge).runPulse != null).map((c) => c as FlowEdge)
+        },
+    edge(name: string) -> FlowEdge? {
+        return edges().find((e) => e.edgeId == name || e.label == name) ?? null
+        },
+    clearPulses() { for (const e of edges()) e.clearPulse() }
+    ]
+
+
+// ── The header ──────────────────────────────────────────────────────────────
+//
+// The step's number and message, and its button, as one chromeless node on
+// the canvas so they pan and zoom with the diagram. `flow` is the machine it
+// shows; the button calls the machine, and everything else reads it.
+
+class PhaseHeader extends FlowNode [ chrome = false, draggable = false, padding = 0,
+    flow: StepMachine? = null,
+    width = { contentWidth },
+    layout: SimpleLayout [ axis = x, spacing = 14, align = center ],
+    Text [ fontSize = 28, fontWeight = bold, wrap = false, text = { classroot.flow?.title ?? "" } ],
+    Text [ fontSize = 20, wrap = false, text = { classroot.flow?.message ?? "" } ],
+    go: Button [ primary = true, visible = { (classroot.flow?.actionLabel ?? "") != "" },
+        label = { classroot.flow?.actionLabel ?? "" },
+        disabled = { !(classroot.flow?.actionEnabled ?? false) },
+        onClick() { classroot.flow?.advance() }
+        ]
+    ]
+
+
+// ── A node of an explainer ──────────────────────────────────────────────────
+//
+// A title row with an ⓘ, then a body the use site fills (`defaultPlacement`).
+// The ⓘ opens `detail` in a dialog; it is there only when there is detail.
+// What a node shows in each phase is the use site's: its body's children
+// read `app.flow.phase` (or whichever machine the program names).
+
+class ExplainerNode extends FlowNode [ defaultPlacement = body,
+    title: string = "",
+    detail: string = "",
+    head: View [ width = 100%,
+        layout: SimpleLayout [ axis = x, spacing = 6, align = center ],
+        Text [ flexes = true, fontWeight = semibold, fontSize = 18, wrap = false, text = { classroot.title } ],
+        about: Control [ visible = { classroot.detail != "" }, width = 28, height = 28, cornerRadius = 14,
+            accessibilityLabel = { "About " + classroot.title },
+            fill = { hovered || pressed ? provided("theme").controlHovered : null },
+            press() { classroot.info.notice(classroot.title, classroot.detail) },
+            TextLabel [ x = center, y = center, fontSize = 17, textColor = { provided("theme").accent }, text = "ⓘ" ]
+            ]
+        ],
+    body: View [ width = 100%,
+        layout: SimpleLayout [ axis = y, spacing = 6 ]
+        ],
+    info: Dialog [ ]
+    ]
+
+// ---- Cognitive Tours viewer ------------------------------------------------
+
+
+schema Waypoint [ id: string, label: string, type: string, position: Pt, description?: string,
+    opensDiagramId?: string, key?: string ]
+schema Link [ id: string, source: string, target: string, label?: string,
+    sourceHandle: string, targetHandle: string, startMarker?: string, endMarker?: string, lineStyle?: string ]
+schema Diagram [ id: string, name: string ]
+schema Appearance [ waypointId: string, position: Pt ]
+schema TourStop [ waypointId: string ]
+schema Tour [ id: string, name: string, stops[]: TourStop ]
+schema DiagramFile [ diagram: Diagram, waypoints[]: Waypoint, appearances[]: Appearance, edges[]: Link, tours[]?: Tour ]
+schema Shown [ waypoints[]: Waypoint, edges[]: Link ]
+
+// A crumb in the trail: a diagram's name, a link to it but for the last.
+
+class Crumb [ layout: SimpleLayout [ axis = x, spacing = 6, align = center ],
+    here: boolean = { :id == app.diagramId },
+    Text [ visible = { classroot.rowIndex > 0 }, text = "›" ],
+    Text [ text = :name, fontWeight = { classroot.here ? "bold" : "normal" },
+        link = { classroot.here ? "" : "#" + :id } ]
+    ]
+
+class WaypointBox extends FlowNode [ width = 196, padding = 12, snap = 0,
+    nodeId = :id,
+    kind: string = { :type },
+    fill = { Color.from(({ Product: "#f5d0fe", Feature: "#dcfce7", Goal: "#ddd6fe", ADR: "#fef9c3" })[kind] ?? "#e2e8f0") },
+    textColor = #201c27,
+    onInit() { x = :position.x; y = :position.y },
+    current: boolean = { app.touring && app.tour.stepId == :id },
+    stopNumber: number = { app.touring ? app.tour.steps.findIndex((s) => s.id == :id) + 1 : 0 },
+    stroke = { current ? Stroke(3, "#3156aa") : stopNumber > 0 ? Stroke(2, "#f59e0b") : Stroke(1, provided("theme").line) },
+    onClick() {
+        if (app.touring && app.tour.steps.some((s) => s.id == :id)) app.tour.jump(:id)
+        else { app.touring = false; app.cardRecord = :@ }
+        },
+    onDragEnd(e: DragEndEvent) {
+        super.onDragEnd(e)
+        if (!e.canceled && (x != _x0 || y != _y0)) app.moved(:id, x, y)
+        },
+    onDoubleClick(e: PointerEvent) { const to = :opensDiagramId; if (to) app.location = to },
+    draw(d: DrawContext) {
+        const link = app.selected
+        if (!link || (link.from != this && link.to != this)) return
+        d.fillStyle = "#3156aa"
+        for (const name of app.ports) {
+            const p = port(name)
+            d.beginPath(); d.arc(p.x - x, p.y - y, 4, 0, 2 * Math.PI); d.fill()
+            }
+        },
+    Text [ width = 100%, fontSize = 12, fontWeight = bold, text = { classroot.kind } ],
+    Text [ width = 100%, fontSize = 15, text = :label ],
+    Text [ visible = { !!:opensDiagramId }, fontSize = 12, textColor = #3156aa, text = "Double-click to open ›" ],
+    badge: View [ ignoreLayout = true, visible = { classroot.stopNumber > 0 }, x = { classroot.width - 14 }, y = -10,
+        width = 24, height = 24, cornerRadius = 12, fill = { classroot.current ? 0x3156aa : 0xf59e0b },
+        accessibilityRole = image, accessibilityLabel = { "Stop " + classroot.stopNumber },
+        TextLabel [ x = center, y = center, fontSize = 12, fontWeight = bold, textColor = white, text = { "" + classroot.stopNumber } ]
+        ]
+    ]
+
+class LinkHandle [ width = 16, height = 16, cornerRadius = 8,
+    edge: MapLink? = null, sourceEnd: boolean = false,
+    box: FlowNode? = { sourceEnd ? edge?.from ?? null : edge?.to ?? null },
+    portName: string = { (sourceEnd ? edge?.fromPort : edge?.toPort) ?? "" },
+    attachment: Pt = { box?.port(portName) ?? ({ x: 0, y: 0 }) },
+    dx: number = 0, dy: number = 0,
+    x = { attachment.x + dx - parent.x - width / 2 },
+    y = { attachment.y + dy - parent.y - height / 2 },
+    visible = { edge != null && app.selected == edge },
+    fill = white, stroke = Stroke(3, "#3156aa"),
+    onDrag(e: PointerEvent) { dx = e.deltaX; dy = e.deltaY },
+    onDragEnd(e: DragEndEvent) {
+        if (!e.canceled && box && edge) {
+            let nearest = "", distance = 14 / app.canvas.zoom
+            for (const name of app.ports) {
+                const p = box.port(name)
+                const gap = Math.hypot(attachment.x + dx - p.x, attachment.y + dy - p.y)
+                if (gap <= distance) { nearest = name; distance = gap }
+                }
+            if (nearest && sourceEnd) edge.sourceChoice = nearest
+            if (nearest && !sourceEnd) edge.targetChoice = nearest
+            }
+        dx = 0; dy = 0
+        }
+    ]
+
+class MapLink extends FlowEdge [
+    sourceChoice: string = "", targetChoice: string = "",
+    fromPort = { sourceChoice || :sourceHandle },
+    toPort = { targetChoice || :targetHandle },
+    pressLabel() {
+        app.selected = app.selected == this ? null : this
+        if (app.selected) this.raise()
+        },
+    startGrip: LinkHandle [ edge = { classroot }, sourceEnd = true ],
+    endGrip: LinkHandle [ edge = { classroot } ],
+    visible = { from != null && to != null },
+    startMark: string = { :startMarker ?? "none" },
+    endMark: string = { :endMarker ?? "none" },
+    line: string = { :lineStyle ?? "solid" },
+    mark(d: DrawContext, kind: string, tip: Pt, direction: Pt) {
+        if (kind == "none") return
+        const angle = Math.atan2(direction.y, direction.x)
+        d.save(); d.translate(tip.x, tip.y); d.rotate(angle)
+        d.beginPath()
+        if (kind == "circle") { d.arc(4, 0, 4, 0, 2 * Math.PI); d.fill() }
+        if (kind == "arrow") { d.moveTo(0, 0); d.lineTo(10, -4); d.lineTo(10, 4); d.closePath(); d.fill() }
+        if (kind == "diamond") { d.moveTo(0, 0); d.lineTo(5, -4); d.lineTo(10, 0); d.lineTo(5, 4); d.closePath(); d.fill() }
+        if (kind == "socket") { d.arc(5, 0, 5, Math.PI / 2, 3 * Math.PI / 2); d.stroke() }
+        if (kind == "bar") { d.moveTo(0, -5); d.lineTo(0, 5); d.stroke() }
+        d.restore()
+        },
+    draw(d: DrawContext) {
+        if (!from || !to) return
+        const start = at(0), end = at(1)
+        d.strokeStyle = tint; d.fillStyle = tint; d.lineWidth = thickness
+        d.setLineDash(line == "dashed" ? [6, 4] : line == "dotted" ? [2, 3] : [])
+        d.beginPath(); d.moveTo(start.x, start.y)
+        d.bezierCurveTo(c1.x - x, c1.y - y, c2.x - x, c2.y - y, end.x, end.y); d.stroke()
+        d.setLineDash([])
+        mark(d, startMark, start, from.portDir(fromPort))
+        mark(d, endMark, end, to.portDir(toPort))
+        }
+    ]
+
+App [ appName = "Cognitive Tours · Overview", theme = SanFrancisco,
+    selected: MapLink? = null,
+    cardRecord: Waypoint? = null,
+    sideDock: boolean = { width >= 720 },
+    closeCard() { cardRecord = null; touring = false },
+    cardShown: Waypoint? = { app.touring ? app.stopRecord : app.cardRecord },
+    // The card takes the corner that covers the least of the diagram: boxes and link labels.
+    // It chooses when it opens, when the diagram changes or is refitted, and when the window
+    // resizes; otherwise it stays where it is, and the diagram never moves to make room.
+
+    cardCorner: number = 0,             // 0 bottom right, 1 bottom left, 2 top right, 3 top left
+    placeCard() {
+        if (!cardShown) return
+        card.raise()
+        const z = canvas.zoom, gap = 12
+        const boxes = canvas.surface.childViews.filter((v) => v.visible).map((v) => {
+            const tag = (v as FlowEdge).tag
+            const x = canvas.x + canvas.panX + v.x * z, y = canvas.y + canvas.panY + v.y * z
+            return ({ l: x + Math.min(0, tag?.x ?? 0) * z, t: y + Math.min(0, tag?.y ?? 0) * z,
+                r: x + Math.max(v.width, (tag?.x ?? 0) + (tag?.width ?? 0)) * z,
+                b: y + Math.max(v.height, (tag?.y ?? 0) + (tag?.height ?? 0)) * z })
+            })
+        let least = Infinity
+        for (const corner of [0, 1, 2, 3]) {
+            const l = corner % 2 == 0 ? width - card.width - 2 * gap : 0, t = corner < 2 ? height - card.height - 2 * gap : canvas.y
+            const r = l + card.width + 2 * gap, b = t + card.height + 2 * gap
+            const cover = boxes.reduce((n, x) => n + Math.max(0, Math.min(r, x.r) - Math.max(l, x.l)) * Math.max(0, Math.min(b, x.b) - Math.max(t, x.t)), 0)
+            if (cover < least) { least = cover; cardCorner = corner }
+            }
+        },
+    keyBindings = { [...(cardShown ? [({ key: "Escape", command: "closeCard" })] : []),
+        ...(touring ? [({ key: "ArrowRight", command: "nextStop" }), ({ key: "ArrowLeft", command: "prevStop" })] : [])] },
+    card: Card [ visible = { app.cardShown != null }, padding = 12,
+        x = { app.cardCorner % 2 == 0 ? app.width - this.width - 12 : 12 },
+        y = { app.cardCorner < 2 ? app.height - this.height - 12 : app.canvas.y + 12 },
+        width = { app.sideDock ? Math.min(380, app.width * 0.34) : app.width - 24 },
+        trackChanges = ["visible"],
+        onChange() { afterSettle(() => app.placeCard()) },
+        header: View [ width = 100%, layout: SimpleLayout [ axis = x, align = center, spacing = 8 ],
+            Text [ flexes = true, fontWeight = semibold, text = { app.cardShown?.type ?? "" } ],
+            Button [ label = { app.touring ? "End tour" : "Close" }, onClick() { app.closeCard() } ]
+            ],
+        stepper: View [ visible = { app.touring }, width = 100%, layout: SimpleLayout [ axis = x, align = center, spacing = 8 ],
+            Button [ label = "‹ Back", disabled = { app.tour.stepIndex == 0 }, onClick() { app.prevStop() } ],
+            Text [ flexes = true, textAlign = center, text = { app.tour.title } ],
+            Button [ label = "Next ›", primary = true, disabled = { !app.tour.actionEnabled }, onClick() { app.nextStop() } ]
+            ],
+        body: View [ width = 100%, scrolls = y,
+            height = { Math.min(content.height, app.height * (app.sideDock ? 0.65 : 0.26)) },
+            content: View [ width = 100%, layout: SimpleLayout [ axis = y, spacing = 8 ],
+                Text [ width = 100%, fontWeight = bold, fontSize = 18, text = { app.cardShown?.label ?? "" } ],
+                Markdown [ width = 100%, text = { app.cardShown?.description || "No description yet." } ]
+                ]
+            ]
+        ],
+    ports: string[] = ["top-left", "top", "top-right", "right-top", "right", "right-bottom",
+        "bottom-right", "bottom", "bottom-left", "left-bottom", "left", "left-top"],
+    tabOrder() { return [fit, top, canvas, card] },
+    fill = { provided("theme").background },
+
+    // Which diagram is shown is the URL's: a door or a crumb writes it, Back undoes it.
+
+    location = "d-map",
+    diagramId: string = { app.location || "d-map" },
+    trackChanges = ["diagramId", "ready"],
+    onChange() { cardRecord = null; selected = null; afterSettle(() => { app.canvas.fitToContent(32); app.placeCard() }) },
+
+    // Every diagram a door reaches, loaded one file at a time into one dataset.
+
+    atlas: Dataset [ schema = [ files[]: DiagramFile ] ] { { "files": [] } },
+    files: DiagramFile[] = { app.atlas.value?.files ?? [] },
+    fileOf(id: string) -> DiagramFile? { return app.files.find((f) => f.diagram.id == id) ?? null },
+    wanted: string = { [app.diagramId, ...app.files.flatMap((f) => f.waypoints.map((w) => w.opensDiagramId ?? ""))]
+        .find((id) => id != "" && app.fileOf(id) == null) ?? "" },
+    ready: boolean = { app.wanted == "" },
+    // Where the map's files are, relative to this page: read in place, not copied.
+    base: string = "../maps/studio/",
+    loader: DataSource [ url = { app.wanted == "" ? "" : app.base + app.wanted + ".json" }, autoFetch = true, schema = DiagramFile,
+        onLoad() { app.atlas.set("/files/-", structuredClone(this.value)) }
+        ],
+
+    // A finished drag is one write: the diagram, the waypoint and where it now stands. The
+    // atlas takes it at once, so the move outlasts a trip to another diagram; the local
+    // server takes the request. A waypoint that only appears here moves its appearance.
+
+    save: DataSource [ url = "api/move", method = "POST" ],
+    moved(id: string, x: number, y: number) {
+        const i = files.findIndex((f) => f.diagram.id == diagramId)
+        const w = i < 0 ? -1 : files[i].waypoints.findIndex((v) => v.id == id)
+        const a = i < 0 ? -1 : files[i].appearances.findIndex((v) => v.waypointId == id)
+        if (w >= 0) atlas.set(["files", i, "waypoints", w, "position"], { x: x, y: y })
+        else if (a >= 0) atlas.set(["files", i, "appearances", a, "position"], { x: x, y: y })
+        save.body = { diagramId: diagramId, waypointId: id, x: x, y: y }
+        save.fetch()
+        },
+
+    // The diagram on screen: its own waypoints, and those it shows from other files at its own positions.
+
+    shown: Dataset [ schema = Shown, contents = { app.diagram(app.diagramId) } ],
+    diagram(id: string) -> Shown {
+        const f = app.fileOf(id)
+        if (!app.ready || f == null) return ({ waypoints: [], edges: [] })
+        const all = app.files.flatMap((g) => g.waypoints)
+        const own = f.waypoints.map((w) => ({ ...w, key: id + "/" + w.id }))
+        const seen = f.appearances.flatMap((a) => all.filter((w) => w.id == a.waypointId).map((w) => ({ ...w, position: a.position, key: id + "/" + w.id })))
+        return ({ waypoints: [...own, ...seen], edges: f.edges })
+        },
+
+    // The trail: up through the diagrams whose doors lead here.
+
+    trail: Dataset [ schema = [ rows[]: Diagram ], contents = { { rows: app.trailTo(app.diagramId) } } ],
+    parentOf(id: string) -> string { return app.files.find((f) => f.waypoints.some((w) => w.opensDiagramId == id))?.diagram.id ?? "" },
+    trailTo(id: string) -> Diagram[] {
+        const rows: Diagram[] = []
+        for (let at = id; at != "" && rows.length < 12; at = app.parentOf(at)) {
+            const f = app.fileOf(at)
+            if (f == null) break
+            rows.unshift(f.diagram)
+            }
+        return rows
+        },
+
+    // The tour: the toolkit's step machine over the stops. A stop on the diagram shown,
+    // its own or appearing, is shown there; any other takes the viewer to its home diagram.
+
+    touring: boolean = false,
+    tourRecord: Tour? = { app.files.flatMap((f) => f.tours ?? [])[0] ?? null },
+    tour: StepMachine [ steps = { app.stepsOf(app.tourRecord) },
+        titleOf(s: Step) -> string { return "Stop " + (steps.indexOf(s) + 1) + " of " + steps.length },
+        entered(s: Step) { if (app.touring) app.showStop(s.id) }
+        ],
+    stepsOf(t: Tour?) -> Step[] {
+        const stops = t?.stops ?? []
+        return stops.map((s, i) => ({ id: s.waypointId, title: "", message: "", phase: i, completeAfterMs: 0,
+            actionLabel: i < stops.length - 1 ? "Next" : "" }))
+        },
+    stopRecord: Waypoint? = { (app.shown.value?.waypoints ?? []).find((w) => w.id == app.tour.stepId) ?? null },
+    startTour() { touring = true; cardRecord = null; tour.restart() },
+    nextStop() { tour.advance() },
+    prevStop() { const s = tour.steps[tour.stepIndex - 1]; if (s) tour.jump(s.id) },
+    showStop(id: string) {
+        const here = (shown.value?.waypoints ?? []).some((w) => w.id == id)
+        const home = files.find((f) => f.waypoints.some((w) => w.id == id))?.diagram.id ?? ""
+        if (!here && home != "") location = home
+        },
+
+    canvas: FlowCanvas [ datapath = { app.shown.value },
+        y = { app.fit.y + app.fit.height + 8 }, width = 100%, height = { app.height - this.y },
+        trackChanges = ["width", "height"],
+        onChange() { afterSettle(() => app.placeCard()) },
+        onClick() { app.closeCard() },
+        nodeById(id: string) -> FlowNode? {
+            return (surface.childViews as FlowNode[]).find(n => n.nodeId == id) ?? null
+            },
+        WaypointBox [ datapath = :waypoints[], identityKey = :key ],
+        MapLink [ datapath = :edges[], edgeId = :id, label = { :label ?? "" },
+            from = { app.canvas.nodeById(:source) }, to = { app.canvas.nodeById(:target) } ]
+        ],
+    fit: Button [ x = 12, y = 12, label = "Fit diagram", onClick() { app.canvas.fitToContent(32); app.placeCard() } ],
+    top: View [ x = { app.fit.x + app.fit.width + 16 }, y = 12, height = { app.fit.height },
+        layout: SimpleLayout [ axis = x, spacing = 20, align = center ],
+        crumbs: View [ datapath = { app.trail.value }, layout: SimpleLayout [ axis = x, spacing = 6, align = center ],
+            Crumb [ datapath = :rows[] ]
+            ],
+        Button [ visible = { app.tourRecord != null && !app.touring }, label = { "Tour: " + (app.tourRecord?.name ?? "") },
+            onClick() { app.startTour() } ],
+        Text [ fontSize = 14, visible = { app.save.loading || app.save.loaded },
+            textColor = { app.save.failed ? 0xb42318 : 0x067647 },
+            text = { app.save.loading ? "Saving…" : app.save.failed ? "Not saved (" + app.save.failure + ")" : "Saved" } ],
+        Text [ fontSize = 14, textColor = gray,
+            text = { app.selected ? "Drag a ring to a blue port on the same box." : "Select a link label to change its ports." } ]
+        ]
+    ]
