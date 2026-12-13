@@ -1,15 +1,18 @@
-# Publishes the view-only presentation (pages-presentation) to GitHub Pages:
-# the app built with NEXT_PUBLIC_PRESENTATION=true as a static export, reading
-# the data scripts/build-presentation-data.ts generates from maps/ (everything
-# there except local/ is published). Commit maps/<name>/ and push.
-name: Pages presentation
+# Publishes the Declare viewer (declare/) to GitHub Pages as it is: no build, no data step.
+# The page reads a map from its home repo when it opens, through raw.githubusercontent.com:
+#   https://<owner>.github.io/cognitive-tours/?repo=<owner>/<name>&map=<folder>[&branch=<b>]
+# With no ?repo= it reads this repo's studio map. Pushing a map changes what readers see
+# (within raw.githubusercontent.com's few minutes of caching) without running this workflow;
+# it runs only when the viewer itself changes. On Pages the viewer is view-only: there is no
+# server.mjs to answer api/ping, so it offers no editing.
+name: Pages viewer
 
 on:
   workflow_dispatch:
   push:
     branches: [main]
     paths:
-      - 'maps/**'
+      - 'declare/**'
       - '.github/workflows/pages.yml'
 
 permissions:
@@ -26,20 +29,9 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
-        with:
-          node-version: 20
-          cache: npm
-      - run: npm ci
-      - run: npx tsx scripts/build-presentation-data.ts
-      # `next build` directly: the static export (output 'export', base path
-      # /cognitive-tours) is switched on by this variable in next.config.ts.
-      - run: npx next build
-        env:
-          NEXT_PUBLIC_PRESENTATION: 'true'
       - uses: actions/upload-pages-artifact@56afc609e74202658d3ffba0e8f6dda462b719fa # v3.0.1
         with:
-          path: out
+          path: declare
 
   deploy:
     needs: build

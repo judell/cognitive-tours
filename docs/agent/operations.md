@@ -1,6 +1,6 @@
 # Operations
 
-Local development, the settings that still apply, credential rotation and publishing the presentations.
+Local development, the settings that still apply, credential rotation and publishing: the viewer on GitHub Pages.
 
 **Upstream's operations are not ours** (Dec 11). This repo is a separate implementation (see the top of `CLAUDE.md`). Backups of every site, restores, the Turso migration loop, the team sites and `SITE_NAMES`, the `main`/`stable` release, the demo resets and the edit passcode belonged to [margaretstorey/cognitive-tours](https://github.com/margaretstorey/cognitive-tours)'s deployment on Vercel and Turso. This repo deploys nowhere but GitHub Pages, so none of that runs here; the procedures live in upstream's copy of this file. The code behind them (the nightly backup and reset routes, the site backup and restore scripts, Turso and Prisma) was removed on Dec 11 (`remove-prisma`), and the edit passcode with the rest of the full-mode app (`minimal-only`).
 
@@ -35,29 +35,15 @@ The app has one mode since Dec 11 (`minimal-only`): what upstream called the min
 
 - **Rotate any credential immediately if it's ever pasted into chat, docs, commit messages, or committed by mistake**: treat exposure to any external system (including this chat) as equivalent to a real leak. Generate a new one, invalidate the old, update local `.env` and anywhere else it's used.
 
-## Publishing the presentations
+## Publishing: the viewer on GitHub Pages
 
-View-only copies of every map in `maps/` (except `local/`) are published to 
-GitHub Pages at `https://<owner>.github.io/cognitive-tours/<name>/`, with an 
-index at `/cognitive-tours/` (see "View-only presentations on GitHub Pages" 
-and "Pages builds from maps/" in `built-sites-and-chrome.md`). **It is 
-public**: everything in `maps/<name>/`, notes and file paths included, is 
-what the world can read.
+Since Dec 12 (`pages-from-home-repo`) Pages serves the Declare viewer, `declare/`, as it is: there's no build and no data step. The page reads a map from its **home repo** when it opens, through raw.githubusercontent.com (no API call, no token), and is view-only there.
 
-- **One-time:** in the GitHub repo, Settings → Pages → Source: **GitHub 
-  Actions**.
-- **Add or refresh a presentation:** commit `maps/<name>/` and push `main`. 
-  `.github/workflows/pages.yml` runs on any change under `maps/**` (or by 
-  hand: Actions → Pages presentation → **Run workflow**), runs 
-  `npx tsx scripts/build-presentation-data.ts` (writes the gitignored 
-  `public/presentation/<name>/data.json` for each map) and builds with 
-  `NEXT_PUBLIC_PRESENTATION=true npx next build` into `out/`. A new map 
-  folder is a new presentation; delete the folder to take one down. Review 
-  the `maps/` diff before committing: that is what is published.
-- **Try it locally first:** in a scratch copy (not the repo, whose 
-  `.next` the dev server uses), `npm run presentation:data`, then 
-  `NEXT_PUBLIC_PRESENTATION=true npx next build`, then serve a folder 
-  holding `cognitive-tours -> out` (e.g. `python3 -m http.server 3014`) 
-  and open `http://localhost:3014/cognitive-tours/`.
+- **The address names the map:** `https://<owner>.github.io/cognitive-tours/?repo=<owner>/<name>&map=<folder>`, plus an optional `&branch=` (default `main`). `#<diagram id>` picks the diagram. With no `?repo=` it reads this repo's `studio` map.
+- **Publishing a map is a push** of `maps/<folder>/` to its repo's branch. Readers see it within raw.githubusercontent.com's caching, about 5 minutes. **It is public**: the repo is, so everything in `maps/<folder>/`, notes and file paths included, is what the world can read. Review the `maps/` diff before committing.
+- **The workflow** (`.github/workflows/pages.yml`, "Pages viewer") uploads `declare/` and runs only when `declare/**` or the workflow changes, or by hand (Actions → Pages viewer → **Run workflow**). One-time setup: Settings → Pages → Source: **GitHub Actions**.
+- **View-only:** the viewer offers editing only where `server.mjs` answers `GET /declare/api/ping` and the map is its own (no `?repo=`). On Pages, or any plain file server, it shows no edit controls.
+- **Try it locally:** `cd declare && python3 -m http.server 3014`, then open `http://localhost:3014/?repo=judell/cognitive-tours&map=studio`.
+- **The old React presentation** (`*.presentation.tsx`, `npm run presentation:data`, `NEXT_PUBLIC_PRESENTATION`) is no longer published. It stays in the tree until the React decision.
 - The workflow's actions are pinned to commit SHAs; bump them 
   deliberately.

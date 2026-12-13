@@ -40,7 +40,7 @@ Each of these has cost a session before; the procedures are in `docs/agent/opera
 - **Run tests only in a scratch copy on their own port, never in the repo or on 3000:** `PORT=3021 npx playwright test`. The suite starts its own `next dev` (on a fresh copy of `tests/fixtures/map/`), which would collide with the dev server on 3000 and with the repo's `.next`.
 - **Don't commit `.claude/settings.json`, `AGENTS.md`, `.claude/bram-reference/` or a leftover `dev.db`.** They are Bram's local setup and the pre-ADR-010 local database, not this project's work.
 - **Rotate any credential that has been exposed** (chat, docs, a commit message, a commit): treat it as a real leak.
-- **Everything in `maps/` except `local/` is published publicly** (GitHub Pages, on every push to `main` that changes `maps/`; notes and file paths included). Review the `maps/` diff before committing; `public/presentation/` is generated and gitignored.
+- **Everything in `maps/` except `local/` is public** once pushed: GitHub Pages serves the Declare viewer (`declare/`), which reads a map from its repo at view time (`?repo=<owner>/<name>&map=<folder>`; no `?repo=` reads this repo's `studio`), notes and file paths included. Review the `maps/` diff before committing. Pages rebuilds only when `declare/` changes; a map push needs no build.
 
 ---
 
@@ -347,6 +347,7 @@ One line per built feature, by area, in the order of its file; the entry itself,
 - **No database: the app reads and writes the map's JSON files** (Dec 11; ADR 010)
 - **One mode: the minimal map is the app** (Dec 11, `minimal-only`)
 - **Pages builds from maps/** (Dec 11): push `maps/<name>/` and the workflow generates the data; no snapshot step
+- **Pages serves the Declare viewer, reading a map from its home repo** (Dec 12, `pages-from-home-repo`): `?repo=&map=&branch=` through raw.githubusercontent.com, no build; view-only wherever `server.mjs` doesn't answer `api/ping`
 
 ---
 

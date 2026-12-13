@@ -61,6 +61,12 @@ const post = async (route, body) => {
 try {
   const original = texts();
   wellFormed();
+
+  // ── the ping the viewer asks before offering editing.
+  const ping = await fetch(`http://127.0.0.1:${port}/declare/api/ping`);
+  check(() => assert.equal(ping.status, 200), "ping answers");
+  const pong = await ping.json();
+  check(() => assert.deepEqual(pong, { ok: true }), "ping says ok");
   const all = parsed();
   const files = Object.values(all);
   const waypoints = files.flatMap((f) => f.waypoints);

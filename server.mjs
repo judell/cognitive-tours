@@ -10,6 +10,7 @@
 //   POST /declare/api/add-link         { id, source, target, sourceHandle, targetHandle }
 //   POST /declare/api/delete-link      { edgeId }       → { ok, removed }
 //   POST /declare/api/restore          { removed }      (what a delete answered: undo)
+//   GET  /declare/api/ping             → { ok: true }   (the viewer offers editing only where this answers)
 //
 //   node server.mjs [--map maps/studio] [--port 8300]
 //
@@ -330,6 +331,8 @@ http.createServer((req, res) => {
     return;
   }
   if (req.method !== 'GET' && req.method !== 'HEAD') return send(res, 405, '{"ok":false,"error":"method not allowed"}');
+  // The viewer asks this once: an answer means its edits can be saved here.
+  if (url.pathname === '/declare/api/ping') return send(res, 200, JSON.stringify({ ok: true }));
   let p;
   try { p = decodeURIComponent(url.pathname); } catch { return send(res, 400, 'bad path', TYPES['.txt']); }
   let file = path.join(root, p);

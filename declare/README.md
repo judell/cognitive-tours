@@ -10,6 +10,14 @@ Bram runs it as this project's app (`.bram.json`'s `server` block): it starts wi
 
 then open <http://127.0.0.1:8300/declare/>. The map is read in place from `../maps/studio/` (the `base` attribute on the App in `app.declare`), so serve the repo root, not `declare/`. Edits land in the real `maps/studio/` and are journalled in its git-ignored `.journal.jsonl`; the `commit-map` skill turns them into commits. Any plain file server (`python3 -m http.server 8300`) shows the map without saving.
 
+## On GitHub Pages
+
+Pages publishes this folder as it is (`.github/workflows/pages.yml`, only when `declare/` changes). There, and on any server that doesn't answer `GET api/ping`, the viewer is view-only: the card shows the words with nothing to edit them, nothing drags, and double-click adds nothing. A map is read from its home repo through raw.githubusercontent.com when the page opens:
+
+    https://judell.github.io/cognitive-tours/?repo=<owner>/<name>&map=<folder>[&branch=<b>]#<diagram id>
+
+`branch` defaults to `main`. With no `?repo=`, Pages shows this repo's `studio` map. A push to the map's repo shows within raw.githubusercontent.com's caching (a few minutes), with no build. A repo or map that isn't there shows a "Couldn't read map…" line instead of a blank page. Pages also serves `tests/`, which is harmless.
+
 ## What it does
 
 Shows the Overview diagram; double-click a door to open its diagram (Overview, Podcast, Transcription), the breadcrumb and Back go up; click a waypoint for its card; the "Tour:" button steps through the first tour, across diagrams. Dragging a waypoint sends `POST api/move` (diagram, waypoint, x, y); a plain file server answers "Not saved", which is expected.
@@ -25,14 +33,15 @@ Editing (each edit changes the screen at once and sends one request to its own r
 
 ## Tests
 
-418 checks in four scripts (14 doors, 324 tour, 18 write, 62 edit), run with the Declare checkout's `verify` (`~/declarelang`, with `npm run build` done). The exact command is in each script's header:
+443 checks in five scripts (14 doors, 324 tour, 18 write, 62 edit, 25 readonly), run with the Declare checkout's `verify` (`~/declarelang`, with `npm run build` done). The exact command is in each script's header:
 
     node ~/declarelang/tools/verify.mjs ~/cognitive-tours/declare/app.declare --assert ~/cognitive-tours/declare/tests/doors.mjs
     node ~/declarelang/tools/verify.mjs ~/cognitive-tours/declare/app.declare --assert ~/cognitive-tours/declare/tests/tour.mjs
     node ~/declarelang/tools/verify.mjs ~/cognitive-tours/declare/app.declare --assert ~/cognitive-tours/declare/tests/write.mjs --fixtures ~/cognitive-tours/declare/tests/stub
     node ~/declarelang/tools/verify.mjs ~/cognitive-tours/declare/app.declare --assert ~/cognitive-tours/declare/tests/edit.mjs --fixtures ~/cognitive-tours/declare/tests/stub
+    node ~/declarelang/tools/verify.mjs ~/cognitive-tours/declare/app.declare --assert ~/cognitive-tours/declare/tests/readonly.mjs   # needs the network
 
-`write` and `edit` send their requests to stubs (`tests/stub/api/<route>`). What `server.mjs` does with them is checked on its own, with no browser, against a scratch copy of the map (281 checks: the file format byte for byte, sorted records, the delete cascade, and that every edit undone leaves the files as they were):
+`write` and `edit` send their requests to stubs (`tests/stub/api/<route>`; `stub/api/ping` makes them the editor). `doors`, `tour` and `readonly` run with no stubs, so the viewer is view-only there. What `server.mjs` does with them is checked on its own, with no browser, against a scratch copy of the map (283 checks: the file format byte for byte, sorted records, the delete cascade, and that every edit undone leaves the files as they were):
 
     node ~/cognitive-tours/declare/tests/routes.mjs
 

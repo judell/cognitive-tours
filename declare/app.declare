@@ -575,6 +575,10 @@ script [ host = browser ] {
     function storeUndo(map: string, json: string): void {
         try { sessionStorage.setItem("ct-undo " + map, json) } catch { }
     }
+    // The page's own address: a query parameter (?repo=, ?map=, ?branch=), and whether it is
+    // served from GitHub Pages, where there is no ../maps/ beside it.
+    function pageQuery(name: string): string { return new URLSearchParams(window.location.search).get(name) ?? "" }
+    function onGitHubPages(): boolean { return window.location.hostname.endsWith("github.io") }
     }
 
 script {
@@ -643,6 +647,7 @@ class Crumb [ layout: SimpleLayout [ axis = x, spacing = 6, align = center ],
 
 class WaypointBox extends FlowNode [ width = 196, padding = 12, snap = 0,
     nodeId = :id,
+    draggable = { app.editable },
     kind: string = { :type },
     fill = { Color.from(({ Product: "#f5d0fe", Feature: "#dcfce7", Goal: "#ddd6fe", ADR: "#fef9c3" })[kind] ?? "#e2e8f0") },
     textColor = #201c27,
@@ -682,7 +687,7 @@ class WaypointBox extends FlowNode [ width = 196, padding = 12, snap = 0,
     // belongs to this waypoint's file, so it is drawn here.
 
     grip: View [ ignoreLayout = true, width = 22, height = 22, cornerRadius = 11,
-        visible = { app.cardId == :id && !app.touring && app.isHome(:id) },
+        visible = { app.editable && app.cardId == :id && !app.touring && app.isHome(:id) },
         dx: number = 0, dy: number = 0,
         x = { classroot.width - 23 + dx },
         y = { classroot.height / 2 - 23 + dy },
@@ -709,7 +714,7 @@ class LinkHandle [ width = 16, height = 16, cornerRadius = 8,
     dx: number = 0, dy: number = 0,
     x = { attachment.x + dx - parent.x - width / 2 },
     y = { attachment.y + dy - parent.y - height / 2 },
-    visible = { edge != null && app.selected == edge },
+    visible = { edge != null && app.selected == edge && app.editable },
     fill = white, stroke = Stroke(3, "#3156aa"),
     onDrag(e: PointerEvent) { dx = e.deltaX; dy = e.deltaY },
     onDragEnd(e: DragEndEvent) {
@@ -803,8 +808,8 @@ App [ appName = "Cognitive Tours · Overview", theme = SanFrancisco,
         },
     keyBindings = { [...(cardShown ? [({ key: "Escape", command: "closeCard" })] : []),
         ...(touring ? [({ key: "ArrowRight", command: "nextStop" }), ({ key: "ArrowLeft", command: "prevStop" })] : []),
-        ...(selected ? [({ key: "Delete", command: "deleteSelected" }), ({ key: "Backspace", command: "deleteSelected" })] : []),
-        ({ key: "Ctrl+Z", command: "undo", label: "Undo delete", enabled: undoStack.length > 0 })] },
+        ...(selected && editable ? [({ key: "Delete", command: "deleteSelected" }), ({ key: "Backspace", command: "deleteSelected" })] : []),
+        ...(editable ? [({ key: "Ctrl+Z", command: "undo", label: "Undo delete", enabled: undoStack.length > 0 })] : [])] },
     card: Card [ visible = { app.cardShown != null }, padding = 12,
         x = { app.cardCorner % 2 == 0 ? app.width - this.width - 12 : 12 },
         y = { app.cardCorner < 2 ? app.height - this.height - 12 : app.canvas.y + 12 },
@@ -813,7 +818,7 @@ App [ appName = "Cognitive Tours · Overview", theme = SanFrancisco,
         onChange() { afterSettle(() => app.placeCard()) },
         header: View [ width = 100%, layout: SimpleLayout [ axis = x, align = center, spacing = 8 ],
             Text [ flexes = true, fontWeight = semibold, text = { app.cardShown?.type ?? "" } ],
-            Button [ label = "Delete", visible = { !app.touring },
+            Button [ label = "Delete", visible = { app.editable && !app.touring },
                 onClick() { const c = app.cardShown; if (c) app.deleteWaypoint(c.id) } ],
             Button [ label = { app.touring ? "End tour" : "Close" }, onClick() { app.closeCard() } ]
             ],
@@ -830,7 +835,9 @@ App [ appName = "Cognitive Tours · Overview", theme = SanFrancisco,
             // in a field; leaving the field saves it.
 
             content: View [ width = 100%, layout: SimpleLayout [ axis = y, spacing = 8 ],
-                title: TextInput [ width = 100%, multiline = true, enterSubmits = true, wrap = true,
+                Text [ visible = { !app.editable }, width = 100%, fontWeight = bold, fontSize = 18,
+                    text = { app.cardShown?.label ?? "" } ],
+                title: TextInput [ exists = { app.editable }, width = 100%, multiline = true, enterSubmits = true, wrap = true,
                     fontWeight = bold, fontSize = 18, fill = null, stroke = null, accessibilityLabel = "Title",
                     commitOn = "end",
                     value = { app.cardShown?.label ?? "" },
@@ -846,7 +853,7 @@ App [ appName = "Cognitive Tours · Overview", theme = SanFrancisco,
                     commit(v: string) { const c = app.cardShown; if (c) app.describe(c.id, v) },
                     onInit() { afterSettle(() => Focus.focus(this)) }
                     ],
-                Button [ visible = { !app.touring }, label = { app.editingText ? "Done" : "Edit description" },
+                Button [ visible = { app.editable && !app.touring }, label = { app.editingText ? "Done" : "Edit description" },
                     onClick() { app.editingText = !app.editingText } ]
                 ]
             ]
@@ -871,8 +878,20 @@ App [ appName = "Cognitive Tours · Overview", theme = SanFrancisco,
     wanted: string = { [app.diagramId, ...app.files.flatMap((f) => f.waypoints.map((w) => w.opensDiagramId ?? ""))]
         .find((id) => id != "" && app.fileOf(id) == null) ?? "" },
     ready: boolean = { app.wanted == "" },
-    // Where the map's files are, relative to this page: read in place, not copied.
-    base: string = "../maps/studio/",
+    // Where the map's files are. `?repo=<owner>/<name>&map=<folder>&branch=` reads a map from
+    // its home repo, through raw.githubusercontent.com (no API call, no token); on GitHub
+    // Pages with no `?repo=` that is this repo's studio map. Otherwise the files are read in
+    // place, beside this page: ../maps/studio/, where server.mjs writes them.
+    repo: string = { pageQuery("repo") || (onGitHubPages() ? "judell/cognitive-tours" : "") },
+    mapName: string = { pageQuery("map") || "studio" },
+    branch: string = { pageQuery("branch") || "main" },
+    base: string = { app.repo == "" ? "../maps/studio/"
+        : "https://raw.githubusercontent.com/" + app.repo + "/" + app.branch + "/maps/" + app.mapName + "/" },
+
+    // Editing is offered only where it can be saved: server.mjs answers api/ping, and the map
+    // is the one it writes (not one read from GitHub). Anywhere else the viewer is view-only.
+    ping: DataSource [ url = "api/ping", autoFetch = true ],
+    editable: boolean = { app.repo == "" && app.ping.loaded && !app.ping.failed },
     loader: DataSource [ url = { app.wanted == "" ? "" : app.base + app.wanted + ".json" }, autoFetch = true, schema = DiagramFile,
         onLoad() { app.atlas.set("/files/-", structuredClone(this.value)) }
         ],
@@ -1092,7 +1111,7 @@ App [ appName = "Cognitive Tours · Overview", theme = SanFrancisco,
         trackChanges = ["width", "height"],
         onChange() { afterSettle(() => app.placeCard()) },
         onClick() { app.closeCard(); app.selected = null },
-        onDoubleClick(e: PointerEvent) { app.addWaypoint((e.x - this.panX) / this.zoom, (e.y - this.panY) / this.zoom) },
+        onDoubleClick(e: PointerEvent) { if (app.editable) app.addWaypoint((e.x - this.panX) / this.zoom, (e.y - this.panY) / this.zoom) },
         nodeById(id: string) -> FlowNode? {
             return (surface.childViews as FlowNode[]).find(n => n.nodeId == id) ?? null
             },
@@ -1101,6 +1120,11 @@ App [ appName = "Cognitive Tours · Overview", theme = SanFrancisco,
         MapLink [ datapath = :edges[], edgeId = :id, label = { (:label ?? "") || "·" },
             from = { app.canvas.nodeById(:source) }, to = { app.canvas.nodeById(:target) } ]
         ],
+    // A map that can't be read (a misspelled repo or map, a missing diagram) says so.
+    problem: Text [ visible = { app.loader.failed }, x = center, y = center, width = { Math.min(520, app.width - 48) },
+        textAlign = center, wrap = true, fontSize = 16,
+        text = { "Couldn't read " + (app.repo != "" ? "map “" + app.mapName + "” from " + app.repo + " (" + app.branch + ")"
+            : "the map") + ": " + app.base + app.wanted + ".json" } ],
     fit: Button [ x = 12, y = 12, label = "Fit diagram", onClick() { app.canvas.fitToContent(32); app.placeCard() } ],
     top: View [ x = { app.fit.x + app.fit.width + 16 }, y = 12, height = { app.fit.height },
         layout: SimpleLayout [ axis = x, spacing = 20, align = center ],
@@ -1112,9 +1136,10 @@ App [ appName = "Cognitive Tours · Overview", theme = SanFrancisco,
         Text [ fontSize = 14, visible = { app.save.loading || app.save.loaded },
             textColor = { app.save.failed ? 0xb42318 : 0x067647 },
             text = { app.save.loading ? "Saving…" : app.save.failed ? "Not saved (" + app.save.failure + ")" : "Saved" } ],
-        Button [ visible = { app.selected != null }, label = "Delete link", onClick() { app.deleteSelected() } ],
-        Button [ visible = { app.undoStack.length > 0 }, label = "Undo delete", onClick() { app.undo() } ],
+        Button [ visible = { app.editable && app.selected != null }, label = "Delete link", onClick() { app.deleteSelected() } ],
+        Button [ visible = { app.editable && app.undoStack.length > 0 }, label = "Undo delete", onClick() { app.undo() } ],
         Text [ fontSize = 14, textColor = gray,
-            text = { app.selected ? "Drag a ring to a blue port on the same box." : "Double-click the diagram to add a waypoint; select a link label to change it." } ]
+            text = { !app.editable ? (app.repo != "" ? "View only: " + app.repo + " · " + app.mapName : "View only")
+                : app.selected ? "Drag a ring to a blue port on the same box." : "Double-click the diagram to add a waypoint; select a link label to change it." } ]
         ]
     ]

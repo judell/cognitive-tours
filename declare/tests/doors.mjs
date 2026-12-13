@@ -21,12 +21,15 @@ export default async ({ drive, expect, page }) => {
   expect(await drive.read("app.card.visible")).toBe(true);
   expect(await at()).toBe("d-map");
 
-  // A drag moves the door and goes nowhere.
+  // A drag goes nowhere. (Run without server.mjs, the viewer is view-only, so the door doesn't
+  // move either: tests/readonly.mjs.)
   await drive.drag(podcast, 80, 0);
   await drive.settleMotion();
   expect(await at()).toBe("d-map");
 
-  // Two doors down.
+  // Two doors down. A pause first, as a person makes one: a click straight after the click
+  // above would pair with it as the double-click, and the third would land on the next diagram.
+  await drive.wait(600);
   await drive.dblclick(podcast);
   await drive.settleMotion();
   expect(await at()).toBe("d-podcast");
