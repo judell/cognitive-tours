@@ -584,23 +584,53 @@ script [ host = browser ] {
     function showPage(url: URL): void {
         const modal = document.createElement("dialog")
         modal.setAttribute("aria-label", url.host)
-        modal.style.cssText = "width:min(90vw,920px);padding:12px;border:1px solid GrayText;border-radius:10px;font:14px system-ui;color-scheme:light dark"
+        modal.className = "page-reader"
+        const style = document.createElement("style")
+        style.textContent = `
+            .page-reader {
+                box-sizing:border-box; width:min(960px,calc(100vw - 40px)); max-width:none;
+                height:min(88dvh,1000px); max-height:none; padding:0 14px 14px;
+                color-scheme:light dark; color:CanvasText; background:Canvas;
+                border:1px solid color-mix(in srgb,CanvasText 14%,transparent);
+                border-radius:14px; box-shadow:0 16px 60px #0003; font:13px system-ui;
+            }
+            .page-reader[open] { display:flex; flex-direction:column }
+            .page-reader::backdrop { background:rgba(17,26,39,.32) }
+            .page-reader header { display:flex; align-items:center; gap:6px; padding:10px 0 }
+            .page-reader span { flex:1; overflow:hidden; text-overflow:ellipsis; opacity:.7 }
+            .page-reader a,.page-reader button {
+                font:inherit; font-weight:500; color:inherit; cursor:pointer; padding:6px 9px;
+                border:0; border-radius:6px; text-decoration:none; background:transparent;
+            }
+            .page-reader button,.page-reader a:hover { background:color-mix(in srgb,CanvasText 7%,transparent) }
+            .page-reader button:hover { background:color-mix(in srgb,CanvasText 13%,transparent) }
+            .page-reader iframe { flex:1; min-height:0; width:100%; border:0; border-radius:8px; background:white }
+            @media(max-width:480px) {
+                .page-reader { width:calc(100vw - 16px); padding:0 8px 8px; height:95dvh }
+            }`
+        const toolbar = document.createElement("header")
+        const host = document.createElement("span")
+        host.textContent = url.host
+        host.title = url.host
         const link = document.createElement("a")
         link.href = url.href
         link.target = "_blank"
         link.rel = "noopener noreferrer"
-        link.textContent = "Open original · " + url.host
+        link.textContent = "Open original ↗"
         const close = document.createElement("button")
         close.textContent = "Close"
-        close.style.cssText = "float:right;font:inherit"
+        close.autofocus = true
         close.onclick = () => modal.close()
+        toolbar.append(host, link, close)
         const frame = document.createElement("iframe")
         frame.title = url.host
-        frame.setAttribute("sandbox", "")
+        // Declare renders its homepage in JavaScript. Keep the frame's opaque
+        // origin and deny scripts on all other pages.
+        const declareHome = url.href === "https://davidtemkin.github.io/declarelang/"
+        frame.setAttribute("sandbox", declareHome ? "allow-scripts" : "")
         frame.referrerPolicy = "no-referrer"
-        frame.style.cssText = "display:block;width:100%;height:75vh;border:0;margin-top:12px;background:white"
         frame.src = url.href
-        modal.append(close, link, frame)
+        modal.append(style, toolbar, frame)
         document.body.append(modal)
         // Keep the viewer’s card shortcuts out of the native dialog.
         const key = (event: KeyboardEvent) => {

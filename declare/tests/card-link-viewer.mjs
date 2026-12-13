@@ -5,7 +5,8 @@ import { chromium } from "playwright";
 
 const base = process.env.VIEWER_URL || "http://127.0.0.1:8300/declare/";
 const repo = "https://github.com/example/map/blob/abc123/";
-const description = `[Decision](${repo}decision.md) [Source](${repo}code.ts#L2-L3) [Page](/demo.html) [Missing](/missing.md)`;
+const homepage = "https://davidtemkin.github.io/declarelang/";
+const description = `[Decision](${repo}decision.md) [Source](${repo}code.ts#L2-L3) [Page](/demo.html) [Missing](/missing.md) [Declare](${homepage}) [Blocked](${homepage}blocked.html)`;
 const diagram = { id: "d-map", name: "Reader" };
 const waypoint = { id: "w", label: "Read", type: "ADR", description, diagramId: diagram.id, position: { x: 0, y: 0 } };
 const tour = { id: "t", name: "Read", diagramId: diagram.id, stops: [{ waypointId: "w" }] };
@@ -23,6 +24,12 @@ try {
     }));
     await page.route("**/missing.md", r => r.fulfill({ status: 404 }));
     await page.route("**/demo.html", r => r.fulfill({ contentType: "text/html", body: "<h1>Page content</h1>" }));
+    await page.route(homepage, r => r.fulfill({
+      contentType: "text/html", body: '<body>Fallback<script>document.body.textContent = "Rendered homepage"</script>'
+    }));
+    await page.route(homepage + "blocked.html", r => r.fulfill({
+      contentType: "text/html", headers: { "X-Frame-Options": "DENY" }, body: "Blocked content"
+    }));
     await page.goto(base + "?map=fixture");
     await page.waitForFunction(() => window.__declare?.find("app")?.tours.length && window.__declare.find("app").ping.loaded);
     assert.equal(await page.evaluate(() => window.__declare.find("app").editable), editable);
@@ -48,6 +55,21 @@ try {
     assert.equal(await page.locator("dialog iframe").getAttribute("sandbox"), "");
     await page.keyboard.press("Escape");
     await page.locator("dialog").waitFor({ state: "detached" });
+    assert.deepEqual(await state(), before);
+    const dialog = page.locator("dialog");
+    await link("Declare").click();
+    await page.frameLocator("dialog iframe").getByText("Rendered homepage").waitFor();
+    assert.equal(await dialog.locator("iframe").getAttribute("sandbox"), "allow-scripts");
+    await dialog.getByRole("button", { name: "Close" }).click();
+    assert.deepEqual(await state(), before);
+    const blocked = page.waitForEvent("requestfailed", req => req.url() === homepage + "blocked.html");
+    await link("Blocked").click();
+    await blocked;
+    assert.equal(await dialog.locator("iframe").getAttribute("sandbox"), "");
+    const original = dialog.getByRole("link", { name: /Open original/ });
+    assert.equal(await original.getAttribute("href"), homepage + "blocked.html");
+    assert.equal(await original.getAttribute("target"), "_blank");
+    await dialog.getByRole("button", { name: "Close" }).click();
     assert.deepEqual(await state(), before);
     await link("Missing").click();
     await page.getByText(/Couldn’t load this document/).waitFor();
