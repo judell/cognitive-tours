@@ -1005,8 +1005,12 @@ class WaypointBox extends FlowNode [ width = { app.waypointWidth(:label, :type, 
     stopNumber: number = { app.touring || app.tourEditable ? app.tour.steps.findIndex((s) => s.id == :id) + 1 : 0 },
     stroke = { current ? Stroke(3, "#3156aa") : stopNumber > 0 ? Stroke(2, "#f59e0b") : Stroke(1, provided("theme").line) },
     onClick() {
-        if (app.touring && app.tour.steps.some((s) => s.id == :id)) app.tour.jump(:id)
-        else { app.touring = false; app.openCard(:id) }
+        if (app.touring && app.tour.steps.some((s) => s.id == :id)) {
+            app.cardId = ""
+            app.selected = null
+            app.tour.jump(:id)
+            }
+        else app.openCard(:id)
         },
     onDragEnd(e: DragEndEvent) {
         super.onDragEnd(e)
@@ -1160,10 +1164,14 @@ App [ appName = "Cognitive Tours · Overview", theme = SanFrancisco,
     editingText: boolean = false,       // the card's description is open in a field
     openCard(id: string) { cardId = id; editingText = false; selected = null },
     sideDock: boolean = { width >= 720 },
-    // Closing the card ends a tour being read, and with it the tour's pick; a card closed while
-    // a tour is being put together leaves that tour picked.
-    closeCard() { if (touring) tourId = ""; cardId = ""; editingText = false; touring = false },
-    cardShown: Waypoint? = { app.touring ? app.stopRecord : app.cardRecord },
+    // An unnumbered waypoint temporarily covers the stop. The step machine keeps
+    // its place, even when the reader visits several such waypoints in a row.
+    previewing: boolean = { app.touring && app.cardRecord != null },
+    closeCard() {
+        if (touring && !previewing) { tourId = ""; touring = false }
+        cardId = ""; editingText = false
+        },
+    cardShown: Waypoint? = { app.cardRecord ?? (app.touring ? app.stopRecord : null) },
     // The card takes the corner that covers the least of the diagram: boxes and link labels.
     // It chooses when it opens, when the diagram changes or is refitted, and when the window
     // resizes; otherwise it stays where it is, and the diagram never moves to make room.
@@ -1220,10 +1228,12 @@ App [ appName = "Cognitive Tours · Overview", theme = SanFrancisco,
                 Spacer [ ],
                 del: Quiet [ label = "Delete", visible = { app.editable && !app.touring },
                     onClick() { const c = app.cardShown; if (c) app.deleteWaypoint(c.id) } ],
-                close: Quiet [ ink = { provided("theme").textMuted }, label = { app.touring ? "End tour" : "Close" }, onClick() { app.closeCard() } ]
+                close: Quiet [ ink = { provided("theme").textMuted },
+                    label = { app.previewing ? "Back to tour" : app.touring ? "End tour" : "Close" },
+                    onClick() { app.closeCard() } ]
                 ]
             ],
-        stepper: View [ visible = { app.touring }, width = 100%, layout: SimpleLayout [ axis = x, align = center, spacing = 8 ],
+        stepper: View [ visible = { app.touring && !app.previewing }, width = 100%, layout: SimpleLayout [ axis = x, align = center, spacing = 8 ],
             // Prev and Next: arrows in the doors' style, each telling its neighbour's title; the
             // count between them ("Stop" said to a screen reader only). The arrow keys step too.
             prev: Glyph [ shape = "left", size = 17, weight = 2, ink = { provided("theme").textMuted },
@@ -1236,7 +1246,7 @@ App [ appName = "Cognitive Tours · Overview", theme = SanFrancisco,
                 disabled = { !app.tour.actionEnabled }, press() { app.nextStop() } ]
             ],
         tourTitle: Text [ visible = { app.touring }, width = 100%, fontSize = 13,
-            textColor = { provided("theme").textMuted }, text = { app.pickedTour?.name ?? "" },
+            textColor = { provided("theme").textMuted }, text = { (app.pickedTour?.name ?? "") + (app.previewing ? " · Paused at " + app.tour.title : "") },
             tooltipLabel = { app.tourTip(app.pickedTour?.description ?? "") } ],
         body: View [ width = 100%, scrolls = y,
             height = { Math.min(content.height, app.height * (app.sideDock ? 0.65 : 0.26)) },
@@ -2039,7 +2049,7 @@ App [ appName = "Cognitive Tours · Overview", theme = SanFrancisco,
         const [i, k] = tourAt(t.id)
         const was = (files[i].tours ?? [])[k]
         atlas.set(["files", i, "tours"], (files[i].tours ?? []).filter((x) => x.id != t.id))
-        if (touring) closeCard()
+        if (touring) { touring = false; cardId = "" }
         tourId = ""
         remember(t.id, ({ waypoints: [], appearances: [], edges: [], stops: [], tours: [was] }), "Deleted tour “" + t.name + "”")
         save.send("delete-tour", ({ tourId: t.id }))
@@ -2064,8 +2074,8 @@ App [ appName = "Cognitive Tours · Overview", theme = SanFrancisco,
         tourId = id; touring = true; editingTour = false; cardId = ""; editingText = false
         afterSettle(() => { app.canvas.fitToContent(32); app.tour.restart() })
         },
-    nextStop() { tour.advance() },
-    prevStop() { const s = tour.steps[tour.stepIndex - 1]; if (s) tour.jump(s.id) },
+    nextStop() { cardId = ""; tour.advance() },
+    prevStop() { cardId = ""; const s = tour.steps[tour.stepIndex - 1]; if (s) tour.jump(s.id) },
     showStop(id: string) {
         const here = (shown.value?.waypoints ?? []).some((w) => w.id == id)
         const home = files.find((f) => f.waypoints.some((w) => w.id == id))?.diagram.id ?? ""
