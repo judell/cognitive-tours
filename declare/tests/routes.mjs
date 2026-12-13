@@ -105,6 +105,23 @@ try {
   check(() => assert.deepEqual(texts(), original), "described back: as it was");
   check(() => assert.equal(journal().at(-1).what, "described"), "described line");
 
+  // ── retyped, and back: the record's one line changes, then none.
+  const newType = w0.type === "Operation" ? "Data" : "Operation";
+  r = await post("set-type", { waypointId: w0.id, type: newType });
+  check(() => assert.equal(r.ok, true), "set-type ok");
+  check(() => assert.deepEqual(changed(original), ["d-map.json"]), "set-type touches its home file only");
+  const typed = texts()["d-map.json"].split("\n").filter((l, i) => l !== original["d-map.json"].split("\n")[i]);
+  check(() => assert.equal(typed.length, 1), "set-type changes one line");
+  check(() => assert.deepEqual(JSON.parse(typed[0].replace(/,$/, "")), { ...w0, type: newType }), "the line differs only in its type");
+  wellFormed();
+  j = journal();
+  check(() => assert.deepEqual(Object.keys(j.at(-1)), ["at", "diagram", "what", "waypoint", "type", "ids"]), "retyped fields in order");
+  check(() => assert.deepEqual([j.at(-1).what, j.at(-1).waypoint, j.at(-1).type, j.at(-1).ids],
+    ["retyped", w0.label, newType, [w0.id, "d-map"]]), "retyped line");
+  await post("set-type", { waypointId: w0.id, type: w0.type });
+  check(() => assert.deepEqual(texts(), original), "retyped back: as it was");
+  check(() => assert.equal(journal().at(-1).type, w0.type), "two retypes within a minute are one line, the last type");
+
   // ── added on a diagram, where it sorts, then deleted.
   const podcast = all["d-podcast.json"];
   const id = "w-1797000000000-abc123";              // sorts between existing ids
@@ -162,6 +179,10 @@ try {
   for (const [route, body, status] of [
     ["retitle", { waypointId: "w-nope", label: "x" }, 404],
     ["retitle", { waypointId: w0.id, label: "  " }, 400],
+    ["set-type", { waypointId: w0.id, type: "Widget" }, 400],
+    ["set-type", { waypointId: w0.id, type: "feature" }, 400],
+    ["set-type", { waypointId: w0.id }, 400],
+    ["set-type", { waypointId: "w-nope", type: "Feature" }, 404],
     ["add-link", { id: "e-1-a", source: a.id, target: b.id, sourceHandle: "middle", targetHandle: "left" }, 400],
     ["add-link", { id: "e-1-a", source: a.id, target: a.id, sourceHandle: "right", targetHandle: "left" }, 400],
     ["add-waypoint", { id: "w-1-a", label: "x", type: "Feature", position: { x: 0, y: 0 }, diagramId: "d-nope" }, 404],
@@ -175,7 +196,7 @@ try {
 
   j = journal();
   check(() => assert.deepEqual(j.map((l) => l.what),
-    ["retitled", "described", "added", "deleted", "linked", "unlinked", "deleted", "restored", "unlinked", "restored"]), "the journal");
+    ["retitled", "described", "retyped", "added","deleted", "linked", "unlinked", "deleted", "restored", "unlinked", "restored"]), "the journal");
   check(() => assert.ok(j.every((l) => l.ids.length === 2 && typeof l.diagram === "string")), "every line has ids and a diagram");
   console.log(`routes: ${checks} checks passed`);
 } finally {

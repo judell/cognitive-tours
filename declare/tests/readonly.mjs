@@ -1,6 +1,6 @@
 // Proof 5: view-only where nothing can save. Served with no server.mjs (no api/ping answers),
 // as on GitHub Pages, the viewer shows the map and its tours but no way to edit it: no title
-// field, Delete, Edit description, grip, double-click to add, or Delete link, and a drag moves
+// field, type pop-up, Delete, Edit description, grip, double-click to add, or Delete link, and a drag moves
 // nothing. The stack (Diagrams, Tours, zoom) is there all the same. Then ?repo=&map= reads a map
 // from its home repo through raw.githubusercontent.com, every diagram in it as GitHub's contents
 // API lists them (this needs the network), and a map that isn't there says so.
@@ -34,6 +34,9 @@ export default async ({ drive, expect, page }) => {
   await expect.text("app.card.body.content", "Make a podcast");
   expect(await page.evaluate(() => window.__declare.find("app").card.body.content.title ?? null)).toBe(null);
   await expect.hidden('app.card.header."Delete"');
+  // The type is plain words, not a pop-up.
+  await expect.hidden("app.card.header.typePick");
+  await expect.text("app.card.header", "Feature");
   await expect.hidden('app.card.body.content."Edit description"');
   expect(await page.evaluate((id) => window.__declare.find("app").canvas.nodeById(id).grip.visible, PODCAST)).toBe(false);
 

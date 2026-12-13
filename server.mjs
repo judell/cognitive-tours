@@ -5,6 +5,7 @@
 //   POST /declare/api/move             { diagramId, waypointId, x, y }
 //   POST /declare/api/retitle          { waypointId, label }
 //   POST /declare/api/describe         { waypointId, description }
+//   POST /declare/api/set-type         { waypointId, type }   (type: one of app/lib/types.ts WAYPOINT_TYPES)
 //   POST /declare/api/add-waypoint     { id, label, type, position: { x, y }, diagramId }
 //   POST /declare/api/delete-waypoint  { waypointId }   → { ok, removed }
 //   POST /declare/api/add-link         { id, source, target, sourceHandle, targetHandle }
@@ -46,9 +47,10 @@
 //   at        ISO timestamp of the write
 //   diagram   title (name) of the diagram that changed (for a link, its
 //             source waypoint's home)
-//   what      the kind of edit: "moved", "retitled", "described", "added",
-//             "deleted", "linked", "unlinked" or "restored"
+//   what      the kind of edit: "moved", "retitled", "described", "retyped",
+//             "added", "deleted", "linked", "unlinked" or "restored"
 //   waypoint  for an edit to a waypoint, its title (the new one, for "retitled")
+//   type      for "retyped", the waypoint's new type
 //   link      for an edit to a link, "<source title> → <target title>"
 //   ids       [record id, diagramId], so a reader can find the records
 // An edit of the same kind to the same record within 60 s of the journal's
@@ -81,6 +83,9 @@ const TYPES = {
 const HANDLES = ['top-left', 'top', 'top-right', 'right-top', 'right', 'right-bottom',
   'bottom-right', 'bottom', 'bottom-left', 'left-bottom', 'left', 'left-top'];
 const MAP = 'd-map';
+// app/lib/types.ts WAYPOINT_TYPES: the types a waypoint may have.
+const WAYPOINT_TYPES = ['Goal', 'Product', 'User Need', 'Feature', 'ADR', 'Code Component', 'Operation',
+  'Model', 'Data', 'Test', 'Risk', 'AI Instruction', 'Open Question', 'Deprecated', 'Group'];
 
 // map-files.ts render(), for one file.
 const lines = records => (records.length === 0 ? '[]' : '[\n' + records.map(r => JSON.stringify(r)).join(',\n') + '\n]');
@@ -198,6 +203,14 @@ function describe(files, { waypointId, description }) {
   return { journal: { diagram: home.file.diagram.name, what: 'described', waypoint: w.label, ids: [waypointId, home.file.diagram.id] } };
 }
 
+// The React route (app/api/waypoints/[id]) sets the type and nothing else.
+function setType(files, { waypointId, type }) {
+  need(WAYPOINT_TYPES.includes(type), `type must be one of ${WAYPOINT_TYPES.join(', ')}`);
+  const { home, w } = mustWaypoint(files, waypointId);
+  w.type = type;
+  return { journal: { diagram: home.file.diagram.name, what: 'retyped', waypoint: w.label, type, ids: [waypointId, home.file.diagram.id] } };
+}
+
 function addWaypoint(files, { id, label, type, position, diagramId }) {
   need(isString(id) && /^w-\d+-[a-z0-9]+$/.test(id), 'id must be w-<ms>-<random>');
   need(isString(label) && label.trim() !== '', 'label must be a non-empty string');
@@ -295,7 +308,7 @@ function restore(files, { removed }) {
 }
 
 const ROUTES = {
-  move, retitle, describe, restore,
+  move, retitle, describe, restore, 'set-type': setType,
   'add-waypoint': addWaypoint, 'delete-waypoint': deleteWaypoint,
   'add-link': addLink, 'delete-link': deleteLink,
 };

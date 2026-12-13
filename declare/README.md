@@ -31,6 +31,7 @@ The stack at the bottom left, view-only as well as editable:
 Editing (each edit changes the screen at once and sends one request to its own route; `server.mjs`'s header lists the routes, the records they make and the journal line each writes):
 
 - **Words in place.** In the card, the title is a field: Return or leaving it saves, Escape takes it back, an empty title isn't saved. **Edit description** opens the Markdown in a field; **Done** (or leaving the field) saves it.
+- **A type.** The card's type is a pop-up of the 15 types (Goal … Group, `app/lib/types.ts`'s order); a pick saves it at once and the box takes that type's colour. View-only, or on a tour, it is plain words.
 - **A waypoint.** Double-click the empty diagram: a Feature named "New waypoint" appears there, its card open with the title ready to type over. Nothing is pushed aside. **Delete** on the card deletes it, with its links, appearances and tour stops.
 - **A link.** With a waypoint's card open, a blue **+** grip shows on its right side (on a waypoint whose home is this diagram). Drag it onto another box; each end attaches on the side facing the other. Select a link by its pill (an unlabelled link shows a small "·" pill) and press **Delete link**, or Delete.
 - **Undo.** Deletes only, as in the React app: the last 20 in this browser tab, with ⌘Z (not while typing), the toast's **Undo**, or **Undo delete** in the top bar. The list is kept in the tab's session storage, so a reload doesn't lose it. Edits and moves are not undoable.
@@ -39,7 +40,7 @@ Editing (each edit changes the screen at once and sends one request to its own r
 
 ## Tests
 
-493 checks in six scripts (14 doors, 324 tour, 34 menus, 18 write, 62 edit, 41 readonly), run with the Declare checkout's `verify` (`~/declarelang`, with `npm run build` done). The exact command is in each script's header:
+527 checks in six scripts (14 doors, 324 tour, 34 menus, 18 write, 94 edit, 43 readonly), run with the Declare checkout's `verify` (`~/declarelang`, with `npm run build` done). The exact command is in each script's header:
 
     node ~/declarelang/tools/verify.mjs ~/cognitive-tours/declare/app.declare --assert ~/cognitive-tours/declare/tests/doors.mjs
     node ~/declarelang/tools/verify.mjs ~/cognitive-tours/declare/app.declare --assert ~/cognitive-tours/declare/tests/tour.mjs
@@ -48,7 +49,7 @@ Editing (each edit changes the screen at once and sends one request to its own r
     node ~/declarelang/tools/verify.mjs ~/cognitive-tours/declare/app.declare --assert ~/cognitive-tours/declare/tests/edit.mjs --fixtures ~/cognitive-tours/declare/tests/stub
     node ~/declarelang/tools/verify.mjs ~/cognitive-tours/declare/app.declare --assert ~/cognitive-tours/declare/tests/readonly.mjs   # needs the network
 
-`write` and `edit` send their requests to stubs (`tests/stub/api/<route>`; `stub/api/ping` makes them the editor). `doors`, `tour`, `menus` and `readonly` run with no stubs, so the viewer is view-only there, and with no `api/diagrams` it loads what doors reach; `menus` then answers `api/diagrams` itself, from `maps/studio/`, and loads the page again. What `server.mjs` does with them is checked on its own, with no browser, against a scratch copy of the map (287 checks: the diagram list, the file format byte for byte, sorted records, the delete cascade, and that every edit undone leaves the files as they were):
+`write` and `edit` send their requests to stubs (`tests/stub/api/<route>`; `stub/api/ping` makes them the editor). `doors`, `tour`, `menus` and `readonly` run with no stubs, so the viewer is view-only there, and with no `api/diagrams` it loads what doors reach; `menus` then answers `api/diagrams` itself, from `maps/studio/`, and loads the page again. What `server.mjs` does with them is checked on its own, with no browser, against a scratch copy of the map (339 checks: the diagram list, the file format byte for byte, sorted records, the delete cascade, and that every edit undone leaves the files as they were):
 
     node ~/cognitive-tours/declare/tests/routes.mjs
 

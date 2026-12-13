@@ -1,4 +1,4 @@
-// Proof 4: editing, as a person does it. A title and a description edited in place in the card;
+// Proof 4: editing, as a person does it. A title, a description and a type edited in the card;
 // a waypoint made by double-clicking the diagram, then linked by dragging its grip onto another
 // box; that link deleted and the delete undone; a waypoint with links and tour stops deleted and
 // that undone. Each edit sends one request, to its own route, with what the server needs; the
@@ -180,6 +180,60 @@ export default async ({ drive, expect, page }) => {
   sent = await writes();
   expect(sent.map(route)).toEqual(["retitle", "describe", "add-waypoint", "retitle", "add-link", "delete-link", "restore", "delete-waypoint", "restore"]);
   expect(sent.every((r) => r.status == 200)).toBe(true);
+  expect(await drive.read("app.save.failed")).toBe(false);
+
+  // ── 6b. The card's type is a pop-up of every type, the waypoint's checked; a pick saves it at
+  //        once (set-type) and the box takes that type's fill. Deprecated is dark with white words.
+  const box = (id) => page.evaluate((id) => {
+    const b = window.__declare.find("app").canvas.nodeById(id);
+    return { fill: b.fill, ink: b.childViews[1].textColor };          // the title's words
+  }, id);
+  await drive.click(await onCanvas(PODCAST));
+  await drive.settleMotion();
+  const was = (await record(PODCAST)).type;
+  await expect.visible("app.card.header.typePick");
+  await expect.text("app.card.header.typePick", was);
+  await drive.click("app.card.header.typePick");
+  await drive.settleMotion();
+  const types = ["Goal", "Product", "User Need", "Feature", "ADR", "Code Component", "Operation", "Model", "Data",
+    "Test", "Risk", "AI Instruction", "Open Question", "Deprecated", "Group"];
+  expect((await drive.read("app.typeMenu.items")).map((i) => i.label)).toEqual(types);
+  expect(await page.getByRole("menuitemradio").count()).toBe(types.length);
+  for (const t of types) await expect(page.getByRole("menuitemradio", { name: t, exact: true })).toBeVisible();
+  await expect(page.getByRole("menuitemradio", { name: was, exact: true, checked: true })).toBeVisible();
+  await page.getByRole("menuitemradio", { name: "Operation", exact: true }).click();
+  await drive.settleData();
+  await drive.settleMotion();
+  expect(route(await lastWrite())).toBe("set-type");
+  expect((await lastWrite()).body).toEqual({ waypointId: PODCAST, type: "Operation" });
+  expect((await lastWrite()).status).toBe(200);
+  expect((await record(PODCAST)).type).toBe("Operation");
+  expect((await box(PODCAST)).fill).toBe(0xccfbf1);                  // teal-100
+  await expect.text("app.card.header.typePick", "Operation");
+  await drive.click("app.card.header.typePick");
+  await drive.settleMotion();
+  await page.getByRole("menuitemradio", { name: "Deprecated", exact: true }).click();
+  await drive.settleData();
+  await drive.settleMotion();
+  expect((await lastWrite()).body).toEqual({ waypointId: PODCAST, type: "Deprecated" });
+  expect(await box(PODCAST)).toEqual({ fill: 0x000000, ink: 0xffffff });
+  // Picking the type it has already sends nothing.
+  const n = (await writes()).length;
+  await drive.click("app.card.header.typePick");
+  await drive.settleMotion();
+  await page.getByRole("menuitemradio", { name: "Deprecated", exact: true }).click();
+  await drive.settleData();
+  expect((await writes()).length).toBe(n);
+  // On a tour the type is plain words again.
+  await drive.click("app.stack.tours");
+  await drive.settleMotion();
+  await page.getByRole("menuitemradio").first().click();
+  await drive.settleData();
+  await drive.settleMotion();
+  expect(await drive.read("app.touring")).toBe(true);
+  await expect.hidden("app.card.header.typePick");
+  await drive.click('app.card.header."End tour"');
+  await drive.settleMotion();
   expect(await drive.read("app.save.failed")).toBe(false);
 
   // ── 7. Undo outlives a reload (Bram reloads the pane after a save): delete, reload, and

@@ -549,6 +549,8 @@ schema TourStop [ waypointId: string ]
 schema Tour [ id: string, name: string, stops[]: TourStop ]
 schema DiagramFile [ diagram: Diagram, waypoints[]: Waypoint, appearances[]: Appearance, edges[]: Link, tours[]?: Tour ]
 schema Shown [ waypoints[]: Waypoint, edges[]: Link ]
+// A waypoint type: its name, its box's fill, and its words' colour where they aren't the usual dark.
+schema WaypointKind [ name: string, fill: string, ink?: string ]
 // A row of the Diagrams menu: a diagram, and how deep it sits under Overview.
 schema DiagramRow [ id: string, name: string, depth: number ]
 
@@ -651,8 +653,8 @@ class WaypointBox extends FlowNode [ width = 196, padding = 12, snap = 0,
     nodeId = :id,
     draggable = { app.editable },
     kind: string = { :type },
-    fill = { Color.from(({ Product: "#f5d0fe", Feature: "#dcfce7", Goal: "#ddd6fe", ADR: "#fef9c3" })[kind] ?? "#e2e8f0") },
-    textColor = #201c27,
+    fill = { Color.from(app.kindOf(kind)?.fill ?? "#e2e8f0") },
+    textColor = { Color.from(app.kindOf(kind)?.ink ?? "#201c27") },
     onInit() { x = :position.x; y = :position.y },
     current: boolean = { app.touring && app.tour.stepId == :id },
     stopNumber: number = { app.touring ? app.tour.steps.findIndex((s) => s.id == :id) + 1 : 0 },
@@ -822,7 +824,11 @@ App [ appName = "Cognitive Tours · Overview", theme = SanFrancisco,
         trackChanges = ["visible"],
         onChange() { afterSettle(() => app.placeCard()) },
         header: View [ width = 100%, layout: SimpleLayout [ axis = x, align = center, spacing = 8 ],
-            Text [ flexes = true, fontWeight = semibold, text = { app.cardShown?.type ?? "" } ],
+            // The type: a pop-up of every type where it can be changed, plain words elsewhere.
+            Text [ visible = { !app.retypable }, flexes = true, fontWeight = semibold, text = { app.cardShown?.type ?? "" } ],
+            typePick: Button [ visible = { app.retypable }, label = { app.cardShown?.type ?? "" }, menu = { app.typeMenu },
+                accessibilityLabel = { "Type: " + (app.cardShown?.type ?? "") } ],
+            Spacer [ visible = { app.retypable } ],
             Button [ label = "Delete", visible = { app.editable && !app.touring },
                 onClick() { const c = app.cardShown; if (c) app.deleteWaypoint(c.id) } ],
             Button [ label = { app.touring ? "End tour" : "Close" }, onClick() { app.closeCard() } ]
@@ -865,7 +871,7 @@ App [ appName = "Cognitive Tours · Overview", theme = SanFrancisco,
         ],
     ports: string[] = ["top-left", "top", "top-right", "right-top", "right", "right-bottom",
         "bottom-right", "bottom", "bottom-left", "left-bottom", "left", "left-top"],
-    tabOrder() { return [top, canvas, stack, card, toast, diagramsMenu, toursMenu] },
+    tabOrder() { return [top, canvas, stack, card, toast, diagramsMenu, toursMenu, typeMenu] },
     fill = { provided("theme").background },
 
     // Which diagram is shown is the URL's: a door or a crumb writes it, Back undoes it.
@@ -949,6 +955,44 @@ App [ appName = "Cognitive Tours · Overview", theme = SanFrancisco,
         if (w < 0 || (files[i].waypoints[w].description ?? "") == text) return
         atlas.set(["files", i, "waypoints", w, "description"], text)
         save.send("describe", ({ waypointId: id, description: text }))
+        },
+
+    // The waypoint types, in app/lib/types.ts's order (WAYPOINT_TYPES), each with its fill:
+    // the bg- shade app/lib/waypoint-colors.ts gives it, as hex. A type not listed is slate.
+
+    kinds: Dataset [ schema = [ rows[]: WaypointKind ] ] { { "rows": [
+        { "name": "Goal", "fill": "#ddd6fe" },
+        { "name": "Product", "fill": "#f5d0fe" },
+        { "name": "User Need", "fill": "#dbeafe" },
+        { "name": "Feature", "fill": "#dcfce7" },
+        { "name": "ADR", "fill": "#fef9c3" },
+        { "name": "Code Component", "fill": "#f3e8ff" },
+        { "name": "Operation", "fill": "#ccfbf1" },
+        { "name": "Model", "fill": "#e0e7ff" },
+        { "name": "Data", "fill": "#ecfccb" },
+        { "name": "Test", "fill": "#fce7f3" },
+        { "name": "Risk", "fill": "#fee2e2" },
+        { "name": "AI Instruction", "fill": "#ffedd5" },
+        { "name": "Open Question", "fill": "#f3f4f6" },
+        { "name": "Deprecated", "fill": "#000000", "ink": "#ffffff" },
+        { "name": "Group", "fill": "#e2e8f0" } ] } },
+    kindList: WaypointKind[] = { app.kinds.value?.rows ?? [] },
+    kindOf(name: string) -> WaypointKind? { return app.kindList.find((k) => k.name == name) ?? null },
+
+    // The card's type is a pop-up where it can be changed: editable, and not on a tour.
+    // A pick is one write, as a title is.
+
+    retypable: boolean = { app.editable && !app.touring },
+    typeMenu: Menu [
+        items = { app.kindList.map((k) => ({ id: k.name, label: k.name, group: "type", checked: app.cardShown?.type == k.name })) },
+        picked(id: string) { const c = app.cardShown; if (c) app.setType(c.id, id) }
+        ],
+    setType(id: string, type: string) {
+        const i = homeIndex(id)
+        const w = i < 0 ? -1 : files[i].waypoints.findIndex((v) => v.id == id)
+        if (w < 0 || kindOf(type) == null || files[i].waypoints[w].type == type) return
+        atlas.set(["files", i, "waypoints", w, "type"], type)
+        save.send("set-type", ({ waypointId: id, type: type }))
         },
 
     // A double-click on the empty diagram makes a waypoint there, its home this diagram, and
