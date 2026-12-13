@@ -579,6 +579,70 @@ schema MapReview [ ok: boolean, summary: string, journaled: boolean, clean: bool
 // Storage that refuses (private mode, full) means an undo list for this page view only.
 
 script [ host = browser ] {
+    // HTML needs a browser frame. Keep the original link outside the frame since
+    // the browser does not tell us when a remote page refuses embedding.
+    function showPage(url: URL): void {
+        const modal = document.createElement("dialog")
+        modal.setAttribute("aria-label", url.host)
+        modal.style.cssText = "width:min(90vw,920px);padding:12px;border:1px solid GrayText;border-radius:10px;font:14px system-ui;color-scheme:light dark"
+        const link = document.createElement("a")
+        link.href = url.href
+        link.target = "_blank"
+        link.rel = "noopener noreferrer"
+        link.textContent = "Open original · " + url.host
+        const close = document.createElement("button")
+        close.textContent = "Close"
+        close.style.cssText = "float:right;font:inherit"
+        close.onclick = () => modal.close()
+        const frame = document.createElement("iframe")
+        frame.title = url.host
+        frame.setAttribute("sandbox", "")
+        frame.referrerPolicy = "no-referrer"
+        frame.style.cssText = "display:block;width:100%;height:75vh;border:0;margin-top:12px;background:white"
+        frame.src = url.href
+        modal.append(close, link, frame)
+        document.body.append(modal)
+        // Keep the viewer’s card shortcuts out of the native dialog.
+        const key = (event: KeyboardEvent) => {
+            event.stopImmediatePropagation()
+            if (event.key === "Escape") {
+                event.preventDefault()
+                modal.close()
+            }
+        }
+        window.addEventListener("keydown", key, true)
+        modal.onclose = () => {
+            window.removeEventListener("keydown", key, true)
+            modal.remove()
+        }
+        modal.showModal()
+    }
+
+    function readCardLink(href: string, base: string, show: (original: string, raw: string, title: string, text: string, source: boolean) => void): void {
+        let url: URL
+        try { url = new URL(href, base || document.baseURI) } catch { return }
+        if (url.protocol !== "https:" && url.protocol !== "http:") return
+        const blob = url.hostname === "github.com" && url.pathname.match(/^\/([^/]+\/[^/]+)\/blob\/(.+)$/)
+        const raw = blob ? new URL("https://raw.githubusercontent.com/" + blob[1] + "/" + blob[2]) : url
+        const markdown = /\.(md|markdown|mdx)$/i.test(raw.pathname)
+        if (!blob && !markdown && !/\.(txt|js|ts|tsx|json|py|css|declare)$/i.test(raw.pathname)) {
+            showPage(url)
+            return
+        }
+        const range = url.hash.match(/^#L(\d+)(?:-L?(\d+))?$/)
+        const title = raw.pathname.split("/").pop() + (range ? " " + url.hash : "")
+        const render = (text: string) => show(url.href, raw.href, title, text, !markdown)
+        render("Loading…")
+        fetch(raw, { credentials: "omit", referrerPolicy: "no-referrer", signal: AbortSignal.timeout(15000) })
+            .then(response => {
+                if (!response.ok) throw new Error(String(response.status))
+                return response.text()
+            }).then(text => {
+                if (range) text = text.split("\n").slice(Number(range[1]) - 1, Number(range[2] || range[1])).join("\n")
+                render(text)
+            }).catch(() => render("Couldn’t load this document. Try opening the original."))
+    }
+
     function keptUndo(map: string): string {
         try { return sessionStorage.getItem("ct-undo " + map) ?? "[]" } catch { return "[]" }
     }
@@ -1193,6 +1257,7 @@ App [ appName = "Cognitive Tours · Overview", theme = SanFrancisco,
                     ],
                 Markdown [ visible = { !app.editingText }, width = 100%, fontSize = 14, codeSize = 13,
                     textColor = { provided("theme").text },
+                    onLink(href: string) { app.followCardLink(href, "") },
                     text = { app.cardShown?.description || "No description yet." } ],
                 words: TextInput [ exists = { app.editingText }, width = 100%, multiline = true, wrap = true,
                     height = { Math.min(Math.max(contentHeight, 96), 320) },
@@ -2106,6 +2171,43 @@ App [ appName = "Cognitive Tours · Overview", theme = SanFrancisco,
     // before reading the files. A later successful write can't vouch for a failed one.
     hadSaveError: boolean = false,
     reviewData: DataSource [ url = "api/commit-review", schema = MapReview ],
+    linkRequest: number = 0,
+    linkOriginal: string = "",
+    linkBase: string = "",
+    linkTitle: string = "",
+    linkText: string = "",
+    linkSource: boolean = false,
+    followCardLink(href: string, base: string) {
+        linkRequest += 1
+        const request = linkRequest
+        readCardLink(href, base, (original: string, raw: string, title: string, text: string, source: boolean) => {
+            if (request != app.linkRequest) return
+            app.linkOriginal = original
+            app.linkBase = raw
+            app.linkTitle = title
+            app.linkText = text
+            app.linkSource = source
+            if (!app.reader.shown) app.reader.show()
+            })
+        },
+    reader: Dialog [ title = { app.linkTitle }, arrangement = { app.width < 500 ? "stack" : "fill" }, width = { Math.min(760, app.width - 32) },
+        buttons = { [({ id: "original", label: "Open original" }), ({ id: "copy", label: "Copy link" }),
+            ({ id: "close", label: "Close", cancel: true })] },
+        picked(id: string) {
+            app.linkRequest += 1
+            if (id == "original") app.openURL(app.linkOriginal)
+            if (id == "copy") copyText(app.linkOriginal)
+            },
+        body: View [ width = 100%, scrolls = y,
+            height = { Math.min(content.height, Math.max(80, app.height - 240)) },
+            content: View [ width = 100%, layout: SimpleLayout [ axis = y ],
+                Markdown [ exists = { !app.linkSource }, width = 100%, fontSize = 15, codeSize = 13,
+                    text = { app.linkText }, onLink(href: string) { app.followCardLink(href, app.linkBase) } ],
+                Text [ exists = { app.linkSource }, width = 100%, wrap = true, fontFamily = ["monospace"],
+                    fontSize = 13, text = { app.linkText } ]
+                ]
+            ]
+        ],
     review: Dialog [ title = "Review map changes", width = { Math.min(540, app.width - 32) }, arrangement = "stack",
         readyToRead: boolean = { this.shown && !app.save.busy },
         trackChanges = ["readyToRead"],
