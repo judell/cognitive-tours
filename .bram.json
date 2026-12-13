@@ -1,7 +1,8 @@
 {
   "server": {
-    "command": "npm run dev",
-    "port": 3000,
-    "path": "/"
+    "command": "node server.mjs --map maps/studio",
+    "port": 8300,
+    "path": "/declare/",
+    "data": ["maps/"]
   }
 }

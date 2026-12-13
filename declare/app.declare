@@ -540,15 +540,97 @@ class ExplainerNode extends FlowNode [ defaultPlacement = body,
 
 
 schema Waypoint [ id: string, label: string, type: string, position: Pt, description?: string,
-    opensDiagramId?: string, key?: string ]
+    diagramId?: string, opensDiagramId?: string, key?: string ]
 schema Link [ id: string, source: string, target: string, label?: string,
     sourceHandle: string, targetHandle: string, startMarker?: string, endMarker?: string, lineStyle?: string ]
 schema Diagram [ id: string, name: string ]
-schema Appearance [ waypointId: string, position: Pt ]
+schema Appearance [ waypointId: string, diagramId?: string, position: Pt ]
 schema TourStop [ waypointId: string ]
 schema Tour [ id: string, name: string, stops[]: TourStop ]
 schema DiagramFile [ diagram: Diagram, waypoints[]: Waypoint, appearances[]: Appearance, edges[]: Link, tours[]?: Tour ]
 schema Shown [ waypoints[]: Waypoint, edges[]: Link ]
+
+// What a delete took away, as the server answers it (server.mjs): a waypoint goes with its
+// appearances, its links and its tour stops, each stop with where it stood in its tour.
+// Undo hands it back to the server whole.
+
+schema RemovedStop [ tourId: string, index: number, stop: TourStop ]
+schema Removed [ waypoints[]: Waypoint, appearances[]: Appearance, edges[]: Link, stops[]: RemovedStop ]
+schema Undo [ id: string, removed: Removed ]
+
+// A write waiting its turn: the route under api/ and the body it sends.
+
+schema Job [ route: string, body: any ]
+
+// Ids as the React app makes them (w-<ms>-<6 random>), and the order map-files.ts keeps
+// records in, so a record added here sits where the server's copy sits.
+
+// The undo list, in the tab's session storage under one key per map, so it outlives a reload.
+// Storage that refuses (private mode, full) means an undo list for this page view only.
+
+script [ host = browser ] {
+    function keptUndo(map: string): string {
+        try { return sessionStorage.getItem("ct-undo " + map) ?? "[]" } catch { return "[]" }
+    }
+    function storeUndo(map: string, json: string): void {
+        try { sessionStorage.setItem("ct-undo " + map, json) } catch { }
+    }
+    }
+
+script {
+    function newId(prefix: string): string { return prefix + "-" + Date.now() + "-" + Math.random().toString(36).slice(2, 8) }
+    function byId(a: { id: string }, b: { id: string }): number { return a.id < b.id ? -1 : a.id > b.id ? 1 : 0 }
+    function byAppearance<T extends { waypointId: string, diagramId?: string | null }>(a: T, b: T): number {
+        if (a.waypointId != b.waypointId) return a.waypointId < b.waypointId ? -1 : 1
+        return (a.diagramId ?? "") < (b.diagramId ?? "") ? -1 : 1
+    }
+    function insertSorted<T>(list: T[], record: T, order: (a: T, b: T) => number): T[] {
+        const out = [...list]
+        const i = out.findIndex((r) => order(record, r) < 0)
+        if (i < 0) out.push(record); else out.splice(i, 0, record)
+        return out
+    }
+    }
+
+// The writes, one at a time and in order: a delete and its undo reach the server in the order
+// they were made. Each job is a POST to api/<route>; `answered` hears each reply.
+
+class Writer extends Node [
+    queue: Job[] = [],
+    job: Job? = null,
+    loading: boolean = { job != null },
+    loaded: boolean = false,            // some write has been answered
+    failed: boolean = false,
+    failure: string = "",
+    answered(j: Job, reply: object) { },
+    send(route: string, body: object) {
+        queue = [...queue, ({ route: route, body: body })]
+        if (job == null) next()
+        },
+    next() {
+        const j = queue.length > 0 ? queue[0] : null
+        job = j
+        if (j == null) return
+        queue = queue.slice(1)
+        req.url = "api/" + j.route
+        req.body = j.body
+        req.fetch()
+        },
+    req: DataSource [ method = "POST",
+        onLoad() {
+            const j = classroot.job
+            classroot.loaded = true
+            classroot.failed = false
+            if (j != null) classroot.answered(j, this.value as object)
+            classroot.next()
+            },
+        onError() {
+            classroot.failed = true
+            classroot.failure = "" + this.failure
+            classroot.next()
+            }
+        ]
+    ]
 
 // A crumb in the trail: a diagram's name, a link to it but for the last.
 
@@ -570,7 +652,7 @@ class WaypointBox extends FlowNode [ width = 196, padding = 12, snap = 0,
     stroke = { current ? Stroke(3, "#3156aa") : stopNumber > 0 ? Stroke(2, "#f59e0b") : Stroke(1, provided("theme").line) },
     onClick() {
         if (app.touring && app.tour.steps.some((s) => s.id == :id)) app.tour.jump(:id)
-        else { app.touring = false; app.cardRecord = :@ }
+        else { app.touring = false; app.openCard(:id) }
         },
     onDragEnd(e: DragEndEvent) {
         super.onDragEnd(e)
@@ -593,6 +675,29 @@ class WaypointBox extends FlowNode [ width = 196, padding = 12, snap = 0,
         width = 24, height = 24, cornerRadius = 12, fill = { classroot.current ? 0x3156aa : 0xf59e0b },
         accessibilityRole = image, accessibilityLabel = { "Stop " + classroot.stopNumber },
         TextLabel [ x = center, y = center, fontSize = 12, fontWeight = bold, textColor = white, text = { "" + classroot.stopNumber } ]
+        ],
+
+    // A link starts here: with its card open, a waypoint whose home is this diagram shows a
+    // grip on its right side. Drag the grip onto another box and the link is made; it
+    // belongs to this waypoint's file, so it is drawn here.
+
+    grip: View [ ignoreLayout = true, width = 22, height = 22, cornerRadius = 11,
+        visible = { app.cardId == :id && !app.touring && app.isHome(:id) },
+        dx: number = 0, dy: number = 0,
+        x = { classroot.width - 23 + dx },
+        y = { classroot.height / 2 - 23 + dy },
+        fill = #3156aa, stroke = Stroke(2, white),
+        accessibilityRole = image, accessibilityLabel = "Drag to another waypoint to link them",
+        onDrag(e: PointerEvent) { dx = e.deltaX; dy = e.deltaY },
+        onDragEnd(e: DragEndEvent) {
+            if (!e.canceled) {
+                let t: View? = app.viewAt(e.rootX, e.rootY, this)
+                while (t != null && !(t instanceof WaypointBox)) t = t.parent
+                if (t != null && t != classroot) app.addLink(classroot.nodeId, (t as WaypointBox).nodeId)
+                }
+            dx = 0; dy = 0
+            },
+        TextLabel [ x = center, y = center, fontSize = 15, fontWeight = bold, textColor = white, text = "+" ]
         ]
     ]
 
@@ -663,9 +768,14 @@ class MapLink extends FlowEdge [
 
 App [ appName = "Cognitive Tours · Overview", theme = SanFrancisco,
     selected: MapLink? = null,
-    cardRecord: Waypoint? = null,
+    // The open card names its waypoint; the record is read from the diagram shown, so an
+    // edit shows in the card at once.
+    cardId: string = "",
+    cardRecord: Waypoint? = { (app.shown.value?.waypoints ?? []).find((w) => w.id == app.cardId) ?? null },
+    editingText: boolean = false,       // the card's description is open in a field
+    openCard(id: string) { cardId = id; editingText = false },
     sideDock: boolean = { width >= 720 },
-    closeCard() { cardRecord = null; touring = false },
+    closeCard() { cardId = ""; editingText = false; touring = false },
     cardShown: Waypoint? = { app.touring ? app.stopRecord : app.cardRecord },
     // The card takes the corner that covers the least of the diagram: boxes and link labels.
     // It chooses when it opens, when the diagram changes or is refitted, and when the window
@@ -692,7 +802,9 @@ App [ appName = "Cognitive Tours · Overview", theme = SanFrancisco,
             }
         },
     keyBindings = { [...(cardShown ? [({ key: "Escape", command: "closeCard" })] : []),
-        ...(touring ? [({ key: "ArrowRight", command: "nextStop" }), ({ key: "ArrowLeft", command: "prevStop" })] : [])] },
+        ...(touring ? [({ key: "ArrowRight", command: "nextStop" }), ({ key: "ArrowLeft", command: "prevStop" })] : []),
+        ...(selected ? [({ key: "Delete", command: "deleteSelected" }), ({ key: "Backspace", command: "deleteSelected" })] : []),
+        ({ key: "Ctrl+Z", command: "undo", label: "Undo delete", enabled: undoStack.length > 0 })] },
     card: Card [ visible = { app.cardShown != null }, padding = 12,
         x = { app.cardCorner % 2 == 0 ? app.width - this.width - 12 : 12 },
         y = { app.cardCorner < 2 ? app.height - this.height - 12 : app.canvas.y + 12 },
@@ -701,6 +813,8 @@ App [ appName = "Cognitive Tours · Overview", theme = SanFrancisco,
         onChange() { afterSettle(() => app.placeCard()) },
         header: View [ width = 100%, layout: SimpleLayout [ axis = x, align = center, spacing = 8 ],
             Text [ flexes = true, fontWeight = semibold, text = { app.cardShown?.type ?? "" } ],
+            Button [ label = "Delete", visible = { !app.touring },
+                onClick() { const c = app.cardShown; if (c) app.deleteWaypoint(c.id) } ],
             Button [ label = { app.touring ? "End tour" : "Close" }, onClick() { app.closeCard() } ]
             ],
         stepper: View [ visible = { app.touring }, width = 100%, layout: SimpleLayout [ axis = x, align = center, spacing = 8 ],
@@ -710,15 +824,36 @@ App [ appName = "Cognitive Tours · Overview", theme = SanFrancisco,
             ],
         body: View [ width = 100%, scrolls = y,
             height = { Math.min(content.height, app.height * (app.sideDock ? 0.65 : 0.26)) },
+            // The words are edited where they are shown. The title is a field that looks like
+            // the title: Return or leaving it saves it, Escape takes the edit back, and an
+            // empty title is not saved. The description reads as Markdown until Edit opens it
+            // in a field; leaving the field saves it.
+
             content: View [ width = 100%, layout: SimpleLayout [ axis = y, spacing = 8 ],
-                Text [ width = 100%, fontWeight = bold, fontSize = 18, text = { app.cardShown?.label ?? "" } ],
-                Markdown [ width = 100%, text = { app.cardShown?.description || "No description yet." } ]
+                title: TextInput [ width = 100%, multiline = true, enterSubmits = true, wrap = true,
+                    fontWeight = bold, fontSize = 18, fill = null, stroke = null, accessibilityLabel = "Title",
+                    commitOn = "end",
+                    value = { app.cardShown?.label ?? "" },
+                    commit(v: string) { const c = app.cardShown; if (c) app.retitle(c.id, v.trim()) },
+                    onEnter() { }
+                    ],
+                Markdown [ visible = { !app.editingText }, width = 100%, text = { app.cardShown?.description || "No description yet." } ],
+                words: TextInput [ exists = { app.editingText }, width = 100%, multiline = true, wrap = true,
+                    height = { Math.min(Math.max(contentHeight, 96), 320) },
+                    accessibilityLabel = "Description", placeholder = "Description, in Markdown",
+                    commitOn = "end",
+                    value = { app.cardShown?.description ?? "" },
+                    commit(v: string) { const c = app.cardShown; if (c) app.describe(c.id, v) },
+                    onInit() { afterSettle(() => Focus.focus(this)) }
+                    ],
+                Button [ visible = { !app.touring }, label = { app.editingText ? "Done" : "Edit description" },
+                    onClick() { app.editingText = !app.editingText } ]
                 ]
             ]
         ],
     ports: string[] = ["top-left", "top", "top-right", "right-top", "right", "right-bottom",
         "bottom-right", "bottom", "bottom-left", "left-bottom", "left", "left-top"],
-    tabOrder() { return [fit, top, canvas, card] },
+    tabOrder() { return [fit, top, canvas, card, toast] },
     fill = { provided("theme").background },
 
     // Which diagram is shown is the URL's: a door or a crumb writes it, Back undoes it.
@@ -726,7 +861,7 @@ App [ appName = "Cognitive Tours · Overview", theme = SanFrancisco,
     location = "d-map",
     diagramId: string = { app.location || "d-map" },
     trackChanges = ["diagramId", "ready"],
-    onChange() { cardRecord = null; selected = null; afterSettle(() => { app.canvas.fitToContent(32); app.placeCard() }) },
+    onChange() { cardId = ""; editingText = false; selected = null; afterSettle(() => { app.canvas.fitToContent(32); app.placeCard() }) },
 
     // Every diagram a door reaches, loaded one file at a time into one dataset.
 
@@ -746,16 +881,161 @@ App [ appName = "Cognitive Tours · Overview", theme = SanFrancisco,
     // atlas takes it at once, so the move outlasts a trip to another diagram; the local
     // server takes the request. A waypoint that only appears here moves its appearance.
 
-    save: DataSource [ url = "api/move", method = "POST" ],
+    save: Writer [ answered(j: Job, reply: object) { app.heard(j, reply) } ],
     moved(id: string, x: number, y: number) {
         const i = files.findIndex((f) => f.diagram.id == diagramId)
         const w = i < 0 ? -1 : files[i].waypoints.findIndex((v) => v.id == id)
         const a = i < 0 ? -1 : files[i].appearances.findIndex((v) => v.waypointId == id)
         if (w >= 0) atlas.set(["files", i, "waypoints", w, "position"], { x: x, y: y })
         else if (a >= 0) atlas.set(["files", i, "appearances", a, "position"], { x: x, y: y })
-        save.body = { diagramId: diagramId, waypointId: id, x: x, y: y }
-        save.fetch()
+        save.send("move", ({ diagramId: diagramId, waypointId: id, x: x, y: y }))
         },
+
+    // Every other edit works the same way: the atlas changes at once, so the screen follows,
+    // and one request tells the server, which makes the same change to the files (server.mjs).
+
+    homeIndex(id: string) -> number { return files.findIndex((f) => f.waypoints.some((w) => w.id == id)) },
+    isHome(id: string) -> boolean { return app.fileOf(app.diagramId)?.waypoints.some((w) => w.id == id) ?? false },
+
+    retitle(id: string, label: string) {
+        const i = homeIndex(id)
+        const w = i < 0 ? -1 : files[i].waypoints.findIndex((v) => v.id == id)
+        if (w < 0 || label == "" || files[i].waypoints[w].label == label) return
+        atlas.set(["files", i, "waypoints", w, "label"], label)
+        save.send("retitle", ({ waypointId: id, label: label }))
+        },
+    describe(id: string, text: string) {
+        const i = homeIndex(id)
+        const w = i < 0 ? -1 : files[i].waypoints.findIndex((v) => v.id == id)
+        if (w < 0 || (files[i].waypoints[w].description ?? "") == text) return
+        atlas.set(["files", i, "waypoints", w, "description"], text)
+        save.send("describe", ({ waypointId: id, description: text }))
+        },
+
+    // A double-click on the empty diagram makes a waypoint there, its home this diagram, and
+    // opens its card with the title ready to type. Nothing is pushed aside to make room.
+
+    addWaypoint(x: number, y: number) {
+        const i = files.findIndex((f) => f.diagram.id == diagramId)
+        if (i < 0) return
+        const w: Waypoint = ({ id: newId("w"), label: "New waypoint", type: "Feature",
+            position: ({ x: Math.round(x - 98), y: Math.round(y - 30) }), diagramId: diagramId, opensDiagramId: null })
+        atlas.set(["files", i, "waypoints"], insertSorted(files[i].waypoints, w, byId))
+        save.send("add-waypoint", ({ id: w.id, label: w.label, type: w.type, position: w.position, diagramId: diagramId }))
+        touring = false
+        openCard(w.id)
+        afterSettle(() => { Focus.focus(app.card.body.content.title); app.placeCard() })
+        },
+
+    // A link from one box to another, each end on the side that faces the other.
+
+    addLink(source: string, target: string) {
+        const a = canvas.nodeById(source), b = canvas.nodeById(target), i = homeIndex(source)
+        if (a == null || b == null || i < 0 || source == target) return
+        const dx = b.x + b.width / 2 - a.x - a.width / 2, dy = b.y + b.height / 2 - a.y - a.height / 2
+        const across = Math.abs(dx) >= Math.abs(dy)
+        const e: Link = ({ id: newId("e"), source: source, target: target,
+            sourceHandle: across ? (dx >= 0 ? "right" : "left") : (dy >= 0 ? "bottom" : "top"),
+            targetHandle: across ? (dx >= 0 ? "left" : "right") : (dy >= 0 ? "top" : "bottom") })
+        atlas.set(["files", i, "edges"], insertSorted(files[i].edges, e, byId))
+        save.send("add-link", e)
+        },
+
+    // A delete takes away everything that names the waypoint, in every file loaded, and keeps
+    // it for Undo. The server does the same to every file, and its answer, which reaches
+    // files this page never loaded, replaces what Undo keeps (`heard`).
+
+    deleteWaypoint(id: string) {
+        const label = files.flatMap((f) => f.waypoints).find((w) => w.id == id)?.label ?? ""
+        const removed: Removed = ({ waypoints: [], appearances: [], edges: [], stops: [] })
+        const next = files.map((f) => {
+            removed.waypoints.push(...f.waypoints.filter((w) => w.id == id))
+            removed.appearances.push(...f.appearances.filter((a) => a.waypointId == id))
+            removed.edges.push(...f.edges.filter((e) => e.source == id || e.target == id))
+            const tours = (f.tours ?? []).map((t) => {
+                t.stops.forEach((s, k) => { if (s.waypointId == id) removed.stops.push(({ tourId: t.id, index: k, stop: s })) })
+                return ({ ...t, stops: t.stops.filter((s) => s.waypointId != id) })
+                })
+            return ({ ...f, waypoints: f.waypoints.filter((w) => w.id != id), appearances: f.appearances.filter((a) => a.waypointId != id),
+                edges: f.edges.filter((e) => e.source != id && e.target != id), tours: tours })
+            })
+        if (removed.waypoints.length == 0) return
+        atlas.set(["files"], next)
+        if (cardId == id) closeCard()
+        selected = null
+        remember(id, removed, "Deleted “" + label + "”")
+        save.send("delete-waypoint", ({ waypointId: id }))
+        },
+    deleteLink(id: string) {
+        const removed: Removed = ({ waypoints: [], appearances: [], edges: files.flatMap((f) => f.edges).filter((e) => e.id == id), stops: [] })
+        if (removed.edges.length == 0) return
+        atlas.set(["files"], files.map((f) => ({ ...f, edges: f.edges.filter((e) => e.id != id) })))
+        selected = null
+        remember(id, removed, "Deleted a link")
+        save.send("delete-link", ({ edgeId: id }))
+        },
+    deleteSelected() { const s = selected; if (s) deleteLink(s.edgeId) },
+
+    // Undo: the last twenty deletes in this tab, last first; ⌘Z, the toast's Undo, or the top
+    // bar's Undo delete. The list is kept in the tab's session storage, so a reload (yours, or
+    // Bram's after a save) doesn't lose it; it starts from there and is written back on change.
+
+    undoStack: Undo[] = { JSON.parse(keptUndo(app.base)) as Undo[] },
+    keepUndo() { storeUndo(app.base, JSON.stringify(undoStack)) },
+    remember(id: string, removed: Removed, message: string) {
+        undoStack = [...undoStack, ({ id: id, removed: removed })].slice(-20)
+        keepUndo()
+        toast.say(message, ({ id: "undo", label: "Undo" }))
+        },
+    undo() {
+        const u = undoStack.length > 0 ? undoStack[undoStack.length - 1] : null
+        if (u == null) return
+        undoStack = undoStack.slice(0, -1)
+        keepUndo()
+        atlas.set(["files"], restored(files, u.removed))
+        save.send("restore", ({ removed: u.removed }))
+        toast.close()
+        },
+    // The files with what a delete removed put back where each record sorts, each stop at
+    // its old index: the server's restore, on the atlas.
+    restored(from: DiagramFile[], r: Removed) -> DiagramFile[] {
+        const next = from.map((f) => ({ ...f }))
+        const at = (d: string) => Math.max(0, next.findIndex((f) => f.diagram.id == d))
+        for (const w of r.waypoints) {
+            const i = at(w.diagramId ?? "d-map")
+            if (!next[i].waypoints.some((v) => v.id == w.id)) next[i] = ({ ...next[i], waypoints: insertSorted(next[i].waypoints, w, byId) })
+            }
+        for (const a of r.appearances) {
+            const i = next.findIndex((f) => f.diagram.id == a.diagramId)
+            if (i >= 0) next[i] = ({ ...next[i], appearances: insertSorted(next[i].appearances, a, byAppearance) })
+            }
+        for (const e of r.edges) {
+            const i = Math.max(0, next.findIndex((f) => f.waypoints.some((w) => w.id == e.source)))
+            if (!next[i].edges.some((v) => v.id == e.id)) next[i] = ({ ...next[i], edges: insertSorted(next[i].edges, e, byId) })
+            }
+        for (const s of [...r.stops].sort((p, q) => p.index - q.index)) {
+            const i = next.findIndex((f) => (f.tours ?? []).some((t) => t.id == s.tourId))
+            if (i < 0) continue
+            next[i] = ({ ...next[i], tours: (next[i].tours ?? []).map((t) => {
+                if (t.id != s.tourId) return t
+                const stops = [...t.stops]
+                stops.splice(Math.min(s.index, stops.length), 0, s.stop)
+                return ({ ...t, stops: stops })
+                }) })
+            }
+        return next
+        },
+    heard(j: Job, reply: object) {
+        const removed = (reply as { removed?: Removed }).removed
+        const body = j.body as { waypointId?: string, edgeId?: string }
+        const id = j.route == "delete-waypoint" ? body.waypointId : j.route == "delete-link" ? body.edgeId : null
+        if (removed == null || id == null) return
+        undoStack = undoStack.map((u) => (u.id == id ? ({ id: u.id, removed: removed }) : u))
+        keepUndo()
+        },
+    toast: Toast [ duration = 10000,
+        picked(id: string) { if (id == "undo") app.undo() }
+        ],
 
     // The diagram on screen: its own waypoints, and those it shows from other files at its own positions.
 
@@ -798,7 +1078,7 @@ App [ appName = "Cognitive Tours · Overview", theme = SanFrancisco,
             actionLabel: i < stops.length - 1 ? "Next" : "" }))
         },
     stopRecord: Waypoint? = { (app.shown.value?.waypoints ?? []).find((w) => w.id == app.tour.stepId) ?? null },
-    startTour() { touring = true; cardRecord = null; tour.restart() },
+    startTour() { touring = true; cardId = ""; editingText = false; tour.restart() },
     nextStop() { tour.advance() },
     prevStop() { const s = tour.steps[tour.stepIndex - 1]; if (s) tour.jump(s.id) },
     showStop(id: string) {
@@ -811,12 +1091,14 @@ App [ appName = "Cognitive Tours · Overview", theme = SanFrancisco,
         y = { app.fit.y + app.fit.height + 8 }, width = 100%, height = { app.height - this.y },
         trackChanges = ["width", "height"],
         onChange() { afterSettle(() => app.placeCard()) },
-        onClick() { app.closeCard() },
+        onClick() { app.closeCard(); app.selected = null },
+        onDoubleClick(e: PointerEvent) { app.addWaypoint((e.x - this.panX) / this.zoom, (e.y - this.panY) / this.zoom) },
         nodeById(id: string) -> FlowNode? {
             return (surface.childViews as FlowNode[]).find(n => n.nodeId == id) ?? null
             },
         WaypointBox [ datapath = :waypoints[], identityKey = :key ],
-        MapLink [ datapath = :edges[], edgeId = :id, label = { :label ?? "" },
+        // A link with no words still has a pill to press, so any link can be selected.
+        MapLink [ datapath = :edges[], edgeId = :id, label = { (:label ?? "") || "·" },
             from = { app.canvas.nodeById(:source) }, to = { app.canvas.nodeById(:target) } ]
         ],
     fit: Button [ x = 12, y = 12, label = "Fit diagram", onClick() { app.canvas.fitToContent(32); app.placeCard() } ],
@@ -830,7 +1112,9 @@ App [ appName = "Cognitive Tours · Overview", theme = SanFrancisco,
         Text [ fontSize = 14, visible = { app.save.loading || app.save.loaded },
             textColor = { app.save.failed ? 0xb42318 : 0x067647 },
             text = { app.save.loading ? "Saving…" : app.save.failed ? "Not saved (" + app.save.failure + ")" : "Saved" } ],
+        Button [ visible = { app.selected != null }, label = "Delete link", onClick() { app.deleteSelected() } ],
+        Button [ visible = { app.undoStack.length > 0 }, label = "Undo delete", onClick() { app.undo() } ],
         Text [ fontSize = 14, textColor = gray,
-            text = { app.selected ? "Drag a ring to a blue port on the same box." : "Select a link label to change its ports." } ]
+            text = { app.selected ? "Drag a ring to a blue port on the same box." : "Double-click the diagram to add a waypoint; select a link label to change it." } ]
         ]
     ]
