@@ -100,6 +100,36 @@ export default async ({ drive, expect, page }) => {
   await drive.call("app", "closeCard");
   await drive.settleMotion();
 
+  // ── The cards' text size (Dec 14): − and + on the card's header step one setting through five
+  // sizes, kept in local storage (ct-text-size) and read by every card; it comes back on reload.
+  const sizes = () => page.evaluate(() => {
+    const a = window.__declare.find("app"), c = a.card.body.content;
+    return { step: a.textStep, size: a.textSize, title: a.ts(16), words: c.childViews.find((v) => v.text != null && v.codeSize != null).fontSize, type: a.card.header.childViews[0].fontSize };
+  });
+  const textKept = () => page.evaluate(() => { try { return localStorage.getItem("ct-text-size") } catch { return "refused" } });
+  await drive.click('app.canvas.surface."Make a podcast: Edit/annotate an audio or video recording"');
+  await drive.settleMotion();
+  expect(await drive.read("app.card.visible")).toBe(true);
+  expect(await sizes()).toEqual({ step: 2, size: 1, title: 16, words: 14, type: 12 });   // as written
+  expect(await textKept()).toBe(null);                                                   // nothing kept until stepped
+  await expect.visible("app.card.header.smaller");
+  await expect.visible("app.card.header.larger");
+  await drive.click("app.card.header.larger");
+  await drive.settleMotion();
+  expect(await sizes()).toEqual({ step: 3, size: 1.1, title: 17.5, words: 15.5, type: 13 });
+  await drive.click("app.card.header.larger");
+  await drive.settleMotion();
+  expect((await sizes()).step).toBe(4);
+  expect(await drive.read("app.card.header.larger.disabled")).toBe(true);           // the end
+  for (let i = 0; i < 4; i++) { await drive.click("app.card.header.smaller"); await drive.settleMotion(); }
+  expect(await sizes()).toEqual({ step: 0, size: 0.85, title: 13.5, words: 12, type: 10 });
+  expect(await drive.read("app.card.header.smaller.disabled")).toBe(true);
+  expect(await textKept()).toBe("0");
+  await reload();
+  expect(await drive.read("app.textStep")).toBe(0);                                      // back after a reload
+  await page.evaluate(() => localStorage.removeItem("ct-text-size"));
+  expect((await drive.requests()).filter((r) => r.method != "GET" && !r.path.endsWith("/declare/api/log")).length).toBe(0);   // nothing written
+
   // ── Storage that refuses: the viewer fits as before, and zooming still works.
   await page.evaluateOnNewDocument(() => {
     Object.defineProperty(window, "localStorage", { configurable: true, get() { throw new DOMException("denied", "SecurityError"); } });

@@ -127,7 +127,7 @@ export default async ({ drive, expect, page }) => {
   await page.getByRole("menuitemradio", { name: /A quick look/ }).click();
   await drive.settleMotion();
   expect(await drive.read("app.touring")).toBe(true);
-  await expect.text("app.card.stepper.count", "1 of 3");
+  await expect.text("app.card.header.stepper.count", "1 of 3");
   await drive.click("app.tools.next");
   await drive.settleMotion();
   expect(await drive.read("app.tour.stepId")).toBe(PROVIDER);
@@ -170,7 +170,7 @@ export default async ({ drive, expect, page }) => {
   await drive.settleMotion();
   expect(await drive.read("app.touring")).toBe(true);
   expect(await drive.read("app.pickedTour.name")).toBe("The transcription pipeline");
-  await drive.click('app.card.header."End tour"');
+  await drive.key("Escape");   // ends the tour: a stop's card has no End tour (Dec 14)
   await drive.settleMotion();
   expect(await drive.read("app.pickedTour")).toBe(null);
   expect(await badge(PODCAST)).toBe(0);

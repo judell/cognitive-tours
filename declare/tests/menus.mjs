@@ -81,13 +81,13 @@ export default async ({ drive, expect, page }) => {
   expect(await drive.read("app.touring")).toBe(true);
   expect(await drive.read("app.tourRecord.name")).toBe("The transcription pipeline");
   expect(await drive.read("app.tour.stepIndex")).toBe(0);
-  await expect.text("app.card.stepper.count", "1 of 16");
+  await expect.text("app.card.header.stepper.count", "1 of 16");
   await drive.click("app.tools.tours");
   await drive.settleMotion();
   await expect(page.getByRole("menuitemradio", { name: /The transcription pipeline/, checked: true })).toBeVisible();
   await drive.key("Escape");
   await drive.settleMotion();
-  await drive.click('app.card.header."End tour"');
+  await drive.key("Escape");   // ends the tour: a stop's card has no End tour (Dec 14)
   await drive.settleMotion();
   expect(await drive.read("app.touring")).toBe(false);
 

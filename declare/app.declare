@@ -686,6 +686,14 @@ script [ host = browser ] {
     }
     // Each diagram's view (pan and zoom), kept across reloads in this browser's local storage,
     // under one key per map folder and diagram. Storage that refuses means no view kept.
+    // The cards' text size step (0–4, 2 the sizes as written), kept in this browser's local
+    // storage, so it holds across reloads and maps. Storage that refuses means the sizes as written.
+    function keptTextStep(): number {
+        try { const v = localStorage.getItem("ct-text-size"); return v == null ? 2 : Math.max(0, Math.min(4, Math.round(Number(v)) || 0)) } catch { return 2 }
+    }
+    function storeTextStep(n: number): void {
+        try { localStorage.setItem("ct-text-size", String(n)) } catch { }
+    }
     function keptView(key: string): string {
         try { return localStorage.getItem("ct-view " + key) ?? "" } catch { return "" }
     }
@@ -1006,6 +1014,7 @@ class Glyph extends Control [ width = { size + 8 }, height = { size + 8 }, corne
 class Quiet extends Control [ height = 28, cornerRadius = 6, padding = [0, 8, 0, 8],
     label: string = "",
     labelSize: number = 13,
+    weight: string = "medium",   // "normal" in the cards (Jon, Dec 14: "the default font weight is too strong")
     primary: boolean = false,
     iconSize = 12,
     accessibilityLabel = { label },
@@ -1018,10 +1027,13 @@ class Quiet extends Control [ height = 28, cornerRadius = 6, padding = [0, 8, 0,
     opacity = { disabled ? provided("theme").disabledOpacity : 1 },
     stroke = { focusVisible ? Stroke(3, ink) : app.accessibilitySettings.increaseContrast ? Stroke(1, ink) : null },
     layout: SimpleLayout [ axis = x, spacing = 4, align = center ],
-    cap: TextLabel [ maxLines = 1, fontSize = { classroot.labelSize }, fontWeight = medium, shrinks = true, textColor = { classroot.ink },
+    cap: TextLabel [ maxLines = 1, fontSize = { classroot.labelSize }, fontWeight = { classroot.weight as FontWeight }, shrinks = true, textColor = { classroot.ink },
         visible = { classroot.label != "" }, text = { classroot.label } ],
     trail: IconHost [ kind = { classroot._rightIcon }, ink = { classroot.ink } ]
     ]
+
+// The − and + on a card's header: a Quiet made small and subtle, 12 px in muted ink.
+class TextStep extends Quiet [ height = 22, padding = [0, 5, 0, 5], labelSize = 12, weight = "normal", ink = { provided("theme").textMuted } ]
 
 class WaypointBox extends FlowNode [ width = { app.waypointWidth(:label, :type, !!:opensDiagramId) }, snap = 0,
     // A door keeps room in its bottom-right corner for its arrow.
@@ -1220,6 +1232,15 @@ App [ appName = "Cognitive Tours · Overview", theme = SanFrancisco,
     editingText: boolean = false,       // the card's description is open in a field
     openCard(id: string) { cardId = id; editingText = false; selected = null },
     sideDock: boolean = { width >= 720 },
+    // The cards' text size (Jon, Dec 14: "quieter and a bit smaller … add a plus/minus for the
+    // font. Small and subtle. Whose setting is remembered across the session in all modals"):
+    // one setting, five sizes, stepped by − and + on a card's header, read by every card and
+    // the Commit review; ts(n) is a size as written, scaled.
+    textSizes: number[] = [0.85, 0.92, 1, 1.1, 1.2],
+    textStep: number = { keptTextStep() },
+    textSize: number = { app.textSizes[app.textStep] },
+    ts(n: number) -> number { return Math.round(n * textSize * 2) / 2 },
+    stepText(d: number) { textStep = Math.max(0, Math.min(textSizes.length - 1, textStep + d)); storeTextStep(textStep) },
     // Under 720 px the card docks under the map, which ends above it, so it covers nothing.
     dockedCard: View = { app.selected != null ? app.linkCard : app.card },
     dockHeight: number = { !app.sideDock && app.dockedCard.visible ? app.dockedCard.height + 12 : 0 },
@@ -1324,35 +1345,35 @@ App [ appName = "Cognitive Tours · Overview", theme = SanFrancisco,
                 if (app.card.visible && !app.textOpen) Accessibility.announce((app.touring && !app.previewing ? "Stop " + app.tour.title + ". " : "") + (app.cardShown?.label ?? ""))
                 })
             },
-        // The type, then Delete and Close at the right. On a card too narrow for the type's
-        // name beside them (a long type, a window just wide enough to dock the card at the
-        // side), the type takes a line of its own and the buttons go under it, at the right.
+        // The type at the left; − and +, Delete and Close at the right. The row wraps (Jon,
+        // Dec 14: "a wrap, not a break"): on a card too narrow for them all, the last buttons go
+        // under, at the right, and the type keeps its line.
         header: View [ width = 100%,
-            crowded: boolean = { app.retypable && this.typePick.width + 8 + this.acts.need > this.width },
-            layout: SimpleLayout [ axis = { app.card.header.crowded ? "y" : "x" }, align = { app.card.header.crowded ? "start" : "center" },
-                spacing = { app.card.header.crowded ? 6 : 8 } ],
+            layout: WrappingLayout [ spacing = 8, rowSpacing = 4, align = center, justify = end ],
             // The type: a pop-up of every type where it can be changed, plain words elsewhere.
-            Text [ visible = { !app.retypable }, flexes = true, fontSize = 13, textColor = { provided("theme").textMuted }, text = { app.cardShown?.type ?? "" } ],
-            typePick: Quiet [ visible = { app.retypable }, label = { app.cardShown?.type ?? "" }, menu = { app.typeMenu },
+            Text [ visible = { !app.retypable }, fontSize = { app.ts(12) }, textColor = { provided("theme").textMuted }, text = { app.cardShown?.type ?? "" } ],
+            typePick: Quiet [ weight = "normal", visible = { app.retypable }, label = { app.cardShown?.type ?? "" }, menu = { app.typeMenu },
                 accessibilityLabel = { "Type: " + (app.cardShown?.type ?? "") } ],
-            acts: View [ flexes = true,
-                need: number = { (this.del.visible ? this.del.width + 8 : 0) + this.close.width },
-                State [ applied = { app.card.header.crowded }, flexes = false, width = 100% ],
-                layout: SimpleLayout [ axis = x, align = center, spacing = 8 ],
-                Spacer [ ],
-                del: Quiet [ label = "Delete", visible = { app.editable && !app.touring },
-                    onClick() { const c = app.cardShown; if (c) app.deleteWaypoint(c.id) } ],
-                close: Quiet [ ink = { provided("theme").textMuted },
-                    label = { app.previewing ? "Back to tour" : app.touring ? "End tour" : "Close" },
-                    onClick() { app.closeCard() } ]
-                ]
+            Spacer [ ],
+            // Where the tour is: "2 of 16", said "Stop 2 of 16", in the header's line between the
+            // type and the buttons (Jon, Dec 14: "those counters should top align"). Prev and
+            // Next are in the toolbar.
+            stepper: View [ visible = { app.touring && !app.previewing }, layout: SimpleLayout [ axis = x, align = center ],
+                count: Text [ fontSize = { app.ts(12) }, textColor = { provided("theme").textMuted }, text = { app.tour.title },
+                    accessibilityLabel = { "Stop " + app.tour.title } ]
+                ],
+            Spacer [ visible = { app.touring && !app.previewing } ],
+            smaller: TextStep [ label = "−", accessibilityLabel = "Smaller text", disabled = { app.textStep <= 0 }, onClick() { app.stepText(-1) } ],
+            larger: TextStep [ label = "+", accessibilityLabel = "Larger text", disabled = { app.textStep >= app.textSizes.length - 1 }, onClick() { app.stepText(1) } ],
+            del: Quiet [ weight = "normal", label = "Delete", visible = { app.editable && !app.touring },
+                onClick() { const c = app.cardShown; if (c) app.deleteWaypoint(c.id) } ],
+            // No End tour on a stop's card (Jon, Dec 14: "unnecessary; clicking outside the box
+            // does the same thing"): a press on the diagram, or Escape, ends the tour.
+            close: Quiet [ weight = "normal", ink = { provided("theme").textMuted }, visible = { !app.touring || app.previewing },
+                label = { app.previewing ? "Back to tour" : "Close" },
+                onClick() { app.closeCard() } ]
             ],
-        // Where the tour is: "2 of 16", said "Stop 2 of 16". Prev and Next are in the toolbar.
-        stepper: View [ visible = { app.touring && !app.previewing }, width = 100%, layout: SimpleLayout [ axis = x, align = center, spacing = 8 ],
-            count: Text [ flexes = true, fontSize = 13, textColor = { provided("theme").textMuted }, textAlign = center, text = { app.tour.title },
-                accessibilityLabel = { "Stop " + app.tour.title } ]
-            ],
-        tourTitle: Text [ visible = { app.touring }, width = 100%, fontSize = 13,
+        tourTitle: Text [ visible = { app.touring }, width = 100%, fontSize = { app.ts(12) },
             textColor = { provided("theme").textMuted }, text = { (app.pickedTour?.name ?? "") + (app.previewing ? " · Paused at " + app.tour.title : "") },
             tooltipLabel = { app.tourTip(app.pickedTour?.description ?? "") } ],
         body: View [ width = 100%, scrolls = y,
@@ -1362,22 +1383,25 @@ App [ appName = "Cognitive Tours · Overview", theme = SanFrancisco,
             // empty title is not saved. The description reads as Markdown until Edit opens it
             // in a field; leaving the field saves it.
 
-            content: View [ width = 100%, layout: SimpleLayout [ axis = y, spacing = 8 ],
-                Text [ visible = { !app.editable }, width = 100%, fontWeight = medium, fontSize = 18,
+            // The title sits close to what is above and below it (spacing 6, no padding of its
+            // own); the description reads at a leading of 1.35 (Jon, Dec 14: "a bit more line
+            // space in the body text, a bit less margin above and below the title").
+            content: View [ width = 100%, layout: SimpleLayout [ axis = y, spacing = 6 ],
+                Text [ visible = { !app.editable }, width = 100%, fontWeight = medium, fontSize = { app.ts(16) },
                     accessibilityRole = heading, accessibilityLevel = 2,
                     text = { app.cardShown?.label ?? "" } ],
                 title: TextInput [ exists = { app.editable }, width = 100%, multiline = true, enterSubmits = true, wrap = true,
-                    fontWeight = medium, fontSize = 18, fill = null, stroke = null, padding = [2, 0, 2, 0], accessibilityLabel = "Title",
+                    fontWeight = medium, fontSize = { app.ts(16) }, fill = null, stroke = null, padding = 0, accessibilityLabel = "Title",
                     commitOn = "end",
                     value = { app.cardShown?.label ?? "" },
                     commit(v: string) { const c = app.cardShown; if (c) app.retitle(c.id, v.trim()) },
                     onEnter() { }
                     ],
-                Markdown [ visible = { !app.editingText }, width = 100%, fontSize = 16, codeSize = 15,
+                Markdown [ visible = { !app.editingText }, width = 100%, fontSize = { app.ts(14) }, codeSize = { app.ts(13) }, lineHeight = 1.35,
                     textColor = { provided("theme").text },
                     onLink(href: string) { app.followCardLink(href, "") },
                     text = { app.cardShown?.description || "No description yet." } ],
-                words: TextInput [ exists = { app.editingText }, width = 100%, multiline = true, wrap = true,
+                words: TextInput [ exists = { app.editingText }, width = 100%, multiline = true, wrap = true, fontSize = { app.ts(14) },
                     height = { Math.min(Math.max(contentHeight, 96), 320) },
                     accessibilityLabel = "Description", placeholder = "Description, in Markdown",
                     commitOn = "end",
@@ -1385,24 +1409,24 @@ App [ appName = "Cognitive Tours · Overview", theme = SanFrancisco,
                     commit(v: string) { const c = app.cardShown; if (c) app.describe(c.id, v) },
                     onInit() { afterSettle(() => Focus.focus(this)) }
                     ],
-                Quiet [ visible = { app.editable && !app.touring }, label = { app.editingText ? "Done" : "Edit description" },
+                Quiet [ weight = "normal", visible = { app.editable && !app.touring }, label = { app.editingText ? "Done" : "Edit description" },
                     onClick() { app.editingText = !app.editingText } ],
                 // The other diagrams it is on, and, where the map can be saved: on its home
                 // diagram, Show on… (the diagrams it isn't on yet); shown here from elsewhere,
                 // Remove from this diagram (the appearance, not the waypoint; undoable).
                 // The diagram it opens (a door): on its home diagram, where the map can be saved,
                 // a pop-up of the diagrams it could open, and Nothing; elsewhere plain words.
-                opens: Quiet [ visible = { app.doorPickable }, menu = { app.doorMenu },
+                opens: Quiet [ weight = "normal", visible = { app.doorPickable }, menu = { app.doorMenu },
                     label = { app.opensName == "" ? "Opens…" : "Opens: " + app.opensName },
                     accessibilityLabel = { app.opensName == "" ? "Opens a diagram" : "Opens: " + app.opensName } ],
-                opensText: Text [ visible = { !app.doorPickable && app.opensName != "" }, width = 100%, fontSize = 13,
+                opensText: Text [ visible = { !app.doorPickable && app.opensName != "" }, width = 100%, fontSize = { app.ts(12) },
                     textColor = { provided("theme").textMuted }, text = { "Opens " + app.opensName } ],
-                alsoOn: Text [ visible = { app.alsoOn != "" }, width = 100%, fontSize = 13,
+                alsoOn: Text [ visible = { app.alsoOn != "" }, width = 100%, fontSize = { app.ts(12) },
                     textColor = { provided("theme").textMuted }, text = { "Also on: " + app.alsoOn } ],
                 places: View [ visible = { app.editable && !app.touring && (app.showOnRows.length > 0 || app.appearsHere) },
                     layout: SimpleLayout [ axis = x, spacing = 8, align = center ],
-                    showOn: Quiet [ visible = { app.showOnRows.length > 0 }, label = "Show on…", menu = { app.showOnMenu } ],
-                    removeHere: Quiet [ visible = { app.appearsHere }, label = "Remove from this diagram",
+                    showOn: Quiet [ weight = "normal", visible = { app.showOnRows.length > 0 }, label = "Show on…", menu = { app.showOnMenu } ],
+                    removeHere: Quiet [ weight = "normal", visible = { app.appearsHere }, label = "Remove from this diagram",
                         onClick() { app.removeAppearance() } ]
                     ]
                 ]
@@ -1410,23 +1434,23 @@ App [ appName = "Cognitive Tours · Overview", theme = SanFrancisco,
         tourPart: View [ exists = { app.tourEditable }, width = 100%, padding = [6, 0, 0, 0],
             stroke = { [Stroke(1, provided("theme").line), null, null, null] },
             layout: SimpleLayout [ axis = y, spacing = 4 ],
-            tourName: TextInput [ visible = { !app.touring || app.editingTour }, width = 100%, fontSize = 16, fill = null, stroke = null,
+            tourName: TextInput [ visible = { !app.touring || app.editingTour }, width = 100%, fontSize = { app.ts(14) }, fill = null, stroke = null,
                 accessibilityLabel = "Tour name", commitOn = "end",
                 value = { app.pickedTour?.name ?? "" },
                 commit(v: string) { app.renameTour(v.trim()) }
                 ],
             // contentHeight counts only the padding here. Include the wrapped text.
-            tourAbout: TextInput [ visible = { !app.touring || app.editingTour }, fontSize = 16, width = 100%, multiline = true, wrap = true, padding = 10,
+            tourAbout: TextInput [ visible = { !app.touring || app.editingTour }, fontSize = { app.ts(14) }, width = 100%, multiline = true, wrap = true, padding = 10,
                 height = { Math.min(Math.max(this._native.textHeight + 20, 36), 120) },
                 accessibilityLabel = "Tour description", placeholder = "What this tour is about", commitOn = "end",
                 value = { app.pickedTour?.description ?? "" },
                 commit(v: string) { app.describeTour(v) }
                 ],
             stops: View [ layout: SimpleLayout [ axis = x, spacing = 8, align = center ],
-                Quiet [ visible = { app.touring }, label = { app.editingTour ? "Done" : "Edit tour" },
+                Quiet [ weight = "normal", visible = { app.touring }, label = { app.editingTour ? "Done" : "Edit tour" },
                     ink = { provided("theme").textMuted }, onClick() { app.editingTour = !app.editingTour } ],
-                addStop: Quiet [ visible = { app.canAddStop }, label = "Add to tour", onClick() { app.addStop() } ],
-                removeStop: Quiet [ ink = { provided("theme").textMuted }, visible = { app.isStop }, label = "Remove from tour", onClick() { app.removeStop() } ]
+                addStop: Quiet [ weight = "normal", visible = { app.canAddStop }, label = "Add to tour", onClick() { app.addStop() } ],
+                removeStop: Quiet [ weight = "normal", ink = { provided("theme").textMuted }, visible = { app.isStop }, label = "Remove from tour", onClick() { app.removeStop() } ]
                 ]
             ]
         ],
@@ -1453,15 +1477,17 @@ App [ appName = "Cognitive Tours · Overview", theme = SanFrancisco,
         trackChanges = ["visible"],
         onChange() { afterSettle(() => app.placeCard()) },
         header: View [ width = 100%, layout: SimpleLayout [ axis = x, align = center, spacing = 8 ],
-            Text [ flexes = true, fontWeight = semibold, text = "Link" ],
-            Quiet [ label = "Delete", visible = { app.editable }, onClick() { app.deleteSelected() } ],
-            Quiet [ label = "Close", onClick() { app.selected = null } ]
+            Text [ flexes = true, fontWeight = semibold, fontSize = { app.ts(14) }, text = "Link" ],
+            smaller: TextStep [ label = "−", accessibilityLabel = "Smaller text", disabled = { app.textStep <= 0 }, onClick() { app.stepText(-1) } ],
+            larger: TextStep [ label = "+", accessibilityLabel = "Larger text", disabled = { app.textStep >= app.textSizes.length - 1 }, onClick() { app.stepText(1) } ],
+            Quiet [ weight = "normal", label = "Delete", visible = { app.editable }, onClick() { app.deleteSelected() } ],
+            Quiet [ weight = "normal", label = "Close", onClick() { app.selected = null } ]
             ],
-        between: Text [ width = 100%, fontSize = 13, textColor = { provided("theme").textMuted },
+        between: Text [ width = 100%, fontSize = { app.ts(12) }, textColor = { provided("theme").textMuted },
             text = { app.selectedLink == null ? "" : app.titleOfId(app.selectedLink.source) + " → " + app.titleOfId(app.selectedLink.target) } ],
-        said: Text [ visible = { !app.editable }, width = 100%, fontWeight = semibold, fontSize = 15,
+        said: Text [ visible = { !app.editable }, width = 100%, fontWeight = semibold, fontSize = { app.ts(14) },
             text = { app.selectedLink?.label || "No label" } ],
-        label: TextInput [ visible = { app.editable }, width = 100%, placeholder = "Label", accessibilityLabel = "Label",
+        label: TextInput [ visible = { app.editable }, width = 100%, fontSize = { app.ts(14) }, placeholder = "Label", accessibilityLabel = "Label",
             commitOn = "end",
             value = { app.selectedLink?.label ?? "" },
             commit(v: string) { app.setLinkLabel(v.trim()) }
@@ -1469,13 +1495,13 @@ App [ appName = "Cognitive Tours · Overview", theme = SanFrancisco,
         // Each end's word and pop-up go together; on a narrow card End goes under Start.
         ends: View [ visible = { app.editable }, width = 100%, layout: WrappingLayout [ spacing = 12, rowSpacing = 6, align = center ],
             start: View [ layout: SimpleLayout [ axis = x, align = center, spacing = 8 ],
-                Text [ text = "Start" ],
-                startPick: Quiet [ label = { app.markerName(app.selectedLink?.startMarker ?? "none") }, menu = { app.markerMenu },
+                Text [ fontSize = { app.ts(13) }, text = "Start" ],
+                startPick: Quiet [ weight = "normal", label = { app.markerName(app.selectedLink?.startMarker ?? "none") }, menu = { app.markerMenu },
                     accessibilityLabel = { "Start symbol: " + app.markerName(app.selectedLink?.startMarker ?? "none") } ]
                 ],
             end: View [ layout: SimpleLayout [ axis = x, align = center, spacing = 8 ],
-                Text [ text = "End" ],
-                endPick: Quiet [ label = { app.markerName(app.selectedLink?.endMarker ?? "none") }, menu = { app.markerMenu },
+                Text [ fontSize = { app.ts(13) }, text = "End" ],
+                endPick: Quiet [ weight = "normal", label = { app.markerName(app.selectedLink?.endMarker ?? "none") }, menu = { app.markerMenu },
                     accessibilityLabel = { "End symbol: " + app.markerName(app.selectedLink?.endMarker ?? "none") } ]
                 ]
             ],
@@ -2421,8 +2447,10 @@ App [ appName = "Cognitive Tours · Overview", theme = SanFrancisco,
         // Under the toolbar and under the bar, whichever ends lower: a long line wraps, and the
         // bar grows to hold it, in a window where the toolbar is beside it (Dec 14).
         y = { Math.max(app.tools.y + app.tools.height, app.top.y + app.top.height) + 8 }, width = 100%, height = { app.height - this.y - app.dockHeight },
+        // The canvas resized (the window, or the docked card's height with the stop's words):
+        // on a tour the diagram is held against the edge and the stop kept in view.
         trackChanges = ["width", "height"],
-        onChange() { afterSettle(() => app.placeCard()) },
+        onChange() { afterSettle(() => { if (app.touring && !app.previewing) { app.clampPan(); app.revealStop() } app.placeCard() }) },
         // A view the person makes (a drag, the wheel, a pinch) is kept for this diagram.
         onDragEnd(e: DragEndEvent) { if (!e.canceled) app.viewMoved() },
         onWheel(e: WheelEvent) { super.onWheel(e); app.viewMoved() },
@@ -2590,16 +2618,16 @@ App [ appName = "Cognitive Tours · Overview", theme = SanFrancisco,
         body: View [ width = 100%, scrolls = y,
             height = { Math.min(content.height, Math.max(72, app.height - 230)) },
             content: View [ width = 100%, layout: SimpleLayout [ axis = y, spacing = 12 ],
-                saveIssue: Text [ width = 100%, wrap = true, fontSize = 14, textColor = { provided("theme").error },
+                saveIssue: Text [ width = 100%, wrap = true, fontSize = { app.ts(13) }, textColor = { provided("theme").error },
                     visible = { app.hadSaveError }, text = "An edit failed to save during this session. Check your work before committing." ],
-                status: Text [ width = 100%, wrap = true, fontSize = 15,
+                status: Text [ width = 100%, wrap = true, fontSize = { app.ts(14) },
                     text = { app.save.busy ? "Waiting for your edits to finish saving…"
                         : app.reviewData.loading ? "Checking the saved map…" : app.review.result } ],
-                warning: Text [ width = 100%, wrap = true, fontSize = 14, textColor = { provided("theme").error },
+                warning: Text [ width = 100%, wrap = true, fontSize = { app.ts(13) }, textColor = { provided("theme").error },
                     visible = { app.review.loadedReview && !!app.reviewData.value?.warning }, text = { app.reviewData.value?.warning ?? "" } ],
-                summary: Text [ width = 100%, wrap = true, fontSize = 14, visible = { app.review.canAsk },
+                summary: Text [ width = 100%, wrap = true, fontSize = { app.ts(13) }, visible = { app.review.canAsk },
                     text = { app.reviewData.value?.summary ?? "" } ],
-                next: Text [ width = 100%, wrap = true, fontSize = 15, visible = { app.review.canAsk },
+                next: Text [ width = 100%, wrap = true, fontSize = { app.ts(14) }, visible = { app.review.canAsk },
                     text = "You can keep working and commit later. If this feels like a natural stopping point, ask the agent to help you commit. You’ll review and send the request in Bram." ]
                 ]
             ]

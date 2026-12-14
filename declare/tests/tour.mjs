@@ -26,7 +26,7 @@ export default async ({ drive, expect, page }) => {
     expect(await drive.read("app.tour.stepId")).toBe(stops[i]);
     expect((await drive.read("app.cardShown")).id).toBe(stops[i]);
     expect(await drive.read("app.card.visible")).toBe(true);
-    await expect.text("app.card.stepper.count", `${i + 1} of 16`);
+    await expect.text("app.card.header.stepper.count", `${i + 1} of 16`);
     // The URL names the stop: diagram, tour, stop number (Dec 13).
     expect(await drive.read("app.location")).toBe(`${where[i]}/${await drive.read("app.tourId")}/${i + 1}`);
     // The whole diagram is in view and holds still: within one diagram, no pan, no zoom.
@@ -68,7 +68,7 @@ export default async ({ drive, expect, page }) => {
   expect(await drive.read("app.tools.next.tooltipLabel")).toBe(await labelOf(stops[1]));
   expect(await drive.read("app.tools.prev.tooltipLabel")).toBe("");
   expect(await drive.read("app.tools.prev.disabled")).toBe(true);
-  expect(await drive.read("app.card.stepper.count.accessibilityLabel")).toBe("Stop 1 of 16");
+  expect(await drive.read("app.card.header.stepper.count.accessibilityLabel")).toBe("Stop 1 of 16");
   for (let i = 1; i < 16; i++) {
     await drive.click("app.tools.next");
     await drive.settleMotion();

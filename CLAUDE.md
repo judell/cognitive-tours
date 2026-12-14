@@ -230,6 +230,7 @@ The viewer's features, one line each. The detail is in `declare/README.md` (what
 - **A map lives in its home repo; two Bram windows build it** (Dec 13, ADR 011, `studio-map-to-home`): Bram Studio's map moved to `judell/bram-studio`; `maps/fixture/` keeps a frozen copy for the tests
 - **Boxes sized to their titles; links selectable along the curve; empty labels hidden** (Dec 13)
 - **A tour at any width; the diagram adapts to the window** (Dec 14, `tour-layout-at-any-width`): under 720 px the card docks under the map; a tour fits between 0.75 and full size and brings each stop into view as it comes; the drawn layout is derived from the stored one for the window (reshaped, pushed apart, link ends re-attached), never written; `tests/tour-width.mjs`
+- **Cards: quieter, smaller, with a − / + for the text** (Dec 14, `card-typography-and-text-size`): title 16, description 14, muted lines 12; five sizes stepped from the card's header, kept in local storage for every card
 - **Not ported from the React app** (bring back on demand): batch selection, Reverse and Unpin on a link, setting "Opens" on an existing waypoint from elsewhere, per-type icons, make-room, Arrange around frame
 
 ---

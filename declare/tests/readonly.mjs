@@ -73,7 +73,7 @@ export default async ({ drive, expect, page }) => {
   await page.setViewport(wide);
   await drive.settleMotion();
   expect(await hint()).toBe("View only" + STEP);
-  await drive.click('app.card.header."End tour"');
+  await drive.key("Escape");   // ends the tour: a stop's card has no End tour (Dec 14)
   await drive.settleMotion();
   expect(await drive.read("app.pickedTour")).toBe(null);
   expect(await hint()).toBe("View only");    // no tour, no word of the arrows
