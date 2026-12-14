@@ -778,10 +778,41 @@ try {
     await move(10);
     await move(20);
     const moved = await review();
-    check(() => assert.match(moved.summary, /Moved waypoint.*First/), "review names the moved waypoint");
+    check(() => assert.match(moved.summary, /“First” — moved/), "review names the moved waypoint, as moved");
     check(() => assert.equal(moved.summary.match(/First/g).length, 1), "two moves count once");
     await move(0);
     await checkAsync(async () => assert.equal((await review()).clean, true), "a move undone leaves no change");
+    // The review says what changed, field by field (Dec 14): a type as before → after, a
+    // description as edited with its size, a link's label and symbols, a tour's stops by name.
+    const post = (route, body) => at2(`/declare/api/${route}`, { method: "POST", body: JSON.stringify(body) });
+    const first = readBack.waypoints[0].id;
+    await post("set-type", { waypointId: first, type: "Goal" });
+    await post("describe", { waypointId: first, description: "Four words, no more." });
+    await post("retitle", { waypointId: first, label: "First, retitled" });
+    await post("add-waypoint", { id: "w-1797000000000-third1", label: "Third", type: "Risk", position: { x: 300, y: 0 }, diagramId: "d-map" });
+    await post("add-link", { id: "e-1797000000000-link01", source: first, target: "w-1797000000000-third1", sourceHandle: "right", targetHandle: "left" });
+    await post("set-link", { edgeId: "e-1797000000000-link01", label: "feeds", endMarker: "diamond", lineStyle: "dashed" });
+    await post("add-tour", { id: "t-1797000000000-tour01", name: "A look", diagramId: "d-map" });
+    await post("set-tour", { tourId: "t-1797000000000-tour01", stops: [{ waypointId: first }, { waypointId: "w-1797000000000-third1" }] });
+    const detailed = (await review()).summary;
+    for (const [what, re] of [
+      ["a retype as before → after", /“First, retitled” — .*type Product → Goal/],
+      ["a description as edited, with its size", /description edited \(0 → 4 words\)/],
+      ["a retitle as the old title", /title was “First”/],
+      ["an added waypoint with its type", /Added waypoint “Third” \(Risk\)/],
+      ["an added link by its ends", /Added link “First, retitled → Third”/],
+      ["an added tour with its stops", /Added tour “A look” \(2 stops\)/],
+    ]) check(() => assert.match(detailed, re, detailed), "review says " + what);
+    git("add", "--", file);
+    git("commit", "-qm", "Map with a link and a tour");
+    await post("set-link", { edgeId: "e-1797000000000-link01", label: "drives", endMarker: "arrow", lineStyle: "solid" });
+    await post("set-tour", { tourId: "t-1797000000000-tour01", stops: [{ waypointId: first }] });
+    const relinked = (await review()).summary;
+    check(() => assert.match(relinked, /link “First, retitled → Third” — label “feeds” → “drives”; end Diamond → Arrow; line Dashed → Solid/, relinked), "review says a link's label, symbol and line");
+    check(() => assert.match(relinked, /tour “A look” — stops 2 → 1 \(− “Third”\)/, relinked), "review says a tour's stops by name");
+    git("checkout", "-q", "--", file);
+    git("reset", "-q", "--hard", "HEAD~1");
+    await checkAsync(async () => assert.equal((await review()).clean, true), "back to the map before editing");
     rmSync(previous);
     const revised = structuredClone(readBack);
     revised.waypoints.push({ ...revised.waypoints[0], id: "w-second", label: "Second" });

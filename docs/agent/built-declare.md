@@ -53,3 +53,8 @@ And Jon's request, with a screenshot of the left half of "the two architectures"
 ## Cards: quieter, smaller, with a − / + for the text (Dec 14, `card-typography-and-text-size`)
 
 Jon, with a screenshot of the tour card at stop 5 of "Then · Deploy a team site": "The typography is really poor in modals. Make it quieter and a bit smaller. Also add a plus/minus for the font. Small and subtle. Whose setting is remembered across the session in all modals." The waypoint's card, the link card and the Commit review set their sizes through `app.ts(n)`, a size as written scaled by one setting, `textSize` (five steps, 0.85 to 1.2); two `TextStep` buttons (a `Quiet` made 22 px high, 12 px, muted) on the card's header step it, and `keptTextStep`/`storeTextStep` keep it in local storage beside the kept views. `tests/view.mjs` checks the sizes at rest, the stepping, the setting back after a reload, and that nothing is written.
+
+
+## The Commit review says what changed (Dec 14, `commit-review-says-what-changed`)
+
+Jon, of a review reading "Edited waypoints — “Enable a team to publish a map”, “Publish map files”" (two retypes): "I don't have enough information here to know what I would be committing." `describeDiagram` in `server.mjs` compared each record with `HEAD` and sorted it into Added, Removed, Moved, Renamed or Edited; now `describeChange` names the fields that differ, record by record, newest first by the journal: short values as before → after, a description as edited with its word count, a move as "moved", a tour's stops by name. `tests/routes.mjs` reads a retype, a description, a retitle, an added waypoint, link and tour, a link's label, symbol and line, and a tour's stops back as their own lines.

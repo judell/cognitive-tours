@@ -716,36 +716,65 @@ const git = promisify(execFile);
 const gitRead = async (...args) => (await git('git', ['--no-optional-locks', ...args],
   { cwd: mapDir, timeout: 3000, maxBuffer: 8 * 1024 * 1024 })).stdout;
 
+// One line per changed record, newest first: the fields that differ, as before → after where
+// a value is short (a type, a title, a label, a symbol, a line, a door, a stop count) and as
+// "edited" with a size where it is long (a description); a move alone is "moved". Jon (Dec 14,
+// of "Edited waypoints — “…”, “…”"): "I don't have enough information here to know what I
+// would be committing."
+const quote = v => `“${v ?? ''}”`;
+const words = v => String(v ?? '').trim().split(/\s+/).filter(Boolean).length;
+const cap = v => v ? v[0].toUpperCase() + v.slice(1) : 'None';
+function describeChange(key, a, b, files) {
+  const parts = [];
+  for (const k of new Set([...Object.keys(a), ...Object.keys(b)])) {
+    if (isDeepStrictEqual(a[k], b[k]) || k === 'updatedAt' || k === 'createdAt') continue;
+    if (k === 'position') parts.push('moved');
+    else if (k === 'description') parts.push(`description edited (${words(a[k])} → ${words(b[k])} words)`);
+    else if (k === 'label') parts.push(key === 'edges' ? (a[k] ? `label ${quote(a[k])} → ${quote(b[k])}` : `label ${quote(b[k])}`) : `title was ${quote(a[k])}`);
+    else if (k === 'name') parts.push(`name was ${quote(a[k])}`);
+    else if (k === 'type') parts.push(`type ${a[k]} → ${b[k]}`);
+    else if (k === 'opensDiagramId') parts.push(b[k] ? `opens ${quote(diagramNameOf(files, b[k]))}` : `opens nothing (was ${quote(diagramNameOf(files, a[k]))})`);
+    else if (k === 'startMarker' || k === 'endMarker') parts.push(`${k === 'startMarker' ? 'start' : 'end'} ${cap(a[k])} → ${cap(b[k])}`);
+    else if (k === 'lineStyle') parts.push(`line ${cap(a[k] ?? 'solid')} → ${cap(b[k] ?? 'solid')}`);
+    else if (k === 'sourceHandle' || k === 'targetHandle') { if (!parts.includes('re-attached')) parts.push('re-attached'); }
+    else if (k === 'stops') {
+      const was = (a[k] ?? []).map(x => x.waypointId), now = (b[k] ?? []).map(x => x.waypointId);
+      const added = now.filter(id => !was.includes(id)).map(id => '+ ' + quote(titleOf(files, id)));
+      const gone = was.filter(id => !now.includes(id)).map(id => '− ' + quote(titleOf(files, id)));
+      const named = [...added, ...gone].slice(0, 3);
+      parts.push(`stops ${was.length} → ${now.length}${named.length ? ` (${named.join(', ')}${added.length + gone.length > 3 ? ', …' : ''})` : ', reordered'}`);
+    }
+    else parts.push(`${k} changed`);
+  }
+  return parts.join('; ');
+}
+const diagramNameOf = (files, id) => files.find(f => f.file?.diagram?.id === id)?.file.diagram.name ?? id;
+
 function describeDiagram(before, after, files, recent) {
   const name = (after ?? before).diagram.name;
   if (!after) return `Removed diagram “${name}”`;
-  const groups = new Map();
+  const rows = [];
   const records = rows => new Map((rows ?? []).map(r => [r.id ?? r.waypointId, r]));
   for (const [key, kind] of [['waypoints', 'waypoint'], ['edges', 'link'], ['tours', 'tour'], ['appearances', 'appearance']]) {
     const old = records(before?.[key]), now = records(after[key]);
     for (const id of new Set([...old.keys(), ...now.keys()])) {
       const a = old.get(id), b = now.get(id);
       if (isDeepStrictEqual(a, b)) continue;
-      const action = !a ? 'Added' : !b ? 'Removed'
-        : b.position && isDeepStrictEqual({ ...a, position: b.position }, b) ? 'Moved'
-        : a.label !== b.label && key === 'waypoints' ? 'Renamed' : 'Edited';
       const r = b ?? a;
-      const label = key === 'edges' ? linkName(files, r) : key === 'appearances' ? titleOf(files, id) : r.label ?? r.name;
-      const group = `${action} ${kind}`;
-      if (!groups.has(group)) groups.set(group, []);
-      groups.get(group).push({ label, rank: recent.get(id) ?? -1 });
+      const label = quote(key === 'edges' ? linkName(files, r) : key === 'appearances' ? titleOf(files, id) : r.label ?? r.name);
+      const named = key === 'waypoints' ? label : `${kind} ${label}`;
+      const line = !a ? `Added ${kind} ${label}${key === 'waypoints' ? ` (${r.type})` : key === 'tours' ? ` (${(r.stops ?? []).length} stops)` : ''}`
+        : !b ? `Removed ${kind} ${label}`
+        : `${named} — ${describeChange(key, a, b, files) || 'edited'}`;
+      rows.push({ line, rank: recent.get(id) ?? -1 });
     }
   }
   const title = !before ? `Added diagram “${name}”`
     : before.diagram.name !== name ? `Renamed “${before.diagram.name}” to “${name}”`
-    : groups.size ? name : `Updated file for “${name}”`;
-  const lines = [title];
-  for (const [group, rows] of groups) {
-    rows.sort((a, b) => b.rank - a.rank);
-    const examples = rows.slice(0, 3).map(r => `“${r.label}”`).join(', ');
-    const count = rows.length;
-    lines.push(`• ${group}${count > 1 ? 's' : ''} — ${examples}${count > 3 ? ` and ${count - 3} more` : ''}`);
-  }
+    : rows.length ? name : `Updated file for “${name}”`;
+  rows.sort((a, b) => b.rank - a.rank);
+  const lines = [title, ...rows.slice(0, 12).map(r => `• ${r.line}`)];
+  if (rows.length > 12) lines.push(`… and ${rows.length - 12} more`);
   return lines.join('\n');
 }
 
