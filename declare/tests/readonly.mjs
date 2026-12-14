@@ -21,6 +21,7 @@ export default async ({ drive, expect, page }) => {
     const b = window.__declare.find("app").canvas.nodeById(id);
     return { x: b.x, y: b.y };
   }, id);
+  const hint = () => page.evaluate(() => window.__declare.find("app").hint());
   const count = () => page.evaluate(() => window.__declare.find("app").files.flatMap((f) => f.waypoints).length);
 
   // No ping, so no editing.
@@ -42,9 +43,38 @@ export default async ({ drive, expect, page }) => {
   await drive.settleMotion();
   expect(await drive.read("app.touring")).toBe(true);
   expect(await drive.read("app.card.tourPart")).toBe(null);
+  // On a tour the line says how to step it; an arrow key steps it and flashes the toolbar's arrow.
+  const STEP = ". The arrow keys step through the tour, or click the arrows at the top right.";
+  expect(await hint()).toBe("View only" + STEP);
+  expect(await drive.read("app.tour.stepIndex")).toBe(0);
+  await drive.key("ArrowRight");
+  expect(await drive.read("app.tools.next.pressed")).toBe(true);
+  expect(await drive.read("app.tools.prev.pressed")).toBe(false);
+  await drive.settleMotion();
+  expect(await drive.read("app.tour.stepIndex")).toBe(1);
+  await drive.waitReal(300);
+  expect(await drive.read("app.tools.next.pressed")).toBe(false);
+  await drive.key("ArrowLeft");
+  expect(await drive.read("app.tools.prev.pressed")).toBe(true);
+  await drive.settleMotion();
+  expect(await drive.read("app.tour.stepIndex")).toBe(0);
+  // In a narrow window the line wraps, whole, and the toolbar sits under it.
+  const wide = await page.evaluate(() => ({ width: window.innerWidth, height: window.innerHeight }));
+  await page.setViewport({ width: 500, height: wide.height });
+  await drive.settleMotion();
+  const bar = await page.evaluate(() => {
+    const a = window.__declare.find("app");
+    return { top: a.top.y + a.top.height, height: a.top.height, line: a.top.line.height, tools: a.tools.y };
+  });
+  expect(bar.line).toBeGreaterThan(20);                        // more than one line
+  expect(bar.height).toBeGreaterThanOrEqual(bar.line);
+  expect(bar.tools).toBeGreaterThanOrEqual(bar.top);
+  await page.setViewport(wide);
+  await drive.settleMotion();
   await drive.click('app.card.header."End tour"');
   await drive.settleMotion();
   expect(await drive.read("app.pickedTour")).toBe(null);
+  expect(await hint()).toBe("View only");    // no tour, no word of the arrows
 
   // The card shows the words, with nothing to edit them.
   await drive.click(podcast);

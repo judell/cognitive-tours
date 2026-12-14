@@ -1303,7 +1303,7 @@ App [ appName = "Cognitive Tours · Overview", theme = SanFrancisco,
             }
         },
     keyBindings = { [...(cardShown || selected ? [({ key: "Escape", command: "escape" })] : []),
-        ...(touring ? [({ key: "ArrowRight", command: "nextStop" }), ({ key: "ArrowLeft", command: "prevStop" })] : []),
+        ...(touring ? [({ key: "ArrowRight", command: "keyNextStop" }), ({ key: "ArrowLeft", command: "keyPrevStop" })] : []),
         ...(selected && editable ? [({ key: "Delete", command: "deleteSelected" }), ({ key: "Backspace", command: "deleteSelected" })] : []),
         ...(editable ? [({ key: "Ctrl+Z", command: "undo", label: "Undo delete", enabled: undoStack.length > 0 })] : [])] },
     card: Card [ visible = { app.cardShown != null && app.selected == null }, padding = 12,
@@ -2221,6 +2221,10 @@ App [ appName = "Cognitive Tours · Overview", theme = SanFrancisco,
         },
     nextStop() { cardId = ""; tour.advance() },
     prevStop() { cardId = ""; const s = tour.steps[tour.stepIndex - 1]; if (s) tour.jump(s.id) },
+    // The arrow keys step as Prev and Next do, and flash the arrow in the toolbar, so a step by
+    // the keyboard shows where a click would have gone (Jon, Dec 14). A disabled arrow doesn't flash.
+    keyNextStop() { if (!tools.next.disabled) tools.next.flashPress(); nextStop() },
+    keyPrevStop() { if (!tools.prev.disabled) tools.prev.flashPress(); prevStop() },
     // A stop on the diagram shown, its own or appearing, is shown there; any other takes the
     // viewer to its home diagram. Either way the URL names the stop.
     showStop(id: string) {
@@ -2276,10 +2280,11 @@ App [ appName = "Cognitive Tours · Overview", theme = SanFrancisco,
         textAlign = center, wrap = true, fontSize = 16,
         text = { "Couldn't read " + (app.repo != "" ? "map “" + app.mapName + "” from " + app.repo + " (" + app.branch + ")"
             : "the map") + ": " + app.base + app.wanted + ".json" } ],
-    // The top bar: at the left the way up, the trail, what was saved and what to do next (cut
-    // short before it reaches the toolbar); at the right the toolbar.
+    // The top bar: at the left the way up, the trail, what was saved and what to do next (wrapped
+    // short of the toolbar, the bar growing to fit it; Jon, Dec 14: "so wrap it"); at the right
+    // the toolbar, or under the bar in a narrow window.
     narrowBar: boolean = { app.width < 540 },
-    top: View [ x = { app.textButton.x + app.textButton.width + 12 }, y = 12, height = 32,
+    top: View [ x = { app.textButton.x + app.textButton.width + 12 }, y = 12, height = { Math.max(32, this.line.height) },
         width = { Math.max(0, app.width - this.x - (app.narrowBar ? 12 : app.tools.width + 24)) }, clip = true,
         accessibilityRole = navigation, accessibilityLabel = "Diagram trail",
         layout: SimpleLayout [ axis = x, spacing = 16, align = center ],
@@ -2297,11 +2302,12 @@ App [ appName = "Cognitive Tours · Overview", theme = SanFrancisco,
             text = { app.save.loading ? "Saving…" : app.save.failed ? "Not saved (" + app.save.failure + ")" : "Saved" } ],
         Quiet [ visible = { app.editable && app.undoStack.length > 0 }, label = "Undo delete", onClick() { app.undo() } ],
         Quiet [ visible = { app.tourEditable && !app.touring }, label = "Done with tour", onClick() { app.tourId = "" } ],
-        Text [ flexes = true, fontSize = 13, wrap = false, maxLines = 1, textColor = { provided("theme").text }, text = { app.hint() } ]
+        line: Text [ flexes = true, fontSize = 13, wrap = true, textColor = { provided("theme").text }, text = { app.hint() } ]
         ],
     // The top bar's line: where the map comes from when it can't be saved, else what to do next.
     hint() -> string {
-        if (!editable) return repo != "" ? "View only: " + repo + " · " + mapName : "View only"
+        if (!editable) return (repo != "" ? "View only: " + repo + " · " + mapName : "View only")
+            + (touring ? ". The arrow keys step through the tour, or click the arrows at the top right." : "")
         if (selected) return "Drag a ring to a blue port on the same box."
         if (tourEditable && !touring) return "Tour “" + (pickedTour?.name ?? "") + "”: open a waypoint to add it."
         return "Double-click the diagram to add a waypoint; select a link label to change it."
@@ -2312,7 +2318,7 @@ App [ appName = "Cognitive Tours · Overview", theme = SanFrancisco,
     // the middle of the view, Fit to frame it all, and, where the map can be saved, Commit,
     // which opens a review before handing off to the agent.
 
-    tools: View [ x = { Math.max(0, app.width - this.width - 12) }, y = { app.narrowBar ? 52 : 12 }, height = 32,
+    tools: View [ x = { Math.max(0, app.width - this.width - 12) }, y = { app.narrowBar ? app.top.y + app.top.height + 8 : 12 }, height = 32,
         accessibilityRole = navigation, accessibilityLabel = "Map controls",
         layout: SimpleLayout [ axis = x, spacing = 2, align = center ],
         diagrams: Glyph [ shape = "boxes", size = 20, weight = 2, ink = { provided("theme").text }, menu = { app.diagramsMenu },
@@ -2321,10 +2327,11 @@ App [ appName = "Cognitive Tours · Overview", theme = SanFrancisco,
             accessibilityLabel = "Tours", tooltipLabel = "Tours" ],
         // While a tour is read, Prev and Next sit right of Tours, always in the same place (Jon,
         // Dec 13), each telling its neighbour stop's title. The arrow keys step too.
-        prev: Glyph [ visible = { app.touring }, shape = "left", size = 20, weight = 2, ink = { provided("theme").text },
+        // Each shows a press, the arrow keys' flash included.
+        prev: Glyph [ visible = { app.touring }, shape = "left", fill = { pressed ? provided("theme").controlPressed : null }, size = 20, weight = 2, ink = { provided("theme").text },
             accessibilityLabel = "Prev", tooltipLabel = { app.stopTitle(app.tour.stepIndex - 1) },
             disabled = { app.tour.stepIndex == 0 }, press() { app.prevStop() } ],
-        next: Glyph [ visible = { app.touring }, shape = "right", size = 20, weight = 2, ink = { provided("theme").text },
+        next: Glyph [ visible = { app.touring }, shape = "right", fill = { pressed ? provided("theme").controlPressed : null }, size = 20, weight = 2, ink = { provided("theme").text },
             accessibilityLabel = "Next", tooltipLabel = { app.stopTitle(app.tour.stepIndex + 1) },
             disabled = { !app.tour.actionEnabled }, press() { app.nextStop() } ],
         zoomIn: Glyph [ shape = "plus", size = 20, weight = 2, ink = { provided("theme").text },
