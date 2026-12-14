@@ -1,6 +1,34 @@
 # Declare viewer (experimental)
 
-A static viewer for a map (`maps/architecture/` by default), written in [Declare](https://davidtemkin.github.io/declarelang/). One page (`index.html`) imports the engine from a URL and boots `app.declare`. Served by `server.mjs` it is also an editor; any other file server gives a view-only map.
+A static viewer for a map (`maps/architecture/` by default), written in [Declare](https://davidtemkin.github.io/declarelang/). Served by `server.mjs` it is also an editor. Any other file server gives a view-only map.
+
+## Text view
+
+Choose **Text view** at the upper left, or press Tab and Enter on arrival. To share a link that opens directly in Text view, put `view=text` in the query before the diagram or stop. For example, [open the second stop of the architecture tour locally](http://127.0.0.1:8300/declare/?map=architecture&view=text#d-map/t-map/2). The map and Text view share the same selection and URL. Escape or **Back to map** returns to the diagram.
+
+- Choose **Large** or **Extra large** under **Text size**. This browser remembers your choice when storage is available. Browser zoom and find also work.
+- Jump to **Tours**, expand a tour and choose any numbered stop. Use **Previous stop**, **Next stop** and browser Back or Forward. Choosing another waypoint pauses the tour until you select **Back to tour**.
+- **Waypoints** lists names, types and doors to other diagrams. **Connections** gives both endpoints, the label, symbols and line style, including connections without labels. Select either endpoint to read about it. **Diagrams** includes diagrams without doors.
+- In a local editor, **Edit map** lets you add a waypoint, create diagrams and tours, undo a deletion or review changes. **Edit waypoint** lets you type positions and choose a link destination without dragging. **Edit connection** includes line styles and attachment points. Moving a link attachment on either view lasts until reload. Submit each form to save its changes. Check the status for a refused write.
+
+Text view uses native HTML headings, lists, links, controls and a modal dialog. It renders simple Markdown links, strong text and inline code in descriptions. More complex Markdown remains plain text. The visual diagram continues to use Declare’s DOM renderer. Keep DOM accessibility enabled in production builds.
+
+### Accessibility checks
+
+From the repository root, follow [Faster first launch](../README.md#faster-first-launch) to set up Declare, Playwright and axe-core, then run
+
+    node declare/build.mjs
+    node declare/tests/accessibility.mjs
+
+The test intercepts all requests and uses a small in-memory map. It checks keyboard navigation, editing, text scaling at 320 CSS pixels, history, dialog focus, deep links and selected WCAG 2.2 A and AA rules with axe-core in Chromium. It exercises both the diagram and Text view. No server or real map is needed.
+
+These checks cover a sample of states. For manual review, use a disposable copy of a map.
+
+1. With VoiceOver and Safari or NVDA and Firefox, navigate headings and lists. Check that the stop number, waypoint, connections and save results are announced in context. Confirm that background controls are unavailable in the dialog and focus returns on close.
+2. At 200% and 400% browser zoom, check long descriptions, links, and forms with larger default fonts and increased line spacing. Try forced colors, increased contrast and reduced motion. Check that focus remains visible and all text wraps in Text view.
+3. With the keyboard alone, follow a door, go back, start a tour, open a shared stop and visit a linked document. Add, position and connect waypoints. Edit a tour, delete a waypoint, undo it and test a refused save. Repeat with a screen magnifier and touch.
+
+Real assistive technology, touch devices and the full range of maps still need manual review. The automated checks alone cannot establish WCAG conformance.
 
 ## Run it
 
@@ -14,7 +42,7 @@ then open <http://127.0.0.1:8300/declare/>. The map is read in place from `../ma
 
 ## On GitHub Pages
 
-Pages publishes this folder as it is (`.github/workflows/pages.yml`, only when `declare/` changes). There, and on any server that doesn't answer `GET api/ping`, the viewer is view-only: the card shows the words with nothing to edit them, nothing drags, double-click adds nothing, the trail's names are words, and the Diagrams and Tours menus offer nothing to make or delete. A map is read from its home repo through raw.githubusercontent.com when the page opens:
+Pages publishes the precompiled `declare/dist/` from `.github/workflows/pages.yml`. The local server uses the compiled viewer when current and falls back to compiling `app.declare` in the browser otherwise. Run `node declare/build.mjs` after changes to rebuild for distribution. See [Faster first launch](../README.md#faster-first-launch) for setup. On Pages and on any server that doesn't answer `GET api/ping`, the viewer offers only reading controls. It reads each map from its home repo through raw.githubusercontent.com when the page opens.
 
     https://judell.github.io/cognitive-tours/?repo=<owner>/<name>&map=<folder>[&branch=<b>]#<diagram id>[/<tour id>/<stop>]
 
@@ -26,7 +54,7 @@ While a tour runs, the address names the stop too (`#<diagram id>/<tour id>/<sto
 
 Shows the Overview diagram. A door (a waypoint that opens a diagram) has a quiet ↘ arrow in its bottom-right corner, named "Opens <diagram>": a click on the arrow goes through the door (Overview, Podcast, Transcription), and opens no card, selects nothing and drags nothing; a double-click on a door does nothing special (Jon, Dec 13). On any diagram but Overview, a ↖ arrow at the top left, before the breadcrumb, goes up a level ("Back up to <parent>"); the breadcrumb and Back go up too. This viewer draws no frame box, so the arrow heads the trail. Click the rest of a waypoint for its card. A tour stop's number sits at its box's top right. Every diagram in the map is loaded, not only those a door reaches: `server.mjs` lists the map folder at `GET api/diagrams` (on Pages, the contents API above), and with no list the viewer falls back to what doors reach.
 
-The toolbar, a row of quiet marks at the top right (in the doors' style: no fill, the text colour at 60 %, full strength under the pointer; each with a name and a tooltip), view-only as well as editable. Each menu opens below its mark:
+The toolbar at the top right includes named controls with tooltips. The icons darken on hover or keyboard focus, and use full strength for increased contrast. On narrow screens the controls move to a second row. Each menu opens below its mark.
 
 - **Diagrams** (lucide Boxes): every diagram as a tree, each under the diagram whose door opens it, indented, the one shown checked. A diagram no door opens (Screencast) sits under Overview, and its breadcrumb starts from Overview. A pick goes there through the URL, so Back comes back.
 - **Tours** (Route): every tour, under its diagram's name. A pick starts that tour, which steps across diagrams. While it is read, **←** and **→** (named Prev and Next, each with its neighbour stop's title as a tooltip) sit in the toolbar right of Tours, always in the same place, and step it; the card shows the count, "2 of 16" (said "Stop 2 of 16"); the arrow keys step too. A waypoint's card, tour or not, sits as close to its waypoint as it can while covering as little of the diagram as it can, in no particular corner, and never over the waypoint itself; on a tour, what isn't on the tour counts for little. A link's card, and any card in a window too narrow to dock beside the map, takes the corner that covers the least.
@@ -113,9 +141,9 @@ The scripts run on `maps/fixture/`, not the default map: `verify` opens the page
 
     node ~/cognitive-tours/declare/tests/routes.mjs
 
-`card-link-viewer.mjs` checks the link reader (a description's links opening in the reader, editable and view-only) with Playwright directly, against a running `server.mjs` (`VIEWER_URL`, default `http://127.0.0.1:8300/declare/`). The repo has no `package.json`, so install Playwright into it first; `node_modules/` is ignored:
+`card-link-viewer.mjs` checks the link reader in both editable and view-only modes. Start the server with `node server.mjs --source` for this test because it uses the Declare inspector. Set `VIEWER_URL` if needed. The default is `http://127.0.0.1:8300/declare/`.
 
-    cd ~/cognitive-tours && npm i --no-save playwright && npx playwright install chromium
+    cd ~/cognitive-tours && npm i --no-save --package-lock=false playwright axe-core && npx playwright install chromium
     node declare/tests/card-link-viewer.mjs
 
 `verify` mounts a program outside its own tree at `/__app__/`, where `../maps/<map>/` finds nothing (404, the tests then fail on null data). Until it can serve a parent folder, link the repo into its tree and run the program through the link, from `~/declarelang`:

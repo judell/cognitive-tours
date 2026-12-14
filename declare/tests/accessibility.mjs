@@ -1,0 +1,148 @@
+// Build first. Exercise the shipped DOM, without the Declare inspector, real maps or writes.
+import assert from "node:assert/strict";
+import { createRequire } from "node:module";
+import { readFileSync } from "node:fs";
+const require = createRequire(import.meta.url);
+const { chromium } = require("playwright");
+const axe = require.resolve("axe-core/axe.min.js");
+const dist = new URL("../dist/", import.meta.url);
+const waypoint = (id, label, x) => ({
+  id, label, type: "Goal", position: { x, y: 40 }, diagramId: "d-map",
+  description: "A [reference](https://example.org/) and [unsafe](javascript:alert) " + "long".repeat(50)
+});
+const diagram = {
+  diagram: { id: "d-map", name: "Overview" },
+  waypoints: [{ ...waypoint("w1", "An idea", 0), opensDiagramId: "d-detail" }, waypoint("w2", "A result", 230)],
+  edges: [{ id: "e1", source: "w1", target: "w2", sourceHandle: "right", targetHandle: "left", label: "Explains" }],
+  appearances: [],
+  tours: [{ id: "walk", name: "A quick look", diagramId: "d-map", stops: [{ waypointId: "w1" }, { waypointId: "w2" }] }]
+};
+const detail = { diagram: { id: "d-detail", name: "Detail" }, waypoints: [], edges: [], appearances: [], tours: [] };
+const browser = await chromium.launch();
+try {
+  for (const editable of [true, false]) {
+    const page = await browser.newPage({
+      viewport: { width: 320, height: 640 }, reducedMotion: "reduce", contrast: "more",
+      colorScheme: editable ? "dark" : "light"
+    });
+    page.setDefaultTimeout(3500);
+    const errors = [], writes = [];
+    page.on("pageerror", e => { errors.push(e.message); console.error(e); });
+    await page.route("**/*", route => {
+      const req = route.request();
+      const path = new URL(req.url()).pathname;
+      const json = value => route.fulfill({ json: value });
+      if (path === "/declare/api/ping") return json({ ok: true, map: editable ? "fixture" : "other" });
+      if (path === "/declare/api/diagrams") return json({ diagrams: ["d-map", "d-detail"] });
+      if (path === "/maps/fixture/d-map.json") return json(diagram);
+      if (path === "/maps/fixture/d-detail.json") return json(detail);
+      if (req.method() === "POST") {
+        if (!path.endsWith("/log")) writes.push([path.split("/").at(-1), req.postDataJSON()]);
+        return json({ ok: true });
+      }
+      if (path === "/declare/") return route.fulfill({ path: new URL("index.html", dist).pathname });
+      if (/^\/declare\/(app\.[a-f0-9]+|accessibility)\.js$/.test(path)) {
+        return route.fulfill({ path: new URL(path.split("/").at(-1), dist).pathname });
+      }
+      return route.fulfill({ status: 404 });
+    });
+    const role = (role, name) => page.getByRole(role, { name, exact: true });
+    const text = role("dialog", "Text view");
+    const press = async (name, within = text) => {
+      await within.getByRole("button", { name, exact: true }).first().press("Enter");
+    };
+    const heading = name => text.getByRole("heading", { name, exact: true }).first().waitFor();
+    const check = async (scope = "dialog.ct-reader") => {
+      if (scope !== "body") assert.ok(await text.evaluate(node => node.scrollWidth <= node.clientWidth + 1));
+      const issues = await page.evaluate(async scope => {
+        const result = await window.axe.run(scope, {
+          runOnly: { type: "tag", values: ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"] }
+        });
+        return result.violations.map(v => [v.id, v.nodes.map(n => [n.html.slice(-70), n.failureSummary])]);
+      }, scope);
+      assert.deepEqual(issues, []);
+    };
+    try {
+      await page.goto("https://viewer.test/declare/?map=fixture");
+      await role("button", "Text view").waitFor();
+      await page.addScriptTag({ content: readFileSync(axe, "utf8") });
+      await role("button", "Opens Detail").waitFor();
+      await check("body");
+      await page.keyboard.press("Tab");
+      await page.keyboard.press("Enter");
+      await text.waitFor();
+      await heading("Overview");
+      await page.getByLabel("Text size").selectOption("2");
+      await check();
+      await press("Waypoints");
+      assert.equal(await page.evaluate(() => document.activeElement.textContent), "Waypoints");
+      await page.keyboard.press("Tab");
+      await page.keyboard.press("Enter");
+      await heading("An idea");
+      await text.getByRole("link", { name: "reference" }).waitFor();
+      assert.equal(await text.getByRole("link", { name: "unsafe" }).count(), 0);
+      await check();
+      await press("Open Detail");
+      await heading("Detail");
+      await page.goBack();
+      await heading("Overview");
+      await text.locator("summary").filter({ hasText: "A quick look" }).press("Enter");
+      await press("An idea", text.locator("ol"));
+      await heading("Stop 1 of 2 · An idea");
+      await press("Next stop");
+      await heading("Stop 2 of 2 · A result");
+      assert.equal(new URL(page.url()).hash, "#d-map/walk/2");
+      await page.goBack();
+      await heading("Stop 1 of 2 · An idea");
+      await press("End tour");
+      await heading("Overview");
+      assert.equal(await role("heading", "Edit map").count(), editable ? 1 : 0);
+      if (editable) {
+        await press("An idea");
+        await heading("An idea");
+        await text.getByText("Edit waypoint", { exact: true }).press("Enter");
+        await page.getByLabel("Horizontal position").fill("77");
+        await press("Move waypoint");
+        await page.waitForFunction(() => document.querySelector(".ct-reader [role=status]").textContent === "Saved");
+        assert.deepEqual(writes.at(-1), ["move", { diagramId: "d-map", waypointId: "w1", x: 77, y: 40 }]);
+        await text.getByText("Edit waypoint", { exact: true }).press("Enter");
+        await check();
+        await press("Add connection");
+        await heading("An idea to A result");
+        await text.getByLabel("Label", { exact: true }).fill("A link");
+        await press("Save connection");
+        await text.getByText(/A link/).first().waitFor();
+        assert.deepEqual(writes.slice(-2).map(([route]) => route), ["add-link", "set-link"]);
+        await press("Add waypoint");
+        await heading("New waypoint");
+      } else {
+        assert.deepEqual(writes, []);
+      }
+      await page.emulateMedia({ forcedColors: "active" });
+      await check();
+      await page.keyboard.press("Escape");
+      await text.waitFor({ state: "detached" });
+      await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
+      await page.waitForFunction(() => document.activeElement.getAttribute("aria-label") === "Text view");
+      await page.keyboard.press("Enter");
+      await text.waitFor();
+      assert.equal(await page.getByLabel("Text size").inputValue(), "2");
+      await page.goto("https://viewer.test/declare/?map=fixture&view=text#d-map/walk/2");
+      await heading("Stop 2 of 2 · A result");
+      await press("Previous stop");
+      await heading("Stop 1 of 2 · An idea");
+      assert.equal(new URL(page.url()).searchParams.get("view"), "text");
+      await press("Back to map");
+      await text.waitFor({ state: "detached" });
+      await page.addScriptTag({ content: readFileSync(axe, "utf8") });
+      await check("body");
+      assert.deepEqual(errors, []);
+      console.log(editable ? "Text editor passed" : "Text reader passed");
+    } catch (e) {
+      console.error(await page.locator("body").ariaSnapshot().then(s => s.slice(0, 1800)));
+      throw e;
+    } finally { await page.close(); }
+  }
+} finally {
+  await browser.close();
+}

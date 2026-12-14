@@ -318,7 +318,7 @@ class FlowEdge [
             d.closePath()
             d.fill()
             }
-        if (pulse >= 0 && pulse <= 1) {
+        if (!app.accessibilitySettings.reduceMotion && pulse >= 0 && pulse <= 1) {
             const q = at(pulse)
             d.fillStyle = pulseTint
             d.globalAlpha = 0.25
@@ -579,6 +579,11 @@ schema MapReview [ ok: boolean, summary: string, journaled: boolean, clean: bool
 // Storage that refuses (private mode, full) means an undo list for this page view only.
 
 script [ host = browser ] {
+    // The text view shares the running app (including its writer, navigation and undo).
+    // Its native dialog lives outside the Declare host and owns the keyboard while open.
+    function textViewEvent(name: string, viewer: object): boolean {
+        return !window.dispatchEvent(new CustomEvent("ct:" + name, { cancelable: true, detail: viewer }))
+    }
     // HTML needs a browser frame. Keep the original link outside the frame since
     // the browser does not tell us when a remote page refuses embedding.
     function showPage(url: URL): void {
@@ -592,15 +597,15 @@ script [ host = browser ] {
                 height:min(88dvh,1000px); max-height:none; padding:0 14px 14px;
                 color-scheme:light dark; color:CanvasText; background:Canvas;
                 border:1px solid color-mix(in srgb,CanvasText 14%,transparent);
-                border-radius:14px; box-shadow:0 16px 60px #0003; font:13px system-ui;
+                border-radius:14px; box-shadow:0 16px 60px #0003; font:1rem/1.5 system-ui;
             }
             .page-reader[open] { display:flex; flex-direction:column }
             .page-reader::backdrop { background:rgba(17,26,39,.32) }
-            .page-reader header { display:flex; align-items:center; gap:6px; padding:10px 0 }
-            .page-reader span { flex:1; overflow:hidden; text-overflow:ellipsis; opacity:.7 }
+            .page-reader header { display:flex; flex-wrap:wrap; align-items:center; gap:6px; padding:10px 0 }
+            .page-reader span { flex:1; overflow:hidden; text-overflow:ellipsis }
             .page-reader a,.page-reader button {
                 font:inherit; font-weight:500; color:inherit; cursor:pointer; padding:6px 9px;
-                border:0; border-radius:6px; text-decoration:none; background:transparent;
+                min-height:44px; box-sizing:border-box; border:1px solid; border-radius:6px; background:transparent;
             }
             .page-reader button,.page-reader a:hover { background:color-mix(in srgb,CanvasText 7%,transparent) }
             .page-reader button:hover { background:color-mix(in srgb,CanvasText 13%,transparent) }
@@ -891,7 +896,7 @@ class Crumb [ layout: SimpleLayout [ axis = x, spacing = 6, align = center ],
         link = { classroot.here ? "" : "#" + :id } ],
     // `visible`, not `exists`: the published engine (declare-boot.js) throws when a field built
     // by `exists` inside a replicated row is discarded as the trail changes (tested Dec 13).
-    name: TextInput [ visible = { classroot.renamable }, fontWeight = bold, padding = [2, 6, 2, 6],
+    name: TextInput [ visible = { classroot.renamable }, fontSize = 16, fontWeight = bold, padding = [2, 6, 2, 6],
         width = { Math.min(360, Math.max(60, Math.ceil(measureText(this.shown, providedTextStyle({ fontWeight: "bold" })).width) + 16)) },
         accessibilityLabel = "Diagram name", commitOn = "end",
         value = { classroot.named },
@@ -947,8 +952,8 @@ class TourForm [ width = 300,
 // A quiet mark to press, drawn in the style of lucide's icons (their 24-unit grid, round ends):
 // ArrowDownRight, a door's way through; ArrowUpLeft, the way up a level; ArrowLeft and
 // ArrowRight, a tour's Prev and Next; and the toolbar's Boxes (Diagrams), Route (Tours), Plus,
-// Minus, Maximize (Fit) and GitCommitHorizontal (Commit). No fill or border; the ink at 60 %
-// until the pointer is on it, on what it belongs to (`lit`) or it has the keyboard's focus;
+// Minus, Maximize (Fit) and GitCommitHorizontal (Commit). Full ink in high contrast,
+// when the pointer is on it, on what it belongs to (`lit`) or it has the keyboard's focus;
 // faint when disabled. A press is the mark's own: the box under it opens no card, and a drag
 // that starts on it moves nothing. With a `menu`, a press opens it, below.
 
@@ -960,7 +965,8 @@ class Glyph extends Control [ width = { size + 8 }, height = { size + 8 }, corne
     ink: Color = black,
     lit: boolean = false,
     fill = null,
-    opacity = { disabled ? 0.25 : lit || hovered || focusVisible ? 1 : 0.6 },
+    opacity = { disabled ? 0.4 : lit || hovered || focusVisible || app.accessibilitySettings.increaseContrast ? 1 : 0.82 },
+    stroke = { focusVisible ? Stroke(3, ink) : null },
     onDrag(e: PointerEvent) { },
     draw(d: DrawContext) {
         d.translate(4, 4)
@@ -999,6 +1005,7 @@ class Glyph extends Control [ width = { size + 8 }, height = { size + 8 }, corne
 
 class Quiet extends Control [ height = 28, cornerRadius = 6, padding = [0, 8, 0, 8],
     label: string = "",
+    labelSize: number = 13,
     primary: boolean = false,
     iconSize = 12,
     accessibilityLabel = { label },
@@ -1009,8 +1016,9 @@ class Quiet extends Control [ height = 28, cornerRadius = 6, padding = [0, 8, 0,
     State [ applied = { parent.hovered }, fill = { primary ? provided("theme").accentHovered : provided("theme").controlHovered } ],
     State [ applied = { parent.pressed || parent.menuOpen }, fill = { primary ? provided("theme").accentPressed : provided("theme").controlPressed } ],
     opacity = { disabled ? provided("theme").disabledOpacity : 1 },
+    stroke = { focusVisible ? Stroke(3, ink) : app.accessibilitySettings.increaseContrast ? Stroke(1, ink) : null },
     layout: SimpleLayout [ axis = x, spacing = 4, align = center ],
-    cap: TextLabel [ maxLines = 1, fontSize = 13, fontWeight = medium, shrinks = true, textColor = { classroot.ink },
+    cap: TextLabel [ maxLines = 1, fontSize = { classroot.labelSize }, fontWeight = medium, shrinks = true, textColor = { classroot.ink },
         visible = { classroot.label != "" }, text = { classroot.label } ],
     trail: IconHost [ kind = { classroot._rightIcon }, ink = { classroot.ink } ]
     ]
@@ -1033,7 +1041,8 @@ class WaypointBox extends FlowNode [ width = { app.waypointWidth(:label, :type, 
     current: boolean = { app.touring && app.tour.stepId == :id },
     // Numbered while a tour is read, and while one is picked to be edited.
     stopNumber: number = { app.touring || app.tourEditable ? app.tour.steps.findIndex((s) => s.id == :id) + 1 : 0 },
-    stroke = { current ? Stroke(3, "#3156aa") : stopNumber > 0 ? Stroke(2, "#f59e0b") : Stroke(1, provided("theme").line) },
+    stroke = { current ? Stroke(4, "#3156aa") : stopNumber > 0 ? Stroke(2, "#944000") : Stroke(1, provided("theme").line) },
+    State [ applied = { app.accessibilitySettings.increaseContrast && classroot.stopNumber == 0 }, stroke = { Stroke(2, classroot.ink) } ],
     onClick() {
         if (app.touring && app.tour.steps.some((s) => s.id == :id)) {
             app.cardId = ""
@@ -1066,8 +1075,8 @@ class WaypointBox extends FlowNode [ width = { app.waypointWidth(:label, :type, 
         press() { app.goThrough(classroot.nodeId) } ],
     // Its number on a tour: top right (Jon, Dec 11: "back arrows top left, numbers top right").
     badge: View [ ignoreLayout = true, visible = { classroot.stopNumber > 0 }, x = { classroot.width - 14 }, y = -10,
-        width = 24, height = 24, cornerRadius = 12, fill = { classroot.current ? 0x3156aa : 0xf59e0b },
-        accessibilityRole = image, accessibilityLabel = { "Stop " + classroot.stopNumber },
+        width = 24, height = 24, cornerRadius = 12, fill = { classroot.current ? 0x3156aa : 0x944000 },
+        accessibilityRole = image, accessibilityLabel = { (classroot.current ? "Current stop " : "Stop ") + classroot.stopNumber },
         TextLabel [ x = center, y = center, fontSize = 12, fontWeight = bold, textColor = white, text = { "" + classroot.stopNumber } ]
         ],
 
@@ -1075,7 +1084,7 @@ class WaypointBox extends FlowNode [ width = { app.waypointWidth(:label, :type, 
     // grip on its right side. Drag the grip onto another box and the link is made; it
     // belongs to this waypoint's file, so it is drawn here.
 
-    grip: View [ ignoreLayout = true, width = 22, height = 22, cornerRadius = 11,
+    grip: View [ ignoreLayout = true, width = 24, height = 24, cornerRadius = 12,
         visible = { app.editable && app.cardId == :id && !app.touring && app.isHome(:id) },
         dx: number = 0, dy: number = 0,
         x = { classroot.width - 23 + dx },
@@ -1086,7 +1095,7 @@ class WaypointBox extends FlowNode [ width = { app.waypointWidth(:label, :type, 
         onDragEnd(e: DragEndEvent) {
             if (!e.canceled) {
                 let t: View? = app.viewAt(e.rootX, e.rootY, this)
-                while (t != null && !(t instanceof WaypointBox)) t = t.parent
+                while (t != null && !(t as WaypointBox).nodeId) t = t.parent
                 if (t != null && t != classroot) app.addLink(classroot.nodeId, (t as WaypointBox).nodeId)
                 }
             dx = 0; dy = 0
@@ -1095,7 +1104,7 @@ class WaypointBox extends FlowNode [ width = { app.waypointWidth(:label, :type, 
         ]
     ]
 
-class LinkHandle [ width = 16, height = 16, cornerRadius = 8,
+class LinkHandle [ width = 24, height = 24, cornerRadius = 12,
     edge: MapLink? = null, sourceEnd: boolean = false,
     box: FlowNode? = { sourceEnd ? edge?.from ?? null : edge?.to ?? null },
     portName: string = { (sourceEnd ? edge?.fromPort : edge?.toPort) ?? "" },
@@ -1171,6 +1180,23 @@ class MapLink extends FlowEdge [
     ]
 
 App [ appName = "Cognitive Tours · Overview", theme = SanFrancisco,
+    textOpen: boolean = false,
+    textEditing: boolean = false,
+    textButton: Quiet [ x = 8, y = 6, height = 44, labelSize = 16, label = "Text view",
+        accessibilityHint = "Explore the map and tours as a list with larger text and keyboard controls",
+        fill = { provided("theme").surface },
+        stroke = { Stroke(focusVisible ? 3 : 1, provided("theme").text) },
+        onClick() {
+            if (!textViewEvent("text-open", app)) app.toast.say("Text view could not load. Reload the page to try again.")
+            }
+        ],
+    textWatch: Node [
+        route: string = { app.location }, ready: boolean = { app.ready }, edit: boolean = { app.editable },
+        saving: boolean = { app.save.busy }, failed: boolean = { app.save.failed || app.loader.failed },
+        trackChanges = ["route", "ready", "edit", "saving", "failed"],
+        onChange() { if (app.textOpen) afterSettle(() => textViewEvent("text-update", app)) }
+        ],
+    backToMap() { textOpen = false; textEditing = false; Focus.focus(textButton) },
     // The link selected by its curve or label takes the waypoint card's place. `linkId` is the
     // last link selected, kept when the card closes, so a label field still open as it closes
     // saves to its own link.
@@ -1222,11 +1248,13 @@ App [ appName = "Cognitive Tours · Overview", theme = SanFrancisco,
         const stops = onTour ? tour.steps.map((s) => s.id) : []
         const targetId = selected == null ? (cardShown?.id ?? "") : ""
         const weightOf = (v: View) => {
-            if (v instanceof WaypointBox) {
+            // The production bundle doesn't expose class constructors. Use the same
+            // identifiers as canvas.nodeById and edgeById to recognize its children.
+            if ((v as WaypointBox).nodeId) {
                 const id = (v as WaypointBox).nodeId
                 return id == targetId ? -1 : !onTour || stops.includes(id) ? 1 : 0.1
                 }
-            if (v instanceof FlowEdge) {
+            if ((v as MapLink).edgeId) {
                 const e = v as FlowEdge
                 return !onTour || (stops.includes(e.from?.nodeId ?? "") && stops.includes(e.to?.nodeId ?? "")) ? 1 : 0.1
                 }
@@ -1279,12 +1307,18 @@ App [ appName = "Cognitive Tours · Overview", theme = SanFrancisco,
         ...(selected && editable ? [({ key: "Delete", command: "deleteSelected" }), ({ key: "Backspace", command: "deleteSelected" })] : []),
         ...(editable ? [({ key: "Ctrl+Z", command: "undo", label: "Undo delete", enabled: undoStack.length > 0 })] : [])] },
     card: Card [ visible = { app.cardShown != null && app.selected == null }, padding = 12,
+        accessibilityRole = region, accessibilityLabel = { app.cardShown?.label ?? "Waypoint" },
         x = { app.panelX }, y = { app.panelY },
         width = { app.sideDock ? Math.min(380, app.width * 0.34) : app.width - 24 },
         // It sits by its waypoint, so it is placed again whenever it shows another one.
         shownId: string = { app.cardShown?.id ?? "" },
         trackChanges = ["visible", "shownId"],
-        onChange() { afterSettle(() => app.placeCard()) },
+        onChange() {
+            afterSettle(() => {
+                app.placeCard()
+                if (app.card.visible && !app.textOpen) Accessibility.announce((app.touring && !app.previewing ? "Stop " + app.tour.title + ". " : "") + (app.cardShown?.label ?? ""))
+                })
+            },
         // The type, then Delete and Close at the right. On a card too narrow for the type's
         // name beside them (a long type, a window just wide enough to dock the card at the
         // side), the type takes a line of its own and the buttons go under it, at the right.
@@ -1324,16 +1358,17 @@ App [ appName = "Cognitive Tours · Overview", theme = SanFrancisco,
             // in a field; leaving the field saves it.
 
             content: View [ width = 100%, layout: SimpleLayout [ axis = y, spacing = 8 ],
-                Text [ visible = { !app.editable }, width = 100%, fontWeight = medium, fontSize = 15,
+                Text [ visible = { !app.editable }, width = 100%, fontWeight = medium, fontSize = 18,
+                    accessibilityRole = heading, accessibilityLevel = 2,
                     text = { app.cardShown?.label ?? "" } ],
                 title: TextInput [ exists = { app.editable }, width = 100%, multiline = true, enterSubmits = true, wrap = true,
-                    fontWeight = medium, fontSize = 15, fill = null, stroke = null, padding = [2, 0, 2, 0], accessibilityLabel = "Title",
+                    fontWeight = medium, fontSize = 18, fill = null, stroke = null, padding = [2, 0, 2, 0], accessibilityLabel = "Title",
                     commitOn = "end",
                     value = { app.cardShown?.label ?? "" },
                     commit(v: string) { const c = app.cardShown; if (c) app.retitle(c.id, v.trim()) },
                     onEnter() { }
                     ],
-                Markdown [ visible = { !app.editingText }, width = 100%, fontSize = 14, codeSize = 13,
+                Markdown [ visible = { !app.editingText }, width = 100%, fontSize = 16, codeSize = 15,
                     textColor = { provided("theme").text },
                     onLink(href: string) { app.followCardLink(href, "") },
                     text = { app.cardShown?.description || "No description yet." } ],
@@ -1370,13 +1405,13 @@ App [ appName = "Cognitive Tours · Overview", theme = SanFrancisco,
         tourPart: View [ exists = { app.tourEditable }, width = 100%, padding = [6, 0, 0, 0],
             stroke = { [Stroke(1, provided("theme").line), null, null, null] },
             layout: SimpleLayout [ axis = y, spacing = 4 ],
-            tourName: TextInput [ visible = { !app.touring || app.editingTour }, width = 100%, fontSize = 13, fill = null, stroke = null,
+            tourName: TextInput [ visible = { !app.touring || app.editingTour }, width = 100%, fontSize = 16, fill = null, stroke = null,
                 accessibilityLabel = "Tour name", commitOn = "end",
                 value = { app.pickedTour?.name ?? "" },
                 commit(v: string) { app.renameTour(v.trim()) }
                 ],
             // contentHeight counts only the padding here. Include the wrapped text.
-            tourAbout: TextInput [ visible = { !app.touring || app.editingTour }, fontSize = 13, width = 100%, multiline = true, wrap = true, padding = 10,
+            tourAbout: TextInput [ visible = { !app.touring || app.editingTour }, fontSize = 16, width = 100%, multiline = true, wrap = true, padding = 10,
                 height = { Math.min(Math.max(this._native.textHeight + 20, 36), 120) },
                 accessibilityLabel = "Tour description", placeholder = "What this tour is about", commitOn = "end",
                 value = { app.pickedTour?.description ?? "" },
@@ -1454,7 +1489,7 @@ App [ appName = "Cognitive Tours · Overview", theme = SanFrancisco,
     onDiagrams: string[] = { app.cardShown == null ? [] : [app.cardHome, ...app.files.filter((f) => f.appearances.some((a) => a.waypointId == app.cardShown?.id)).map((f) => f.diagram.id)] },
     alsoOn: string = { app.onDiagrams.filter((d) => d != "" && d != app.diagramId).map((d) => app.fileOf(d)?.diagram.name ?? d).join(", ") },
     showOnRows: DiagramRow[] = { app.cardShown == null || app.cardHome != app.diagramId ? []
-        : app.tree.filter((r) => !app.onDiagrams.includes(r.id) && r.id != (app.cardShown?.opensDiagramId ?? "")) },
+        : app.tree.filter((r) => !app.onDiagrams.includes(r.id) && r.id != app.cardOpens) },
     showOnMenu: Menu [
         items = { app.showOnRows.map((r) => ({ id: r.id, label: " ".repeat(r.depth) + r.name })) },
         picked(id: string) { app.showOn(id) }
@@ -1548,7 +1583,7 @@ App [ appName = "Cognitive Tours · Overview", theme = SanFrancisco,
         },
     ports: string[] = ["top-left", "top", "top-right", "right-top", "right", "right-bottom",
         "bottom-right", "bottom", "bottom-left", "left-bottom", "left", "left-top"],
-    tabOrder() { return [top, tools, canvas, card, linkCard, toast, markerMenu, showOnMenu, doorMenu, diagramsMenu, toursMenu, typeMenu, newDiagram, doorTypeMenu, newTour, review] },
+    tabOrder() { return [textButton, top, tools, canvas, card, linkCard, toast, markerMenu, showOnMenu, doorMenu, diagramsMenu, toursMenu, typeMenu, newDiagram, doorTypeMenu, newTour, review] },
     fill = { provided("theme").background },
 
     // Which diagram is shown is the URL's: a door or a crumb writes it, Back undoes it. While a
@@ -1695,7 +1730,7 @@ App [ appName = "Cognitive Tours · Overview", theme = SanFrancisco,
     // poll reads it, so as a constraint it would go unwatched and answer late.
     holdReload() -> boolean {
         const f = app.focusedView as TextInput?
-        return save.busy || editingText || (f?.editing ?? false) == true
+        return save.busy || editingText || textEditing || (f?.editing ?? false) == true
         },
     pollClock: Time [ tick = 2000, running = { app.editable },
         onTick() { app.poll.fetch() }
@@ -1743,6 +1778,7 @@ App [ appName = "Cognitive Tours · Overview", theme = SanFrancisco,
             }
         reloadLine("done", ({ files: fresh.length, added: fresh.filter((f) => !files.some((g) => g.diagram.id == f.diagram.id)).length }))
         atlas.set(["files"], fresh)
+        if (textOpen) afterSettle(() => textViewEvent("text-reload", app))
         const here = fresh.find((f) => f.diagram.id == diagramId)
         const onHere = (id: string) => here != null && (here.waypoints.some((w) => w.id == id) || here.appearances.some((a) => a.waypointId == id))
         if (cardId != "" && !onHere(cardId)) { cardId = ""; editingText = false }
@@ -1772,7 +1808,10 @@ App [ appName = "Cognitive Tours · Overview", theme = SanFrancisco,
                 renderer: env.renderer, window: app.width + "x" + app.height, diagram: app.diagramId }))
             }
         ],
-    onInit() { watchErrors((kind: string, message: string, where: string) => { app.logger.pageError(kind, message, where) }) },
+    onInit() {
+        watchErrors((kind: string, message: string, where: string) => { app.logger.pageError(kind, message, where) })
+        if (pageQuery("view") == "text") afterSettle(() => app.textButton.onClick())
+        },
     moved(id: string, x: number, y: number) {
         const i = files.findIndex((f) => f.diagram.id == diagramId)
         const w = i < 0 ? -1 : files[i].waypoints.findIndex((v) => v.id == id)
@@ -1854,7 +1893,7 @@ App [ appName = "Cognitive Tours · Overview", theme = SanFrancisco,
         save.send("add-waypoint", ({ id: w.id, label: w.label, type: w.type, position: w.position, diagramId: diagramId }))
         touring = false
         openCard(w.id)
-        afterSettle(() => { Focus.focus(app.card.body.content.title); app.placeCard() })
+        afterSettle(() => { if (!app.textOpen) Focus.focus(app.card.body.content.title); app.placeCard() })
         },
 
     // A link from one box to another, each end on the side that faces the other.
@@ -1875,7 +1914,7 @@ App [ appName = "Cognitive Tours · Overview", theme = SanFrancisco,
             const v = app.canvas.edgeById(e.id)
             if (v == null) return
             app.selectLink(v)
-            afterSettle(() => Focus.focus(app.linkCard.label))
+            if (!app.textOpen) afterSettle(() => Focus.focus(app.linkCard.label))
             })
         },
 
@@ -2193,7 +2232,8 @@ App [ appName = "Cognitive Tours · Overview", theme = SanFrancisco,
         },
 
     canvas: FlowCanvas [ datapath = { app.shown.value },
-        y = { app.top.y + app.top.height + 8 }, width = 100%, height = { app.height - this.y },
+        accessibilityRole = main, accessibilityLabel = { app.diagramName(app.diagramId) + " diagram" },
+        y = { app.tools.y + app.tools.height + 8 }, width = 100%, height = { app.height - this.y },
         trackChanges = ["width", "height"],
         onChange() { afterSettle(() => app.placeCard()) },
         // A view the person makes (a drag, the wheel, a pinch) is kept for this diagram.
@@ -2232,12 +2272,16 @@ App [ appName = "Cognitive Tours · Overview", theme = SanFrancisco,
         ],
     // A map that can't be read (a misspelled repo or map, a missing diagram) says so.
     problem: Text [ visible = { app.loader.failed }, x = center, y = center, width = { Math.min(520, app.width - 48) },
+        accessibilityRole = status, accessibilityLive = assertive,
         textAlign = center, wrap = true, fontSize = 16,
         text = { "Couldn't read " + (app.repo != "" ? "map “" + app.mapName + "” from " + app.repo + " (" + app.branch + ")"
             : "the map") + ": " + app.base + app.wanted + ".json" } ],
     // The top bar: at the left the way up, the trail, what was saved and what to do next (cut
     // short before it reaches the toolbar); at the right the toolbar.
-    top: View [ x = 12, y = 12, height = 32, width = { app.width - app.tools.width - 36 }, clip = true,
+    narrowBar: boolean = { app.width < 540 },
+    top: View [ x = { app.textButton.x + app.textButton.width + 12 }, y = 12, height = 32,
+        width = { Math.max(0, app.width - this.x - (app.narrowBar ? 12 : app.tools.width + 24)) }, clip = true,
+        accessibilityRole = navigation, accessibilityLabel = "Diagram trail",
         layout: SimpleLayout [ axis = x, spacing = 16, align = center ],
         // Up a level, at the top left (this viewer draws no frame box, so the arrow
         // heads the trail): there on every diagram but Overview.
@@ -2248,11 +2292,12 @@ App [ appName = "Cognitive Tours · Overview", theme = SanFrancisco,
             Crumb [ datapath = :rows[] ]
             ],
         Text [ fontSize = 13, wrap = false, visible = { app.save.loading || app.save.loaded },
+            accessibilityRole = status, accessibilityLive = polite,
             textColor = { app.save.failed ? 0xb42318 : 0x067647 },
             text = { app.save.loading ? "Saving…" : app.save.failed ? "Not saved (" + app.save.failure + ")" : "Saved" } ],
         Quiet [ visible = { app.editable && app.undoStack.length > 0 }, label = "Undo delete", onClick() { app.undo() } ],
         Quiet [ visible = { app.tourEditable && !app.touring }, label = "Done with tour", onClick() { app.tourId = "" } ],
-        Text [ flexes = true, fontSize = 13, wrap = false, maxLines = 1, textColor = gray, text = { app.hint() } ]
+        Text [ flexes = true, fontSize = 13, wrap = false, maxLines = 1, textColor = { provided("theme").text }, text = { app.hint() } ]
         ],
     // The top bar's line: where the map comes from when it can't be saved, else what to do next.
     hint() -> string {
@@ -2267,7 +2312,8 @@ App [ appName = "Cognitive Tours · Overview", theme = SanFrancisco,
     // the middle of the view, Fit to frame it all, and, where the map can be saved, Commit,
     // which opens a review before handing off to the agent.
 
-    tools: View [ x = { app.width - this.width - 12 }, y = 12, height = 32,
+    tools: View [ x = { Math.max(0, app.width - this.width - 12) }, y = { app.narrowBar ? 52 : 12 }, height = 32,
+        accessibilityRole = navigation, accessibilityLabel = "Map controls",
         layout: SimpleLayout [ axis = x, spacing = 2, align = center ],
         diagrams: Glyph [ shape = "boxes", size = 20, weight = 2, ink = { provided("theme").text }, menu = { app.diagramsMenu },
             accessibilityLabel = "Diagrams", tooltipLabel = "Diagrams" ],
