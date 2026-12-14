@@ -1,12 +1,23 @@
-<!doctype html><meta charset="utf-8">
+<!doctype html><html lang="en"><meta charset="utf-8">
 <title>Cognitive Tours</title>
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<style>html,body{margin:0;padding:0;background:Canvas}</style>
+<style>html,body{margin:0;padding:0;height:100%;background:Canvas;color:CanvasText}
+#loading{position:absolute;inset:1rem auto auto 1rem;font:1.2rem system-ui}</style>
+<div id="loading" role="status">Loading Cognitive Tours…</div>
 <div id="host"></div>
 <!-- Bram's doorway (the Commit button): served only where Bram serves this page (its target
      pane); anywhere else it isn't there, and the button falls back to a toast. -->
 <script src="/__shell/doorway.js" async onerror="this.remove()"></script>
+<script defer src="./accessibility.js"></script>
 <script type="module">
-  import boot from "https://davidtemkin.github.io/declarelang/bundles/declare-boot.js";
-  boot({ main: "app.declare" });
+  const loading = document.getElementById("loading");
+  try {
+    const { default: boot } = await import("https://davidtemkin.github.io/declarelang/bundles/declare-boot.js");
+    await boot({ main: "./app.declare" });
+    loading.remove();
+  } catch (error) {
+    loading.textContent = "Cognitive Tours couldn’t start. Check your connection and reload the page.";
+    console.error(error);
+  }
 </script>
+</html>

@@ -28,6 +28,12 @@
 - **[This project](https://judell.github.io/cognitive-tours/):** the map of Cognitive Tours itself, from `maps/architecture/` here.
 - **Any map in a public repo:** `https://judell.github.io/cognitive-tours/?repo=<owner>/<name>&map=<folder>` (optional `&branch=`). The viewer reads `maps/<folder>/` from that repo when the page opens.
 
+**Prefer larger text or keyboard navigation?** Open [the architecture map in
+Text view](https://judell.github.io/cognitive-tours/?map=architecture&view=text)
+or choose **Text view** at the top of any map. Choose a text size, explore
+connections as a list, or step through a tour. To share a stop in Text view,
+include `view=text` in the query before the `#` fragment.
+
 ## The research
 
 - [From Technical Debt to Cognitive and Intent Debt](https://queue.acm.org/doi/10.1145/3807966) (Storey, ACM Queue, 2026), the research foundation.
@@ -104,11 +110,46 @@ there. `maps/fixture/` here is a frozen copy of it that the tests use.
 
 ---
 
+## Faster first launch
+
+GitHub Pages compiles the viewer before publishing it. Visitors download the
+runtime and the compiled app together. Map data still loads from the requested
+repository, so changing a tour or moving a waypoint needs no rebuild.
+
+For the same startup locally, run this once from the project root. If you
+already have a working Declare checkout next to this repo, just run the last
+command. Set `DECLARE_HOME` for a checkout elsewhere.
+
+```sh
+git clone https://github.com/davidtemkin/declarelang ../declarelang
+git -C ../declarelang checkout 53efe7398e1794be06e03a860a49bac05d1da982
+npm ci --prefix ../declarelang --ignore-scripts
+node declare/build.mjs
+```
+
+Reload the usual local URL. The server checks the source hash on every page
+load. With a missing or outdated build it loads Declare from the web and
+compiles in the browser. Run `node declare/build.mjs` again after changing
+`app.declare` or updating Declare. Keep the revision here and in
+`.github/workflows/pages.yml` in sync. The generated `declare/dist/` is ignored.
+Use `node server.mjs --source` for inspector-based tests such as
+`declare/tests/card-link-viewer.mjs`.
+
+To compare startup times with local assets, install Playwright and Chromium
+(`npm install --no-save --package-lock=false playwright axe-core`, then
+`npx playwright install chromium`). Run `node declare/tests/startup.mjs` after
+building. It opens the same linked stop in fresh browser contexts, times when
+Next is available, and checks navigation and edit availability. The Pages
+test simulates GitHub responses, so it excludes Internet latency. Pass
+`--smoke` for one compiled launch in each setting, or add `--webkit` after
+installing WebKit with Playwright. Pages also runs the compiled reader and
+editor accessibility tests before deployment.
+
 ## Architecture
 
 - **Viewer:** `declare/`, one page written in [Declare](https://davidtemkin.github.io/declarelang/) (`app.declare`). It reads a map, and edits it where a server answers.
 - **Server:** `server.mjs`, dependency-free Node. It serves the repo and writes the viewer's edits to `maps/<name>/`, keeping the file format byte for byte.
-- **Pages:** serves `declare/` as it is. The viewer reads a map from a repo with `?repo=&map=`; there is no build.
+- **Pages:** serves `declare/dist/`. The viewer reads a map from a repo with `?repo=&map=`.
 - **Persistence:** JSON files in `maps/<name>/`, in git.
 - **Tests:** the Declare checkout's `verify` for the viewer, and `node declare/tests/routes.mjs` for the server. See `declare/README.md`.
 

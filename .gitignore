@@ -1,11 +1,12 @@
 # misc
+/declare/dist/
 .DS_Store
 *.pem
 
 # env files (can opt-in for committing if needed)
 .env*
 
-# Playwright, installed only to run declare/tests/card-link-viewer.mjs
+# Local browser test dependencies
 node_modules/
 
 # Scratch map for `node server.mjs --map maps/local`

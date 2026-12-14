@@ -1,7 +1,7 @@
-# Publishes the Declare viewer (declare/) to GitHub Pages as it is: no build, no data step.
+# Precompile the viewer for Pages. Maps stay in their home repositories.
 # The page reads a map from its home repo when it opens, through raw.githubusercontent.com:
 #   https://<owner>.github.io/cognitive-tours/?repo=<owner>/<name>&map=<folder>[&branch=<b>]
-# With no ?repo= it reads this repo's studio map. Pushing a map changes what readers see
+# With no ?repo= it reads this repo's architecture map. Pushing a map changes what readers see
 # (within raw.githubusercontent.com's few minutes of caching) without running this workflow;
 # it runs only when the viewer itself changes. On Pages the viewer is view-only: there is no
 # server.mjs to answer api/ping, so it offers no editing.
@@ -29,9 +29,26 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: davidtemkin/declarelang
+          ref: 53efe7398e1794be06e03a860a49bac05d1da982 # v0.7.2
+          path: declarelang
+          persist-credentials: false
+      - run: npm ci --prefix declarelang --ignore-scripts --no-audit --no-fund
+      - run: node declare/build.mjs
+        env:
+          DECLARE_HOME: declarelang
+      # A valid compile can still fail at boot. Exercise the shipped DOM
+      # against an isolated map before replacing the public viewer.
+      - name: Check the compiled reader and editor
+        run: |
+          npm install --no-save --package-lock=false --ignore-scripts playwright@1.57.0 axe-core@4.10.2
+          npx playwright install chromium --only-shell
+          node declare/tests/accessibility.mjs
       - uses: actions/upload-pages-artifact@56afc609e74202658d3ffba0e8f6dda462b719fa # v3.0.1
         with:
-          path: declare
+          path: declare/dist
 
   deploy:
     needs: build

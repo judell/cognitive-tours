@@ -150,6 +150,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { isDeepStrictEqual, promisify } from 'node:util';
+import { compiledPage } from './declare/build.mjs';
 
 const root = path.dirname(fileURLToPath(import.meta.url));
 const arg = (name, dflt) => {
@@ -159,6 +160,7 @@ const arg = (name, dflt) => {
 const mapDir = path.resolve(root, arg('map', 'maps/architecture'));
 const mapName = path.basename(mapDir);
 const port = Number(arg('port', '8300'));
+const sourceOnly = process.argv.includes('--source'); // Declare inspector and development tests
 
 // Git sees staged, unstaged, deleted and new diagrams, even after an external
 // commit that leaves file times unchanged. Outside Git, omit the unknown state.
@@ -874,6 +876,10 @@ http.createServer((req, res) => {
   let file = inMap ? path.join(mapDir, p.slice(`/maps/${mapName}/`.length)) : path.join(root, p);
   if (file !== top && !file.startsWith(top + path.sep)) return send(res, 403, 'forbidden', TYPES['.txt']);
   if (fs.existsSync(file) && fs.statSync(file).isDirectory()) file = path.join(file, 'index.html');
+  if (!sourceOnly && file === path.join(root, 'declare/index.html')) {
+    const page = compiledPage();
+    if (page) return send(res, 200, page, TYPES['.html']);
+  }
   if (!fs.existsSync(file)) return send(res, 404, 'not found', TYPES['.txt']);
   const ext = path.extname(file);
   const headers = { 'Content-Type': TYPES[ext] ?? 'application/octet-stream' };
@@ -881,7 +887,8 @@ http.createServer((req, res) => {
   res.writeHead(200, headers);
   if (req.method === 'HEAD') return res.end();
   fs.createReadStream(file).pipe(res);
-}).listen(port, '127.0.0.1', () => {
+}).listen(port, '127.0.0.1', function () {
+  const { port } = this.address(); // report the OS-assigned port for --port 0
   const where = path.relative(root, mapDir);
   const page = `http://127.0.0.1:${port}/declare/` + (mapName === 'architecture' ? '' : `?map=${encodeURIComponent(mapName)}`);
   log('server', 'start', { port, map: mapName, dir: mapDir, pid: process.pid, node: process.version });
