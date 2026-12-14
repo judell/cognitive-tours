@@ -168,7 +168,7 @@ filter presets put them in both; the type filter went Dec 11, `minimal-only`.)
   Cognitive Tours is about understanding construction. The graph is a scaffold,
   not a deliverable.
 - **Web app, not VS Code extension** — tool-agnostic, shareable URL.
-- **Layout adjustment, not auto-layout** (Nov 7): never re-lay out the map, to preserve the user's mental map. The React app pushed neighbours aside for a new waypoint (make-room) and had one sanctioned auto-arrangement (Arrange around frame, Dec 11). **Both were dropped with the viewer** (Dec 12): a new waypoint appears where asked and nothing is pushed aside. Bring them back on demand.
+- **Layout adjustment, not auto-layout** (Nov 7): never re-lay out the map, to preserve the user's mental map. The React app pushed neighbours aside for a new waypoint (make-room) and had one sanctioned auto-arrangement (Arrange around frame, Dec 11). **Both were dropped with the viewer** (Dec 12): a new waypoint appears where asked and nothing is pushed aside. Bring them back on demand. **The arrangement is view-time only** (Dec 14, `tour-layout-at-any-width`): the viewer derives, from the stored positions, a layout for the window it is shown in (reshaped to the window's proportions, boxes pushed apart, link ends re-attached); the files never change for a resize, and a drag or a double-click is mapped back to the stored layout.
 - **Waypoint content must be context-free.** A waypoint's description should make sense regardless of which tour (or no tour) brought a reader to it. Tour-specific transition narrative ("now that you've seen X, let's look at Y") does not belong in a waypoint's description — it contaminates the waypoint for every other entry point. For now, if a transition insight is worth keeping, prefer rephrasing it as a standalone true fact about the waypoint itself, or hold it in the tour's own description field as a stopgap.
 - **One mode: the minimal map is the app** (Dec 11, `minimal-only`; Jon:
   "Everything that can go should go. We can bring things back on demand").
@@ -229,6 +229,7 @@ The viewer's features, one line each. The detail is in `declare/README.md` (what
 - **A tour stop has its own URL** (Dec 13, `tour-stop-in-url`): `#<diagram>/<tour>/<stop>`; a reload or a shared link opens the tour there, and Back and Forward step through it
 - **A map lives in its home repo; two Bram windows build it** (Dec 13, ADR 011, `studio-map-to-home`): Bram Studio's map moved to `judell/bram-studio`; `maps/fixture/` keeps a frozen copy for the tests
 - **Boxes sized to their titles; links selectable along the curve; empty labels hidden** (Dec 13)
+- **A tour at any width; the diagram adapts to the window** (Dec 14, `tour-layout-at-any-width`): under 720 px the card docks under the map; a tour fits between 0.75 and full size and brings each stop into view as it comes; the drawn layout is derived from the stored one for the window (reshaped, pushed apart, link ends re-attached), never written; `tests/tour-width.mjs`
 - **Not ported from the React app** (bring back on demand): batch selection, Reverse and Unpin on a link, setting "Opens" on an existing waypoint from elsewhere, per-type icons, make-room, Arrange around frame
 
 ---

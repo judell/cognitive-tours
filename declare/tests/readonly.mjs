@@ -58,7 +58,8 @@ export default async ({ drive, expect, page }) => {
   expect(await drive.read("app.tools.prev.pressed")).toBe(true);
   await drive.settleMotion();
   expect(await drive.read("app.tour.stepIndex")).toBe(0);
-  // In a narrow window the line wraps, whole, and the toolbar sits under it.
+  // In a narrow window the line on a tour is just "View only", one line (the arrows are right
+  // under it), and the toolbar sits under the bar (Dec 14).
   const wide = await page.evaluate(() => ({ width: window.innerWidth, height: window.innerHeight }));
   await page.setViewport({ width: 500, height: wide.height });
   await drive.settleMotion();
@@ -66,11 +67,12 @@ export default async ({ drive, expect, page }) => {
     const a = window.__declare.find("app");
     return { top: a.top.y + a.top.height, height: a.top.height, line: a.top.line.height, tools: a.tools.y };
   });
-  expect(bar.line).toBeGreaterThan(20);                        // more than one line
-  expect(bar.height).toBeGreaterThanOrEqual(bar.line);
+  expect(await hint()).toBe("View only");
+  expect(bar.line).toBeLessThanOrEqual(20);                    // one line
   expect(bar.tools).toBeGreaterThanOrEqual(bar.top);
   await page.setViewport(wide);
   await drive.settleMotion();
+  expect(await hint()).toBe("View only" + STEP);
   await drive.click('app.card.header."End tour"');
   await drive.settleMotion();
   expect(await drive.read("app.pickedTour")).toBe(null);

@@ -108,16 +108,21 @@ export default async ({ drive, expect, page }) => {
   expect(await drive.read(`${await crumbField()}.value`)).toBe("Signal flow");
   expect(await drive.read("app.ready")).toBe(true);
 
-  // Back comes back to the door, drawn where it was put; a double-click goes in again.
+  // Back comes back to the door, kept where it was put (its stored position; drawn from it at
+  // the window's arrangement, which may push it clear of a neighbour, Dec 14); a double-click
+  // goes in again.
   await page.goBack();
   await drive.settleMotion();
   expect(await drive.read("app.diagramId")).toBe("d-map");
-  const box = await page.evaluate((id) => { const b = window.__declare.find("app").canvas.nodeById(id); return b ? { x: b.x, y: b.y } : null; }, door.id);
+  const box = await page.evaluate((id) => { const b = window.__declare.find("app").canvas.nodeById(id); return b ? { x: b.pos.x, y: b.pos.y } : null; }, door.id);
   expect(box).toEqual(door.position);
   const width = await page.evaluate((id) => window.__declare.find("app").canvas.nodeById(id).width, door.id);
   expect(width).toBeLessThan(196);
   expect(Math.abs(box.x + width / 2 - (view.w / 2 - view.panX) / view.zoom)).toBeLessThan(1);
-  await drive.click(await doorOf("Signal flow"));
+  // Going through it: by the viewer's own routine, since the door was made at the canvas's
+  // centre, on the Product box, and the arrangement pushes it clear, where its arrow can sit
+  // under a link's label; a click on a door's arrow is checked in door.mjs and doors.mjs.
+  await drive.call("app", "goThrough", door.id);
   await drive.settleMotion();
   expect(await drive.read("app.diagramId")).toBe(diagram.id);
 

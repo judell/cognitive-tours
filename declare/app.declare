@@ -1053,7 +1053,7 @@ class WaypointBox extends FlowNode [ width = { app.waypointWidth(:label, :type, 
         },
     onDragEnd(e: DragEndEvent) {
         super.onDragEnd(e)
-        if (!e.canceled && (x != _x0 || y != _y0)) app.moved(:id, x, y)
+        if (!e.canceled && (x != _x0 || y != _y0)) app.moved(:id, Math.round(pos.x + (x - _x0) / app.arrangeSx), Math.round(pos.y + (y - _y0) / app.arrangeSy))
         },
     draw(d: DrawContext) {
         const link = app.selected
@@ -1220,6 +1220,9 @@ App [ appName = "Cognitive Tours · Overview", theme = SanFrancisco,
     editingText: boolean = false,       // the card's description is open in a field
     openCard(id: string) { cardId = id; editingText = false; selected = null },
     sideDock: boolean = { width >= 720 },
+    // Under 720 px the card docks under the map, which ends above it, so it covers nothing.
+    dockedCard: View = { app.selected != null ? app.linkCard : app.card },
+    dockHeight: number = { !app.sideDock && app.dockedCard.visible ? app.dockedCard.height + 12 : 0 },
     // An unnumbered waypoint temporarily covers the stop. The step machine keeps
     // its place, even when the reader visits several such waypoints in a row.
     previewing: boolean = { app.touring && app.cardRecord != null },
@@ -1244,6 +1247,7 @@ App [ appName = "Cognitive Tours · Overview", theme = SanFrancisco,
         const panel: View = selected != null ? linkCard : card
         panel.raise()
         const z = canvas.zoom, gap = 12, pw = panel.width, ph = panel.height
+        if (!sideDock) { panelX = gap; panelY = Math.max(canvas.y + gap, height - ph - gap); return }
         const onTour = touring && !previewing
         const stops = onTour ? tour.steps.map((s) => s.id) : []
         const targetId = selected == null ? (cardShown?.id ?? "") : ""
@@ -1315,6 +1319,7 @@ App [ appName = "Cognitive Tours · Overview", theme = SanFrancisco,
         trackChanges = ["visible", "shownId"],
         onChange() {
             afterSettle(() => {
+                app.revealStop()
                 app.placeCard()
                 if (app.card.visible && !app.textOpen) Accessibility.announce((app.touring && !app.previewing ? "Stop " + app.tour.title + ". " : "") + (app.cardShown?.label ?? ""))
                 })
@@ -1351,7 +1356,7 @@ App [ appName = "Cognitive Tours · Overview", theme = SanFrancisco,
             textColor = { provided("theme").textMuted }, text = { (app.pickedTour?.name ?? "") + (app.previewing ? " · Paused at " + app.tour.title : "") },
             tooltipLabel = { app.tourTip(app.pickedTour?.description ?? "") } ],
         body: View [ width = 100%, scrolls = y,
-            height = { Math.min(content.height, app.height * (app.sideDock ? 0.65 : 0.26)) },
+            height = { Math.min(content.height, app.height * (app.sideDock ? 0.65 : 0.33)) },
             // The words are edited where they are shown. The title is a field that looks like
             // the title: Return or leaving it saves it, Escape takes the edit back, and an
             // empty title is not saved. The description reads as Markdown until Edit opens it
@@ -1623,7 +1628,7 @@ App [ appName = "Cognitive Tours · Overview", theme = SanFrancisco,
         // jump() is silent when the index doesn't move, so the stop is shown here too.
         if (touring && tourId == t) { tour.jump(sid); showStop(sid); return }
         tourId = t; touring = true
-        afterSettle(() => { app.canvas.fitToContent(32); app.tour.jump(sid); app.showStop(sid) })
+        afterSettle(() => { app.fitTour(); app.tour.jump(sid); app.showStop(sid) })
         },
     trackChanges = ["diagramId", "ready"],
     onChange() { cardId = ""; editingText = false; selected = null; afterSettle(() => { app.showView(); app.placeCard() }) },
@@ -1635,8 +1640,26 @@ App [ appName = "Cognitive Tours · Overview", theme = SanFrancisco,
     // after it stops; a fit the viewer makes on its own isn't, so a diagram nobody has moved
     // still fits the window it is shown in.
     viewKey(id: string) -> string { return base + " " + id },
+    // The fit waits a settle: the links take their new ends from the boxes as the arrangement
+    // settles, and a fit before that frames their old hulls.
     showView() {
-        if (touring || !restoreView()) canvas.fitToContent(32)
+        arrange()
+        afterSettle(() => {
+            if (app.touring) { app.fitTour(); app.revealStop() }
+            else if (!app.restoreView()) app.canvas.fitToContent(32)
+            app.placeCard()   // the card may have been placed before this fit panned
+            })
+        },
+    // The window resized: the arrangement is found again and the diagram fitted to it (a tour
+    // legibly, its stop in view); the view before isn't kept, since the boxes have moved.
+    resized() {
+        if (!ready) return
+        arrange()
+        afterSettle(() => {
+            if (app.touring) { app.fitTour(); app.revealStop() }
+            else app.canvas.fitToContent(32)
+            app.placeCard()
+            })
         },
     restoreView() -> boolean {
         const kept = keptView(viewKey(diagramId))
@@ -1659,6 +1682,162 @@ App [ appName = "Cognitive Tours · Overview", theme = SanFrancisco,
     keepView() {
         if (!ready) return
         storeView(viewKey(diagramId), JSON.stringify({ panX: canvas.panX, panY: canvas.panY, zoom: canvas.zoom }))
+        },
+
+    // ---- The arrangement: the diagram reshaped to the window -------------------------------
+    // Jon (Dec 14): "I have arranged the left half of the two architectures in a pleasing
+    // configuration. If I resize the window, there's a different pleasing configuration that
+    // needs to be found. Pleasing has to do with a bit of casual asymmetry and a winding flow.
+    // Do your best to make that happen at any window size. It may involve links being
+    // reconnected … as well as waypoints moved around. And comfortable buffers between items
+    // maintained. And optimal use of screen real estate."
+    // The map's positions and handles stay the author's; what is drawn derives from them, for
+    // the window: the stored layout's corners reshaped to the frame's proportions (the same
+    // area in the window's shape, so the fit zoom is as large as it can be; neither side
+    // compressed below 0.6), its ordering and its winding kept; boxes pushed apart to keep a
+    // buffer, along the axis with the more room; a link's end re-attached only where the
+    // author's side no longer faces the other box. A layout that fits the frame whole at full
+    // size stands as drawn. The reshaping is about the stored origin, so a box dragged to a new
+    // place moves no other box. The frame is the canvas without the docked card, so opening a
+    // card reshapes nothing; the window's size does. A drag moves the stored position by the
+    // drag's travel scaled back (WaypointBox.onDragEnd); a double-click adds a box under the
+    // point, at the stored point of that place (addWaypoint, toStored).
+    frameW: number = { app.canvas.width },
+    frameH: number = { app.canvas.height + app.dockHeight },
+    arrangeSx: number = 1,
+    arrangeSy: number = 1,
+    arrangeNote: string = "",
+    toStored(x: number, y: number) -> Pt { return ({ x: x / arrangeSx, y: y / arrangeSy }) },
+    arrange() {
+        const boxes = (canvas.surface.childViews as View[]).filter((v) => v.visible && !!(v as WaypointBox).nodeId).map((v) => v as WaypointBox)
+        if (boxes.length == 0) return
+        const fw = Math.max(1, frameW - 64), fh = Math.max(1, frameH - 64)
+        let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity
+        for (const b of boxes) {
+            x0 = Math.min(x0, b.pos.x); y0 = Math.min(y0, b.pos.y)
+            x1 = Math.max(x1, b.pos.x + b.width); y1 = Math.max(y1, b.pos.y + b.height)
+            }
+        const w0 = Math.max(1, x1 - x0), h0 = Math.max(1, y1 - y0)
+        const area = w0 * h0, aspect = fw / fh
+        // The reshaping that gives the layout the frame's shape with its area kept.
+        const fullX = Math.max(0.6, Math.sqrt(area * aspect) / w0), fullY = Math.max(0.6, Math.sqrt(area / aspect) / h0)
+        const W: number[] = boxes.map((b) => b.width), H: number[] = boxes.map((b) => b.height)
+        // A candidate: the corners reshaped by (sx, sy), boxes pushed apart to keep the buffer,
+        // and the zoom the result fits the frame at (1 at most: whole at full size is enough).
+        const lay = (sx: number, sy: number) => {
+            const L: number[] = boxes.map((b) => b.pos.x * sx)
+            const T: number[] = boxes.map((b) => b.pos.y * sy)
+            const gap = 20
+            for (let n = 0; n < 200; n++) {
+                let pushed = false
+                for (let i = 0; i < boxes.length; i++) {
+                    for (let j = i + 1; j < boxes.length; j++) {
+                        const ox = Math.min(L[i] + W[i], L[j] + W[j]) - Math.max(L[i], L[j]) + gap
+                        const oy = Math.min(T[i] + H[i], T[j] + H[j]) - Math.max(T[i], T[j]) + gap
+                        if (ox <= 0 || oy <= 0) continue
+                        pushed = true
+                        // Apart along the axis that costs less, the stretched one being cheaper.
+                        if (ox * sy < oy * sx) {
+                            const d = (L[i] + W[i] / 2 <= L[j] + W[j] / 2 ? 1 : -1) * ox / 2
+                            L[i] = L[i] - d; L[j] = L[j] + d
+                            }
+                        else {
+                            const d = (T[i] + H[i] / 2 <= T[j] + H[j] / 2 ? 1 : -1) * oy / 2
+                            T[i] = T[i] - d; T[j] = T[j] + d
+                            }
+                        }
+                    }
+                if (!pushed) break
+                }
+            let l0 = Infinity, t0 = Infinity, l1 = -Infinity, t1 = -Infinity
+            for (let i = 0; i < boxes.length; i++) {
+                l0 = Math.min(l0, L[i]); t0 = Math.min(t0, T[i]); l1 = Math.max(l1, L[i] + W[i]); t1 = Math.max(t1, T[i] + H[i])
+                }
+            return ({ L: L, T: T, zoom: Math.min(1, fw / Math.max(1, l1 - l0), fh / Math.max(1, t1 - t0)) })
+            }
+        // As drawn, unless reshaping shows the diagram markedly larger: of five degrees of
+        // reshaping, the least whose zoom is within 5% of the best.
+        const steps = [0, 0.25, 0.5, 0.75, 1]
+        const tries = steps.map((t) => lay(1 + t * (fullX - 1), 1 + t * (fullY - 1)))
+        const best = Math.max(...tries.map((c) => c.zoom))
+        const pick = Math.max(0, tries.findIndex((c) => c.zoom >= best * 0.95))
+        const sx = 1 + steps[pick] * (fullX - 1), sy = 1 + steps[pick] * (fullY - 1), got = tries[pick]
+        arrangeNote = "frame " + Math.round(fw) + "x" + Math.round(fh) + " stored " + Math.round(w0) + "x" + Math.round(h0) + " full " + fullX.toFixed(2) + "," + fullY.toFixed(2) + " zooms " + tries.map((c) => c.zoom.toFixed(3)).join(" ") + " pick " + pick
+        arrangeSx = sx; arrangeSy = sy
+        for (let i = 0; i < boxes.length; i++) {
+            const b = boxes[i]
+            if (b.pressed) continue
+            const bx = Math.round(got.L[i]), by = Math.round(got.T[i])
+            if (b.x != bx || b.y != by) { b.x = bx; b.y = by }
+            }
+        // Each link's ends: the author's side where it still faces the other box, else the side
+        // a new link would take. A choice equal to the record's is no choice.
+        const records = shown.value?.edges ?? []
+        for (const v of canvas.surface.childViews as View[]) {
+            const k = v as MapLink
+            if (!k.edgeId || k.from == null || k.to == null) continue
+            const e = records.find((x) => x.id == k.edgeId)
+            if (e == null) continue
+            const s = facing(k.from, k.to, e.sourceHandle), t = facing(k.to, k.from, e.targetHandle)
+            k.sourceChoice = s == e.sourceHandle ? "" : s
+            k.targetChoice = t == e.targetHandle ? "" : t
+            }
+        },
+    facing(a: FlowNode, b: FlowNode, handle: string) -> string {
+        const side = handle.split("-")[0]
+        const bx = b.x + b.width / 2, by = b.y + b.height / 2
+        const faces = side == "right" ? bx > a.x + a.width : side == "left" ? bx < a.x
+            : side == "bottom" ? by > a.y + a.height : side == "top" ? by < a.y : false
+        if (faces) return handle
+        const dx = bx - a.x - a.width / 2, dy = by - a.y - a.height / 2
+        return Math.abs(dx) >= Math.abs(dy) ? (dx >= 0 ? "right" : "left") : (dy >= 0 ? "bottom" : "top")
+        },
+    // The window's size: the arrangement is found again and the diagram fitted.
+    sizeWatch: Node [ w: number = { app.width }, h: number = { app.height }, trackChanges = ["w", "h"],
+        onChange() { afterSettle(() => app.resized()) }
+        ],
+    // The diagram's records (a move, a new box, a re-read): arranged again where they are.
+    shownWatch: Node [ v: Shown? = { app.shown.value }, trackChanges = ["v"],
+        onChange() { afterSettle(() => app.arrange()) }
+        ],
+
+    // A tour's fit: the diagram whole, as Fit does, unless that would make it too small to
+    // read; then no smaller than tourZoom, and each stop is brought into the clear canvas as
+    // it comes (revealStop). A box already in view moves nothing, so the diagram holds still
+    // through a run of stops that fit. No larger than full size either: a small diagram in a
+    // wide window is read at its own size, with room beside each stop for the card.
+    tourZoom: number = 0.75,
+    fitTour() {
+        canvas.fitToContent(32)
+        const z = Math.min(1, Math.max(tourZoom, canvas.zoom))
+        if (canvas.zoom != z) canvas.zoomAbout(canvas.width / 2, canvas.height / 2, z / canvas.zoom)
+        },
+    revealStop() {
+        if (!touring || previewing) return
+        const v = canvas.nodeById(tour.stepId)
+        if (v == null) return
+        const z = canvas.zoom, m = 16
+        const l = canvas.panX + v.x * z - m, t = canvas.panY + (v.y - 12) * z - m
+        const r = canvas.panX + (v.x + v.width + 12) * z + m, b = canvas.panY + (v.y + v.height) * z + m
+        if (l >= 0 && t >= 0 && r <= canvas.width && b <= canvas.height) return
+        canvas.panX = canvas.width / 2 - (v.x + v.width / 2) * z
+        canvas.panY = canvas.height / 2 - (v.y + v.height / 2) * z
+        clampPan()
+        },
+    // No blank canvas beyond the diagram's edge: where the diagram is larger than the canvas
+    // its edge stays at the canvas's edge, and where it is smaller it is centred.
+    clampPan() {
+        const kids = (canvas.surface.childViews as View[]).filter((c) => c.visible)
+        if (kids.length == 0) return
+        let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity
+        for (const c of kids) {
+            x0 = Math.min(x0, c.x); y0 = Math.min(y0, c.y); x1 = Math.max(x1, c.x + c.width); y1 = Math.max(y1, c.y + c.height)
+            }
+        const z = canvas.zoom, pad = 32, bw = (x1 - x0) * z, bh = (y1 - y0) * z
+        canvas.panX = bw + 2 * pad <= canvas.width ? (canvas.width - bw) / 2 - x0 * z
+            : Math.min(pad - x0 * z, Math.max(canvas.width - pad - x1 * z, canvas.panX))
+        canvas.panY = bh + 2 * pad <= canvas.height ? (canvas.height - bh) / 2 - y0 * z
+            : Math.min(pad - y0 * z, Math.max(canvas.height - pad - y1 * z, canvas.panY))
         },
 
     // Every diagram in the map, loaded one file at a time into one dataset. The folder's list
@@ -1887,8 +2066,10 @@ App [ appName = "Cognitive Tours · Overview", theme = SanFrancisco,
         const i = files.findIndex((f) => f.diagram.id == diagramId)
         if (i < 0) return
         const label = "New waypoint", kind = "Feature"
+        // Centred under the point (its title's width, 30 px up), then the stored point of that.
+        const p = toStored(x - waypointWidth(label, kind, false) / 2, y - 30)
         const w: Waypoint = ({ id: newId("w"), label: label, type: kind,
-            position: ({ x: Math.round(x - waypointWidth(label, kind, false) / 2), y: Math.round(y - 30) }), diagramId: diagramId, opensDiagramId: null })
+            position: ({ x: Math.round(p.x), y: Math.round(p.y) }), diagramId: diagramId, opensDiagramId: null })
         atlas.set(["files", i, "waypoints"], insertSorted(files[i].waypoints, w, byId))
         save.send("add-waypoint", ({ id: w.id, label: w.label, type: w.type, position: w.position, diagramId: diagramId }))
         touring = false
@@ -2217,7 +2398,7 @@ App [ appName = "Cognitive Tours · Overview", theme = SanFrancisco,
     // The machine's steps follow the tour picked, after this settle, so it starts over then.
     startTour(id: string) {
         tourId = id; touring = true; editingTour = false; cardId = ""; editingText = false
-        afterSettle(() => { app.canvas.fitToContent(32); app.tour.restart() })
+        afterSettle(() => { app.fitTour(); app.tour.restart() })
         },
     nextStop() { cardId = ""; tour.advance() },
     prevStop() { cardId = ""; const s = tour.steps[tour.stepIndex - 1]; if (s) tour.jump(s.id) },
@@ -2237,7 +2418,9 @@ App [ appName = "Cognitive Tours · Overview", theme = SanFrancisco,
 
     canvas: FlowCanvas [ datapath = { app.shown.value },
         accessibilityRole = main, accessibilityLabel = { app.diagramName(app.diagramId) + " diagram" },
-        y = { app.tools.y + app.tools.height + 8 }, width = 100%, height = { app.height - this.y },
+        // Under the toolbar and under the bar, whichever ends lower: a long line wraps, and the
+        // bar grows to hold it, in a window where the toolbar is beside it (Dec 14).
+        y = { Math.max(app.tools.y + app.tools.height, app.top.y + app.top.height) + 8 }, width = 100%, height = { app.height - this.y - app.dockHeight },
         trackChanges = ["width", "height"],
         onChange() { afterSettle(() => app.placeCard()) },
         // A view the person makes (a drag, the wheel, a pinch) is kept for this diagram.
@@ -2306,6 +2489,7 @@ App [ appName = "Cognitive Tours · Overview", theme = SanFrancisco,
         ],
     // The top bar's line: where the map comes from when it can't be saved, else what to do next.
     hint() -> string {
+        if (!sideDock && touring) return editable ? "" : "View only"
         if (!editable) return (repo != "" ? "View only: " + repo + " · " + mapName : "View only")
             + (touring ? ". The arrow keys step through the tour, or click the arrows at the top right." : "")
         if (selected) return "Drag a ring to a blue port on the same box."

@@ -35,9 +35,11 @@ export default async ({ drive, expect, page }) => {
   await drive.settleData();
   // Writes: every request that isn't a read, less the lines the viewer sends server.mjs's log (api/log).
   const writes = async () => (await drive.requests()).filter((r) => r.method != "GET" && !r.path.endsWith("/declare/api/log"));
+  // The stored position (what the file holds and the request carries): the box is drawn from it
+  // at the window's arrangement, which may stretch the diagram (Dec 14).
   const where = (id) => page.evaluate((id) => {
     const b = window.__declare.find("app").canvas.nodeById(id);
-    return { x: b.x, y: b.y };
+    return { x: b.pos.x, y: b.pos.y };
   }, id);
 
   // A click sends nothing.
