@@ -216,6 +216,7 @@ skills/commit-map/     — turns a map's journal and diff into commits
 .github/workflows/pages.yml — uploads declare/ to GitHub Pages; runs only when declare/ changes
 docs/adr/              — ADRs (001: React Flow, superseded; 009: nested diagrams; 010: the map is JSON files; 011: a map lives in the repo it maps)
 docs/agent/            — operations.md, built-declare.md; history/ is the React app's feature record
+docs/patterns/         — Story Shapes: pattern library for spatial storytelling in Cognitive Tours (issue #6)
 ```
 
 Run it: `node server.mjs` (this repo's map; `--map <folder>` for another, port 8300), then open the URL it prints. Pages and any plain file server show the map view-only.
@@ -249,6 +250,7 @@ The detail lives in `docs/agent/`. Read the one that fits before you act:
 
 - **Before changing the viewer or the server**, read `declare/README.md` (what each feature does, the tests, the log) and the header of `server.mjs` (the routes and the records). `docs/agent/built-declare.md` says why each stage was built.
 - **Before sharing a map, a change to a setting, or publishing**, read `docs/agent/operations.md`: local development, sharing a map through the repo, credential rotation, publishing to GitHub Pages.
+- **Before designing or revising a map**, read `docs/patterns/README.md` (Story Shapes pattern library: spatial storytelling patterns, anti-patterns, and prior art).
 - **For prior art**, `docs/agent/history/built-*.md` is the React app's record (map and card, tours, diagrams, links, sites and chrome), with the user's words. It describes code that is gone; read it for the reasoning, not as a guide to the files.
 - **When you add a feature**, put its entry at the end of `docs/agent/built-declare.md` and one line for it in the Feature index here; describe it in `declare/README.md`.
 

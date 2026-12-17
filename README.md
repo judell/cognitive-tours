@@ -65,6 +65,8 @@ Come back to the tab after a `git pull` and the map **reloads by itself**.
 Deleting a waypoint, a link or a tour can be **undone** (Undo, or Ctrl/⌘-Z).
 On GitHub Pages the viewer is read-only.
 
+See [Story Shapes](docs/patterns/README.md) for our growing pattern library of spatial storytelling shapes (starting with [Forked Comparison](docs/patterns/forked-comparison.md)) and the prior art behind them.
+
 ---
 
 ## Ontology (in progress!)
