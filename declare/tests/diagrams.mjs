@@ -76,7 +76,7 @@ export default async ({ drive, expect, page }) => {
   expect(await drive.read("app.newDiagram.form.row.create.disabled")).toBe(false);
   await drive.click("app.newDiagram.form.row.typePick");
   await drive.settleMotion();
-  expect((await drive.read("app.doorTypeMenu.items")).map((i) => i.label).length).toBe(15);
+  expect((await drive.read("app.doorTypeMenu.items")).map((i) => i.label).length).toBe(16);
   await page.getByRole("menuitemradio", { name: "Group", exact: true }).click();
   await drive.settleMotion();
   expect(await drive.read("app.newDiagram.form.doorType")).toBe("Group");

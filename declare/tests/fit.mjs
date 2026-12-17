@@ -67,7 +67,7 @@ export default async ({ drive, expect, page }) => {
     if (width != 1000) expect(h.crowded).toBe(width == 720);
   }
   // A short type at the same narrow width stays on one line with Delete and Close.
-  await drive.call("app", "setType", PODCAST, "ADR");
+  await drive.call("app", "setType", PODCAST, "Decision");
   await drive.settleData();
   await drive.settleMotion();
   expect(await drive.read("app.card.header.crowded")).toBe(false);

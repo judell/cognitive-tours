@@ -28,7 +28,7 @@ The viewer caught up with what the React app did, so React could be retired (iss
 
 ## Not ported (to bring back on demand)
 
-Batch selection and delete, Reverse and Unpin on a link, setting "Opens" on an existing waypoint from another diagram, per-type icons, make-room, Arrange around frame, the tab-return refresh (the 2-second ping replaces it).
+Batch selection and delete, Reverse and Unpin on a link, setting "Opens" on an existing waypoint from another diagram, make-room, Arrange around frame, the tab-return refresh (the 2-second ping replaces it).
 
 ## React retired (Dec 13, `retire-react`)
 
@@ -58,3 +58,9 @@ Jon, with a screenshot of the tour card at stop 5 of "Then · Deploy a team site
 ## The Commit review says what changed (Dec 14, `commit-review-says-what-changed`)
 
 Jon, of a review reading "Edited waypoints — “Enable a team to publish a map”, “Publish map files”" (two retypes): "I don't have enough information here to know what I would be committing." `describeDiagram` in `server.mjs` compared each record with `HEAD` and sorted it into Added, Removed, Moved, Renamed or Edited; now `describeChange` names the fields that differ, record by record, newest first by the journal: short values as before → after, a description as edited with its word count, a move as "moved", a tour's stops by name. `tests/routes.mjs` reads a retype, a description, a retitle, an added waypoint, link and tour, a link's label, symbol and line, and a tour's stops back as their own lines.
+
+## Persona, and an icon for every type (Dec 17, `persona-type-and-icons`)
+
+Jon, starting the Studio map again from its home page: "This starts with personas, like I have a screen recording and I want to edit / annotate, or I have an mp3 or mp4 of a podcast and I want to edit, annotate and publish. or i want to add a new genre, say slideshow. we need a Persona type so let's add one. and i would like the cards to have icons from lucide". Persona is the first of the 16 types in `WAYPOINT_TYPES` (`server.mjs`) and the `kinds` dataset (`app.declare`), tan. The icons are the React app's (`app/lib/waypoint-icons.tsx` at 0ec24b6), except that User now means Persona and User Need has HandHelping. Declare's canvas takes no SVG path string, so `tracePaths` reads lucide's path data, kept in `kinds`, and `TypeIcon` draws it; a box is 16 px wider where its type's name sets its width.
+
+The type ADR is now Decision (Jon: "adr (let's rename to decision)"). Map files aren't rewritten: two of the five that hold the old word are in Bram Studio's repo and two in the frozen fixture, so the viewer reads `ADR` as Decision as it loads a file (`renamedTypes`).

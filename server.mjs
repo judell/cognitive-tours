@@ -182,7 +182,7 @@ const HANDLES = ['top-left', 'top', 'top-right', 'right-top', 'right', 'right-bo
   'bottom-right', 'bottom', 'bottom-left', 'left-bottom', 'left', 'left-top'];
 const MAP = 'd-map';
 // WAYPOINT_TYPES, the definition: the types a waypoint may have.
-const WAYPOINT_TYPES = ['Goal', 'Product', 'User Need', 'Feature', 'ADR', 'Code Component', 'Operation',
+const WAYPOINT_TYPES = ['Persona', 'Goal', 'Product', 'User Need', 'Feature', 'Decision', 'Code Component', 'Operation',
   'Model', 'Data', 'Test', 'Risk', 'AI Instruction', 'Open Question', 'Deprecated', 'Group'];
 
 // render(), the definition of the file format, for one file.

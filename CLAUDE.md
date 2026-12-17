@@ -51,6 +51,10 @@ Each of these has cost a session before; the procedures are in `docs/agent/opera
 Margaret-Anne's intended ontology — not fully implemented yet:
 
 **Strategic level:**
+- **Persona** (Dec 17) — someone who arrives with something in hand and 
+  something they want to do, in their own voice ("I have a screen 
+  recording and I want to edit and annotate it"). Where a map for readers 
+  starts. Tan, lucide `User`
 - **Goal** — the highest level "why" (e.g. "Mitigate and repair cognitive debt") — now implemented as a type ✅
 - **Product** (Dec 10) — the thing being made, the root of a map; its 
   Features sit beside it on the root diagram and each opens the diagram 
@@ -60,9 +64,10 @@ Margaret-Anne's intended ontology — not fully implemented yet:
 **Tactical level:**
 - **Feature** — capabilities of the tool, can decompose into sub-features
 - **Code Component** — implementation artifacts, intended to be hierarchical (high → low level) but currently flat
-- **ADR** — architectural decision records, linked to code components
+- **Decision** (called ADR until Dec 17; the viewer reads an old map's
+  `ADR` as Decision) — a choice made and why, linked to what it led to
 - **Test** — linked to features they validate
-- **Risk** — linked to features or ADRs
+- **Risk** — linked to features or Decisions
 - **Open Question** — unresolved issues
 - **Operation** (Dec 9) — a unit of runtime work with an input and an 
   output, performed by a Code Component (a script, binary or subprocess); 
@@ -91,6 +96,8 @@ Margaret-Anne's intended ontology — not fully implemented yet:
 - **Todo** — work to be done (not yet implemented as a type)
 
 **Intended edge semantics but not enforced:**
+- Persona → has → User Need
+- Persona → starts with → Feature
 - Goal → motivates → User Need
 - Product → offers → Feature
 - User Need → supported by → Feature
@@ -98,12 +105,12 @@ Margaret-Anne's intended ontology — not fully implemented yet:
 - Group → contains → anything
 - Feature → implemented by → Code Component
 - Code Component → decomposes into → Code Component
-- ADR → leads to → Code Component
-- ADR → leads to → Feature (in addition to Code Component, when the ADR's 
+- Decision → leads to → Code Component
+- Decision → leads to → Feature (in addition to Code Component, when its 
   primary motivation is a user-facing capability rather than an 
   implementation detail)
 - Test → validates → Feature
-- Risk → threatens → Feature or ADR
+- Risk → threatens → Feature or Decision
 - Operation → feeds → Operation (one's output is the next's input)
 - Operation → alternative to → Operation (two ways to do the same work)
 - Code Component → performs → Operation
@@ -113,7 +120,7 @@ Margaret-Anne's intended ontology — not fully implemented yet:
 - Data → Operation → Data (the flow; the input link unlabelled or 
   "you" when a person drives the step, the output "makes" or 
   "transforms")
-- ADR → leads to → Operation or Model (the choice of an aligner or a 
+- Decision → leads to → Operation or Model (the choice of an aligner or a 
   model is a decision)
 
 **Suggested use of the link symbols** (Dec 9; chosen in the link panel; 
@@ -141,7 +148,7 @@ a convention, not enforced, and existing links have none):
 
 **Note from tour review (June 16):** not every true relationship needs a graph edge. Some relationships are better expressed in a waypoint's own description than as a separate edge — especially when an edge would point backward through an otherwise linear tour sequence and create a confusing visual knot. Edges are for the map; not every map fact needs to become a tour beat.
 
-**Note on dual-layer types (Session 13 July 7):** ADR and Test both legitimately 
+**Note on dual-layer types (Session 13 July 7):** Decision (then ADR) and Test both legitimately 
 belong to more than one Triple Debt layer (Intent and Technical). This 
 isn't an inconsistency, it reflects that these two types sit at the seam 
 between why something was built and how it was built. (Upstream's Layer
@@ -231,7 +238,8 @@ The viewer's features, one line each. The detail is in `declare/README.md` (what
 - **Boxes sized to their titles; links selectable along the curve; empty labels hidden** (Dec 13)
 - **A tour at any width; the diagram adapts to the window** (Dec 14, `tour-layout-at-any-width`): under 720 px the card docks under the map; a tour fits between 0.75 and full size and brings each stop into view as it comes; the drawn layout is derived from the stored one for the window (reshaped, pushed apart, link ends re-attached), never written; `tests/tour-width.mjs`
 - **Cards: quieter, smaller, with a − / + for the text** (Dec 14, `card-typography-and-text-size`): title 16, description 14, muted lines 12; five sizes stepped from the card's header, kept in local storage for every card
-- **Not ported from the React app** (bring back on demand): batch selection, Reverse and Unpin on a link, setting "Opens" on an existing waypoint from elsewhere, per-type icons, make-room, Arrange around frame
+- **Persona, and a lucide icon for every type** (Dec 17, `persona-type-and-icons`): before the type's name on boxes and cards; the path data is in the `kinds` dataset in `app.declare`
+- **Not ported from the React app** (bring back on demand): batch selection, Reverse and Unpin on a link, setting "Opens" on an existing waypoint from elsewhere, make-room, Arrange around frame
 
 ---
 

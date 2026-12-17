@@ -549,8 +549,9 @@ schema TourStop [ waypointId: string ]
 schema Tour [ id: string, name: string, description?: string, diagramId?: string, stops[]: TourStop ]
 schema DiagramFile [ diagram: Diagram, waypoints[]: Waypoint, appearances[]: Appearance, edges[]: Link, tours[]?: Tour ]
 schema Shown [ waypoints[]: Waypoint, edges[]: Link ]
-// A waypoint type: its name, its box's fill, and its words' colour where they aren't the usual dark.
-schema WaypointKind [ name: string, fill: string, ink?: string ]
+// A waypoint type: its name, its box's fill, its words' colour where they aren't the usual dark,
+// and its icon (TypeIcon).
+schema WaypointKind [ name: string, fill: string, ink?: string, icon: string ]
 // A row of the Diagrams menu: a diagram, and how deep it sits under Overview.
 schema DiagramRow [ id: string, name: string, depth: number ]
 
@@ -738,6 +739,54 @@ script [ host = browser ] {
 
 script {
     function newId(prefix: string): string { return prefix + "-" + Date.now() + "-" + Math.random().toString(36).slice(2, 8) }
+    // A map written before Dec 17 calls a Decision an ADR. It is read as a Decision, here and in
+    // an undone delete; its file keeps the old word until the waypoint's type is next picked.
+    function renamedTypes<T extends { waypoints: { type: string }[] }>(f: T): T {
+        return { ...f, waypoints: f.waypoints.map((w) => w.type == "ADR" ? { ...w, type: "Decision" } : w) }
+        }
+    // Draw SVG path data on a canvas: paths joined with |, each starting afresh as its own <path>
+    // would. It knows M L H V C S A Z, absolute and relative, which is what lucide's icons use.
+    function tracePaths(d: DrawContext, paths: string): void {
+        for (const path of paths.split("|")) {
+            let x = 0, y = 0, x0 = 0, y0 = 0, cx = 0, cy = 0
+            for (const part of path.match(/[a-zA-Z][^a-zA-Z]*/g) ?? []) {
+                const up = part[0].toUpperCase(), rel = part[0] != up
+                const n = (part.slice(1).match(/-?(?:\d+\.?\d*|\.\d+)/g) ?? []).map(Number)
+                if (up == "Z") { d.closePath(); x = x0; y = y0; cx = x; cy = y }
+                const step = up == "A" ? 7 : up == "C" ? 6 : up == "S" ? 4 : up == "H" || up == "V" ? 1 : 2
+                for (let i = 0; i + step <= n.length; i += step) {
+                    const ox = rel ? x : 0, oy = rel ? y : 0, fromX = x, fromY = y
+                    if (up == "H") x = ox + n[i]
+                    else if (up == "V") y = oy + n[i]
+                    else { x = ox + n[i + step - 2]; y = oy + n[i + step - 1] }
+                    if (up == "M" && i == 0) { d.moveTo(x, y); x0 = x; y0 = y }
+                    else if (up == "C" || up == "S") {
+                        const c = up == "C" ? i + 2 : i
+                        const ax = up == "C" ? ox + n[i] : 2 * fromX - cx, ay = up == "C" ? oy + n[i + 1] : 2 * fromY - cy
+                        cx = ox + n[c]; cy = oy + n[c + 1]
+                        d.bezierCurveTo(ax, ay, cx, cy, x, y)
+                        continue
+                        }
+                    else if (up == "A") arcTo(d, fromX, fromY, n[i], n[i + 1], n[i + 2] * Math.PI / 180, n[i + 3] != 0, n[i + 4] != 0, x, y)
+                    else d.lineTo(x, y)
+                    cx = x; cy = y
+                    }
+                }
+            }
+        }
+    // An SVG arc, given by its two ends, as the canvas's, given by its centre (SVG 2, appendix B.2.4).
+    function arcTo(d: DrawContext, x1: number, y1: number, rx: number, ry: number, turn: number, large: boolean, sweep: boolean, x2: number, y2: number): void {
+        const cos = Math.cos(turn), sin = Math.sin(turn)
+        const px = (cos * (x1 - x2) + sin * (y1 - y2)) / 2, py = (cos * (y1 - y2) - sin * (x1 - x2)) / 2
+        const grow = Math.max(1, Math.sqrt((px * px) / (rx * rx) + (py * py) / (ry * ry)))
+        const a = rx * grow, b = ry * grow
+        const under = a * a * py * py + b * b * px * px
+        if (under == 0) return
+        const k = (large == sweep ? -1 : 1) * Math.sqrt(Math.max(0, (a * a * b * b - under) / under))
+        const qx = k * a * py / b, qy = -k * b * px / a
+        d.ellipse(cos * qx - sin * qy + (x1 + x2) / 2, sin * qx + cos * qy + (y1 + y2) / 2, a, b, turn,
+            Math.atan2((py - qy) / b, (px - qx) / a), Math.atan2((-py - qy) / b, (-px - qx) / a), !sweep)
+        }
     function byId(a: { id: string }, b: { id: string }): number { return a.id < b.id ? -1 : a.id > b.id ? 1 : 0 }
     function byAppearance<T extends { waypointId: string, diagramId?: string | null }>(a: T, b: T): number {
         if (a.waypointId != b.waypointId) return a.waypointId < b.waypointId ? -1 : 1
@@ -885,7 +934,7 @@ class Reloader extends Node [
         onError() { classroot.next() }          // no list: read what is loaded
         ],
     req: DataSource [ schema = DiagramFile,
-        onLoad() { classroot.got = [...classroot.got, structuredClone(this.value)]; classroot.next() },
+        onLoad() { classroot.got = [...classroot.got, renamedTypes(structuredClone(this.value))]; classroot.next() },
         onError() { if (this.failure == "rejected") classroot.next(); else classroot.stop() }
         ]
     ]
@@ -1006,6 +1055,27 @@ class Glyph extends Control [ width = { size + 8 }, height = { size + 8 }, corne
         }
     ]
 
+// A waypoint type's icon (Jon, Dec 17: "i would like the cards to have icons from lucide"), before
+// the type's name on a box and on its card. `path` is an `icon` of the `kinds` dataset. It is
+// decoration: the name is beside it, so it has no name of its own.
+
+class TypeIcon [ width = { size }, height = { size },
+    path: string = "",
+    size: number = 12,
+    ink: Color = black,
+    visible = { path != "" },
+    draw(d: DrawContext) {
+        d.scale(size / 24, size / 24)
+        d.strokeStyle = ink
+        d.lineWidth = 2
+        d.lineCap = "round"
+        d.lineJoin = "round"
+        d.beginPath()
+        tracePaths(d, path)
+        d.stroke()
+        }
+    ]
+
 // The viewer's buttons, quieter than the library's Button (Jon, Dec 13: "dial down the size and
 // emphasis"): 28 high, a 13 px label at medium weight, no fill at rest and a light one under the
 // pointer, little padding; a chevron when it opens a menu. `primary` keeps the accent for the
@@ -1013,6 +1083,7 @@ class Glyph extends Control [ width = { size + 8 }, height = { size + 8 }, corne
 
 class Quiet extends Control [ height = 28, cornerRadius = 6, padding = [0, 8, 0, 8],
     label: string = "",
+    icon: string = "",           // a TypeIcon's path, drawn before the label
     labelSize: number = 13,
     weight: string = "medium",   // "normal" in the cards (Jon, Dec 14: "the default font weight is too strong")
     primary: boolean = false,
@@ -1027,6 +1098,7 @@ class Quiet extends Control [ height = 28, cornerRadius = 6, padding = [0, 8, 0,
     opacity = { disabled ? provided("theme").disabledOpacity : 1 },
     stroke = { focusVisible ? Stroke(3, ink) : app.accessibilitySettings.increaseContrast ? Stroke(1, ink) : null },
     layout: SimpleLayout [ axis = x, spacing = 4, align = center ],
+    lead: TypeIcon [ path = { classroot.icon }, ink = { classroot.ink } ],
     cap: TextLabel [ maxLines = 1, fontSize = { classroot.labelSize }, fontWeight = { classroot.weight as FontWeight }, shrinks = true, textColor = { classroot.ink },
         visible = { classroot.label != "" }, text = { classroot.label } ],
     trail: IconHost [ kind = { classroot._rightIcon }, ink = { classroot.ink } ]
@@ -1076,7 +1148,10 @@ class WaypointBox extends FlowNode [ width = { app.waypointWidth(:label, :type, 
             d.beginPath(); d.arc(p.x - x, p.y - y, 4, 0, 2 * Math.PI); d.fill()
             }
         },
-    Text [ width = 100%, fontSize = 12, fontWeight = bold, text = { classroot.kind } ],
+    View [ width = 100%, layout: SimpleLayout [ axis = x, spacing = 4, align = center ],
+        TypeIcon [ path = { app.iconOf(classroot.kind) }, ink = { classroot.ink } ],
+        Text [ fontSize = 12, fontWeight = bold, text = { classroot.kind } ]
+        ],
     Text [ width = 100%, fontSize = 15, text = :label ],
     // A door: its arrow, in the bottom-right corner, goes through it (Jon, Dec 13: not a
     // double-click). The rest of the box opens its card as any box's does.
@@ -1351,8 +1426,9 @@ App [ appName = "Cognitive Tours · Overview", theme = SanFrancisco,
         header: View [ width = 100%,
             layout: WrappingLayout [ spacing = 8, rowSpacing = 4, align = center, justify = end ],
             // The type: a pop-up of every type where it can be changed, plain words elsewhere.
+            TypeIcon [ visible = { !app.retypable && path != "" }, path = { app.iconOf(app.cardShown?.type ?? "") }, ink = { provided("theme").textMuted } ],
             Text [ visible = { !app.retypable }, fontSize = { app.ts(12) }, textColor = { provided("theme").textMuted }, text = { app.cardShown?.type ?? "" } ],
-            typePick: Quiet [ weight = "normal", visible = { app.retypable }, label = { app.cardShown?.type ?? "" }, menu = { app.typeMenu },
+            typePick: Quiet [ weight = "normal", visible = { app.retypable }, label = { app.cardShown?.type ?? "" }, icon = { app.iconOf(app.cardShown?.type ?? "") }, menu = { app.typeMenu },
                 accessibilityLabel = { "Type: " + (app.cardShown?.type ?? "") } ],
             Spacer [ ],
             // Where the tour is: "2 of 16", said "Stop 2 of 16", in the header's line between the
@@ -1525,10 +1601,10 @@ App [ appName = "Cognitive Tours · Overview", theme = SanFrancisco,
         items = { app.showOnRows.map((r) => ({ id: r.id, label: " ".repeat(r.depth) + r.name })) },
         picked(id: string) { app.showOn(id) }
         ],
-    // Match WaypointBox's two text styles and horizontal padding. The door glyph has its own row.
+    // Match WaypointBox's two text styles, its icon (12, and 4 after it) and horizontal padding. The door glyph has its own row.
     waypointWidth(label: string, kind: string, door: boolean) -> number {
         const title = measureText(label, providedTextStyle({ fontSize: 15 })).width
-        const heading = measureText(kind, providedTextStyle({ fontSize: 12, fontWeight: "bold" })).width
+        const heading = measureText(kind, providedTextStyle({ fontSize: 12, fontWeight: "bold" })).width + (iconOf(kind) != "" ? 16 : 0)
         return Math.min(196, Math.ceil(Math.max(title, heading)) + (door ? 20 : 24))
         },
     // Center a new appearance among the destination's boxes, including other appearances.
@@ -1991,7 +2067,7 @@ App [ appName = "Cognitive Tours · Overview", theme = SanFrancisco,
         if (s != null && !fresh.some((f) => f.edges.some((e) => e.id == s.edgeId))) selected = null
         },
     loader: DataSource [ url = { app.wanted == "" ? "" : app.base + app.wanted + ".json" }, autoFetch = true, schema = DiagramFile,
-        onLoad() { app.atlas.set("/files/-", structuredClone(this.value)) }
+        onLoad() { app.atlas.set("/files/-", renamedTypes(structuredClone(this.value))) }
         ],
 
     // A finished drag is one write: the diagram, the waypoint and where it now stands. The
@@ -2049,25 +2125,47 @@ App [ appName = "Cognitive Tours · Overview", theme = SanFrancisco,
 
     // The waypoint types, in their order (server.mjs's WAYPOINT_TYPES must list the same), each
     // with its fill, as hex: this dataset is where the colours are defined. A type not listed is slate.
+    // And its icon, from lucide 0.460.0 (ISC License, (c) Lucide Contributors; portions (c) Cole
+    // Bemis, MIT): User, Flag, Package, HandHelping, Puzzle, Scale, Code, Workflow, Brain, Database,
+    // FlaskConical, TriangleAlert, Bot, CircleHelp, Archive, Boxes. Each is the `d` of the icon's
+    // paths, as lucide writes them, joined with |; its circles, rects and lines are written as paths.
 
     kinds: Dataset [ schema = [ rows[]: WaypointKind ] ] { { "rows": [
-        { "name": "Goal", "fill": "#ddd6fe" },
-        { "name": "Product", "fill": "#f5d0fe" },
-        { "name": "User Need", "fill": "#dbeafe" },
-        { "name": "Feature", "fill": "#dcfce7" },
-        { "name": "ADR", "fill": "#fef9c3" },
-        { "name": "Code Component", "fill": "#f3e8ff" },
-        { "name": "Operation", "fill": "#ccfbf1" },
-        { "name": "Model", "fill": "#e0e7ff" },
-        { "name": "Data", "fill": "#ecfccb" },
-        { "name": "Test", "fill": "#fce7f3" },
-        { "name": "Risk", "fill": "#fee2e2" },
-        { "name": "AI Instruction", "fill": "#ffedd5" },
-        { "name": "Open Question", "fill": "#f3f4f6" },
-        { "name": "Deprecated", "fill": "#000000", "ink": "#ffffff" },
-        { "name": "Group", "fill": "#e2e8f0" } ] } },
+        { "name": "Persona", "fill": "#ecdcc8",
+            "icon": "M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2|M8 7a4 4 0 1 0 8 0a4 4 0 1 0 -8 0" },
+        { "name": "Goal", "fill": "#ddd6fe",
+            "icon": "M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1z|M4 22L4 15" },
+        { "name": "Product", "fill": "#f5d0fe",
+            "icon": "M11 21.73a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73z|M12 22V12|m3.3 7 7.703 4.734a2 2 0 0 0 1.994 0L20.7 7|m7.5 4.27 9 5.15" },
+        { "name": "User Need", "fill": "#dbeafe",
+            "icon": "M11 12h2a2 2 0 1 0 0-4h-3c-.6 0-1.1.2-1.4.6L3 14|m7 18 1.6-1.4c.3-.4.8-.6 1.4-.6h4c1.1 0 2.1-.4 2.8-1.2l4.6-4.4a2 2 0 0 0-2.75-2.91l-4.2 3.9|m2 13 6 6" },
+        { "name": "Feature", "fill": "#dcfce7",
+            "icon": "M15.39 4.39a1 1 0 0 0 1.68-.474 2.5 2.5 0 1 1 3.014 3.015 1 1 0 0 0-.474 1.68l1.683 1.682a2.414 2.414 0 0 1 0 3.414L19.61 15.39a1 1 0 0 1-1.68-.474 2.5 2.5 0 1 0-3.014 3.015 1 1 0 0 1 .474 1.68l-1.683 1.682a2.414 2.414 0 0 1-3.414 0L8.61 19.61a1 1 0 0 0-1.68.474 2.5 2.5 0 1 1-3.014-3.015 1 1 0 0 0 .474-1.68l-1.683-1.682a2.414 2.414 0 0 1 0-3.414L4.39 8.61a1 1 0 0 1 1.68.474 2.5 2.5 0 1 0 3.014-3.015 1 1 0 0 1-.474-1.68l1.683-1.682a2.414 2.414 0 0 1 3.414 0z" },
+        { "name": "Decision", "fill": "#fef9c3",
+            "icon": "m16 16 3-8 3 8c-.87.65-1.92 1-3 1s-2.13-.35-3-1Z|m2 16 3-8 3 8c-.87.65-1.92 1-3 1s-2.13-.35-3-1Z|M7 21h10|M12 3v18|M3 7h2c2 0 5-1 7-2 2 1 5 2 7 2h2" },
+        { "name": "Code Component", "fill": "#f3e8ff",
+            "icon": "M16 18 22 12 16 6|M8 6 2 12 8 18" },
+        { "name": "Operation", "fill": "#ccfbf1",
+            "icon": "M5 3h4a2 2 0 0 1 2 2v4a2 2 0 0 1 -2 2h-4a2 2 0 0 1 -2 -2v-4a2 2 0 0 1 2 -2z|M7 11v4a2 2 0 0 0 2 2h4|M15 13h4a2 2 0 0 1 2 2v4a2 2 0 0 1 -2 2h-4a2 2 0 0 1 -2 -2v-4a2 2 0 0 1 2 -2z" },
+        { "name": "Model", "fill": "#e0e7ff",
+            "icon": "M12 5a3 3 0 1 0-5.997.125 4 4 0 0 0-2.526 5.77 4 4 0 0 0 .556 6.588A4 4 0 1 0 12 18Z|M12 5a3 3 0 1 1 5.997.125 4 4 0 0 1 2.526 5.77 4 4 0 0 1-.556 6.588A4 4 0 1 1 12 18Z|M15 13a4.5 4.5 0 0 1-3-4 4.5 4.5 0 0 1-3 4|M17.599 6.5a3 3 0 0 0 .399-1.375|M6.003 5.125A3 3 0 0 0 6.401 6.5|M3.477 10.896a4 4 0 0 1 .585-.396|M19.938 10.5a4 4 0 0 1 .585.396|M6 18a4 4 0 0 1-1.967-.516|M19.967 17.484A4 4 0 0 1 18 18" },
+        { "name": "Data", "fill": "#ecfccb",
+            "icon": "M3 5a9 3 0 1 0 18 0a9 3 0 1 0 -18 0|M3 5V19A9 3 0 0 0 21 19V5|M3 12A9 3 0 0 0 21 12" },
+        { "name": "Test", "fill": "#fce7f3",
+            "icon": "M10 2v7.527a2 2 0 0 1-.211.896L4.72 20.55a1 1 0 0 0 .9 1.45h12.76a1 1 0 0 0 .9-1.45l-5.069-10.127A2 2 0 0 1 14 9.527V2|M8.5 2h7|M7 16h10" },
+        { "name": "Risk", "fill": "#fee2e2",
+            "icon": "m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3|M12 9v4|M12 17h.01" },
+        { "name": "AI Instruction", "fill": "#ffedd5",
+            "icon": "M12 8V4H8|M6 8h12a2 2 0 0 1 2 2v8a2 2 0 0 1 -2 2h-12a2 2 0 0 1 -2 -2v-8a2 2 0 0 1 2 -2z|M2 14h2|M20 14h2|M15 13v2|M9 13v2" },
+        { "name": "Open Question", "fill": "#f3f4f6",
+            "icon": "M2 12a10 10 0 1 0 20 0a10 10 0 1 0 -20 0|M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3|M12 17h.01" },
+        { "name": "Deprecated", "fill": "#000000", "ink": "#ffffff",
+            "icon": "M3 3h18a1 1 0 0 1 1 1v3a1 1 0 0 1 -1 1h-18a1 1 0 0 1 -1 -1v-3a1 1 0 0 1 1 -1z|M4 8v11a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8|M10 12h4" },
+        { "name": "Group", "fill": "#e2e8f0",
+            "icon": "M2.97 12.92A2 2 0 0 0 2 14.63v3.24a2 2 0 0 0 .97 1.71l3 1.8a2 2 0 0 0 2.06 0L12 19v-5.5l-5-3-4.03 2.42Z|m7 16.5-4.74-2.85|m7 16.5 5-3|M7 16.5v5.17|M12 13.5V19l3.97 2.38a2 2 0 0 0 2.06 0l3-1.8a2 2 0 0 0 .97-1.71v-3.24a2 2 0 0 0-.97-1.71L17 10.5l-5 3Z|m17 16.5-5-3|m17 16.5 4.74-2.85|M17 16.5v5.17|M7.97 4.42A2 2 0 0 0 7 6.13v4.37l5 3 5-3V6.13a2 2 0 0 0-.97-1.71l-3-1.8a2 2 0 0 0-2.06 0l-3 1.8Z|M12 8 7.26 5.15|m12 8 4.74-2.85|M12 13.5V8" } ] } },
     kindList: WaypointKind[] = { app.kinds.value?.rows ?? [] },
     kindOf(name: string) -> WaypointKind? { return app.kindList.find((k) => k.name == name) ?? null },
+    iconOf(name: string) -> string { return app.kindOf(name)?.icon ?? "" },
 
     // The card's type is a pop-up where it can be changed: editable, and not on a tour.
     // A pick is one write, as a title is.
@@ -2176,7 +2274,7 @@ App [ appName = "Cognitive Tours · Overview", theme = SanFrancisco,
         if (u == null) return
         undoStack = undoStack.slice(0, -1)
         keepUndo()
-        atlas.set(["files"], restored(files, u.removed))
+        atlas.set(["files"], restored(files, u.removed).map((f) => renamedTypes(f)))
         save.send("restore", ({ removed: u.removed }))
         toast.close()
         },

@@ -156,7 +156,7 @@ try {
   check(() => assert.equal(journal().at(-1).what, "described"), "described line");
 
   // ── retyped, and back: the record's one line changes, then none.
-  const newType = w0.type === "Operation" ? "Data" : "Operation";
+  const newType = "Persona"; // the newest type, so the server is known to take it
   r = await post("set-type", { waypointId: w0.id, type: newType });
   check(() => assert.equal(r.ok, true), "set-type ok");
   check(() => assert.deepEqual(changed(original), ["d-map.json"]), "set-type touches its home file only");

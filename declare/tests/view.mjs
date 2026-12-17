@@ -104,7 +104,7 @@ export default async ({ drive, expect, page }) => {
   // sizes, kept in local storage (ct-text-size) and read by every card; it comes back on reload.
   const sizes = () => page.evaluate(() => {
     const a = window.__declare.find("app"), c = a.card.body.content;
-    return { step: a.textStep, size: a.textSize, title: a.ts(16), words: c.childViews.find((v) => v.text != null && v.codeSize != null).fontSize, type: a.card.header.childViews[0].fontSize };
+    return { step: a.textStep, size: a.textSize, title: a.ts(16), words: c.childViews.find((v) => v.text != null && v.codeSize != null).fontSize, type: a.card.header.childViews.find((v) => v.text != null).fontSize };
   });
   const textKept = () => page.evaluate(() => { try { return localStorage.getItem("ct-text-size") } catch { return "refused" } });
   await drive.click('app.canvas.surface."Make a podcast: Edit/annotate an audio or video recording"');
