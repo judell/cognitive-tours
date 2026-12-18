@@ -73,7 +73,7 @@ export default async ({ drive, expect, page }) => {
   await quiet();
   expect(logs.length).toBe(1);
   expect(logs[0]).toMatchObject({ category: "viewer", op: "boot",
-    fields: { map: "fixture", editable: true, window: "1280x800", diagram: "d-map" } });
+    fields: { map: "fixture", editable: true, window: "1280x800", diagram: "" } });   // an address that names no diagram: the opening one
   expect(typeof logs[0].fields.engine).toBe("string");
   expect(logs[0].fields.engine.length).toBeGreaterThan(0);
   const failed = () => logs.filter((l) => l.op == "write-failed");

@@ -52,8 +52,9 @@ export default async ({ drive, expect, page }) => {
   await drive.settleMotion();
   const items = await drive.read("app.diagramsMenu.items");
   expect(items.at(-1)).toMatchObject({ id: "delete-diagram", label: "Delete diagram", enabled: false });
-  expect(items.at(-2)).toMatchObject({ id: "new-diagram", label: "New diagram…" });
-  expect(items.at(-3).divider).toBe(true);
+  expect(items.at(-3)).toMatchObject({ id: "new-diagram", label: "New diagram…" });
+  expect(items.at(-2)).toMatchObject({ id: "open-here", label: "Open the map here", enabled: false });   // on the opening diagram
+  expect(items.at(-4).divider).toBe(true);
   await page.getByRole("menuitem", { name: "New diagram…" }).click();
   await drive.settleMotion();
   expect(await drive.read("app.makingDiagram")).toBe(true);
