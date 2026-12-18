@@ -127,3 +127,9 @@ Checked: `routes.mjs` (17 new checks, a scratch folder standing in for the check
 ## Issue, Branch, Worktree and Pull Request types (Dec 18, `git-work-types`)
 
 Jon: "need new types: pull request, worktree, issue, branch". Nothing in the 16 types named a piece of work in git or on the forge. The four sit after Test and before Risk, in the order work usually moves, in both lists (`WAYPOINT_TYPES` in `server.mjs`, `kinds` in `app.declare`), with lucide's Ticket, GitBranch, FolderGit2 and GitPullRequest. (Issue had CircleDot, GitHub's open-issue mark, for an hour; Jon: "issue icon seems weird?" At 12 px it looked like a radio button. `issue-ticket-icon`.) No map file changes. A waypoint of these types holds no link to the real issue or pull request and shows no live state; a description can carry the URL. Suggested links are in `CLAUDE.md`'s ontology.
+
+## The breadcrumb's two workarounds are out (Dec 18)
+
+Jon: "Remove workarounds? Just do it." The fork's engine has the fixes for its issues 2 (a link set late had no name) and 3 (a field retired with its row threw), so `Crumb` is one name and one field again, as before `viewer-checks-drift`: no second name view, no field after the rows, no `renameOf`. This needs the fork's engine: upstream's published one may still throw.
+
+It also mended something nobody had reported. With the field outside the rows, a name half typed was lost, with no word, on leaving by the browser's Back, by a door or for a diagram elsewhere; only a click on a link in the trail saved it. In the row, every way out saves it to the diagram it was typed on. `tests/rename.mjs` checks the four.

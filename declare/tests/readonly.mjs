@@ -33,7 +33,7 @@ export default async ({ drive, expect, page }) => {
   await expect.hidden("app.tools.commit");                    // Commit only where the map can be saved
   // The Diagrams menu offers no New diagram…, and the trail's last crumb is words, not a field.
   expect((await drive.read("app.diagramsMenu.items")).some((i) => i.id == "new-diagram" || i.divider)).toBe(false);
-  expect(await page.evaluate(() => window.__declare.find("app").top.crumbs.name.visible)).toBe(false);
+  expect(await page.evaluate(() => window.__declare.find("app").top.crumbs.childViews.some((c) => c.name?.visible))).toBe(false);
   await expect(page.getByText("Overview", { exact: true })).toBeVisible();
   // The Tours menu offers no New tour… or Delete tour, and a tour being read has nothing to edit.
   expect((await drive.read("app.toursMenu.items")).some((i) => i.id == "new-tour" || i.id == "delete-tour" || i.divider)).toBe(false);

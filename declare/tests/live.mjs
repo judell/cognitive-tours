@@ -173,7 +173,7 @@ export default async ({ drive, expect, page }) => {
   expect(await drive.read("app.seenChange")).toBe(500);
 
   // ── 5b. Any field being typed in holds the read, the trail's name as much as the card's title.
-  const crumb = "app.top.crumbs.name";
+  const crumb = "app.top.crumbs.0.name";
   await drive.selectAll(crumb);
   await drive.type("Typing a name");
   label(PROVIDER, "Held");
