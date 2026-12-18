@@ -337,10 +337,41 @@ try {
     check(() => assert.equal(r.status, status, `rename-diagram ${JSON.stringify(body)}`), "rename-diagram refused");
   }
   check(() => assert.deepEqual(texts(), withDiagram), "rename refusals: as it was");
-  // Undone by hand (there is no delete-diagram route): the door deleted, the file removed.
+  // ── deleted with its waypoints and cross-diagram references, then restored byte-for-byte.
+  const dw = "w-1797000000002-inside", de = "e-1797000000002-cross";
+  await post("add-waypoint", { id: dw, label: "Inside signal", type: "Feature", position: { x: 10, y: 20 }, diagramId: did });
+  await post("add-appearance", { waypointId: dw, diagramId: podcast.diagram.id, position: { x: 30, y: 40 } });
+  await post("add-link", { id: de, source: door, target: dw, sourceHandle: "right", targetHandle: "left" });
+  const beforeDeleteDiagram = texts();
+  for (const [body, status] of [
+    [{ diagramId: "d-map" }, 400],
+    [{ diagramId: "" }, 400],
+    [{}, 400],
+    [{ diagramId: "d-nope" }, 404],
+  ]) {
+    r = await post("delete-diagram", body);
+    check(() => assert.equal(r.status, status, `delete-diagram ${JSON.stringify(body)}`), "delete-diagram refused");
+  }
+  check(() => assert.deepEqual(texts(), beforeDeleteDiagram), "delete-diagram refusals: as it was");
+  r = await post("delete-diagram", { diagramId: did });
+  check(() => assert.equal(r.ok, true), "delete-diagram ok");
+  check(() => assert.ok(!existsSync(join(dir, `${did}.json`)), "diagram file removed"), "diagram file gone");
+  check(() => assert.equal(parsed()["d-podcast.json"].waypoints.find((w) => w.id === door).opensDiagramId, null), "door cleared");
+  check(() => assert.ok(!JSON.stringify(parsed()).includes(`"${dw}"`), "cross-diagram references cleared"), "no dangling refs");
+  check(() => assert.equal(r.removed.diagrams.length, 1), "removed carries diagram");
+  check(() => assert.deepEqual(r.removed.doors, [{ waypointId: door, opensDiagramId: did }]), "removed carries door");
+  check(() => assert.equal(r.removed.appearances.length, 1), "removed carries appearance");
+  check(() => assert.equal(r.removed.edges.length, 1), "removed carries cross-diagram edge");
+  check(() => assert.equal(journal().at(-1).what, "deleted a diagram"), "deleted-a-diagram journal line");
+  wellFormed();
+  r = await post("restore", { removed: r.removed });
+  check(() => assert.equal(r.ok, true), "restore diagram ok");
+  check(() => assert.deepEqual(texts(), beforeDeleteDiagram), "diagram deleted then restored: byte for byte");
+  check(() => assert.equal(journal().at(-1).what, "restored"), "restored diagram journal line");
+  // Now delete the test diagram and its door waypoint so the map returns to original.
+  await post("delete-diagram", { diagramId: did });
   await post("delete-waypoint", { waypointId: door });
-  rmSync(join(dir, `${did}.json`));
-  check(() => assert.deepEqual(texts(), original), "door deleted and file removed: as it was");
+  check(() => assert.deepEqual(texts(), original), "diagram and door deleted: as it was");
 
   // ── a tour made on a diagram, in that diagram's file.
   const tid = "t-1797000000000-abc123";
@@ -596,7 +627,7 @@ try {
   j = journal();
   check(() => assert.deepEqual(j.map((l) => l.what),
     ["retitled", "described", "retyped", "set a door", "set a door", "showed elsewhere", "added", "deleted", "linked", "unlinked", "deleted", "restored", "unlinked", "restored",
-      "made a diagram", "renamed a diagram", "deleted",
+      "made a diagram", "renamed a diagram", "added", "showed elsewhere", "linked", "deleted a diagram", "restored", "deleted a diagram", "deleted",
       "made a tour", "changed a tour", "deleted a tour", "restored", "deleted a tour", "deleted a tour", "restored",
       "changed a link", "changed a link",
       "showed elsewhere", "unshowed", "restored", "unshowed", "unshowed", "restored"]), "the journal");

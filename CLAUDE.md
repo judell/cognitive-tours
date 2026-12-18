@@ -240,6 +240,7 @@ The viewer's features, one line each. The detail is in `declare/README.md` (what
 - **A tour at any width; the diagram adapts to the window** (Dec 14, `tour-layout-at-any-width`): under 720 px the card docks under the map; a tour fits between 0.75 and full size and brings each stop into view as it comes; the drawn layout is derived from the stored one for the window (reshaped, pushed apart, link ends re-attached), never written; `tests/tour-width.mjs`
 - **Cards: quieter, smaller, with a − / + for the text** (Dec 14, `card-typography-and-text-size`): title 16, description 14, muted lines 12; five sizes stepped from the card's header, kept in local storage for every card
 - **Persona, and a lucide icon for every type** (Dec 17, `persona-type-and-icons`): before the type's name on boxes and cards; the path data is in the `kinds` dataset in `app.declare`
+- **Delete diagram** (Dec 17, `delete-diagram`): **Diagrams → Delete diagram** (and Text view), deleting non-empty non-Overview diagrams with full **Undo** (`delete-diagram` + `restore` in `server.mjs`)
 - **Not ported from the React app** (bring back on demand): batch selection, Reverse and Unpin on a link, setting "Opens" on an existing waypoint from elsewhere, make-room, Arrange around frame
 
 ---

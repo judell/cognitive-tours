@@ -47,12 +47,13 @@ export default async ({ drive, expect, page }) => {
   expect(await drive.read("app.editable")).toBe(true);
   expect(await drive.read("app.diagramId")).toBe("d-map");
 
-  // ── 1. The Diagrams menu ends with New diagram…, which opens the form; Escape closes it, sending nothing.
+  // ── 1. The Diagrams menu ends with New diagram… and Delete diagram (disabled on Overview); Escape closes the form, sending nothing.
   await drive.click("app.tools.diagrams");
   await drive.settleMotion();
   const items = await drive.read("app.diagramsMenu.items");
-  expect(items.at(-1)).toMatchObject({ id: "new-diagram", label: "New diagram…" });
-  expect(items.at(-2).divider).toBe(true);
+  expect(items.at(-1)).toMatchObject({ id: "delete-diagram", label: "Delete diagram", enabled: false });
+  expect(items.at(-2)).toMatchObject({ id: "new-diagram", label: "New diagram…" });
+  expect(items.at(-3).divider).toBe(true);
   await page.getByRole("menuitem", { name: "New diagram…" }).click();
   await drive.settleMotion();
   expect(await drive.read("app.makingDiagram")).toBe(true);
@@ -180,6 +181,30 @@ export default async ({ drive, expect, page }) => {
   expect(await drive.read("app.diagramId")).toBe(deeper);
   expect(await crumbs()).toEqual(["Overview", "Signals", "Deeper"]);
   expect((await drive.read("app.tree")).find((r) => r.id == deeper).depth).toBe(2);
+
+  // ── 5. Delete diagram removes the current child diagram, navigates up, clears its door, and Undo restores it.
+  await drive.click("app.tools.diagrams");
+  await drive.settleMotion();
+  expect((await drive.read("app.diagramsMenu.items")).at(-1)).toMatchObject({ id: "delete-diagram", label: "Delete diagram", enabled: true });
+  await page.getByRole("menuitem", { name: "Delete diagram" }).click();
+  await drive.settleData();
+  await drive.settleMotion();
+  sent = await writes();
+  expect(sent.length).toBe(4);
+  expect(route(sent[3])).toBe("delete-diagram");
+  expect(sent[3].body).toEqual({ diagramId: deeper });
+  expect(await drive.read("app.diagramId")).toBe(diagram.id);
+  expect(await fileOf(deeper)).toBe(null);
+  expect((await fileOf(diagram.id)).waypoints.find((w) => w.id == sent[2].body.door.id).opensDiagramId).toBe(null);
+  expect((await drive.read("app.tree")).some((r) => r.id == deeper)).toBe(false);
+  await drive.call("app", "undo");
+  await drive.settleData();
+  await drive.settleMotion();
+  sent = await writes();
+  expect(sent.length).toBe(5);
+  expect(route(sent[4])).toBe("restore");
+  expect((await fileOf(deeper)).diagram.name).toBe("Deeper");
+  expect((await fileOf(diagram.id)).waypoints.find((w) => w.id == sent[2].body.door.id).opensDiagramId).toBe(deeper);
 
   expect(sent.every((r) => r.status == 200)).toBe(true);
   expect(await drive.read("app.save.failed")).toBe(false);

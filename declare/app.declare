@@ -559,8 +559,9 @@ schema DiagramRow [ id: string, name: string, depth: number ]
 // appearances, its links and its tour stops, each stop with where it stood in its tour; a
 // deleted tour is `tours`. Undo hands it back to the server whole.
 
+schema RemovedDoor [ waypointId: string, opensDiagramId: string ]
 schema RemovedStop [ tourId: string, index: number, stop: TourStop ]
-schema Removed [ waypoints[]: Waypoint, appearances[]: Appearance, edges[]: Link, stops[]: RemovedStop, tours[]?: Tour ]
+schema Removed [ waypoints[]: Waypoint, appearances[]: Appearance, edges[]: Link, stops[]: RemovedStop, tours[]?: Tour, diagrams[]?: DiagramFile, doors[]?: RemovedDoor ]
 schema Undo [ id: string, removed: Removed ]
 
 // A write waiting its turn: the route under api/ and the body it sends.
@@ -2282,6 +2283,18 @@ App [ appName = "Cognitive Tours · Overview", theme = SanFrancisco,
     // its old index: the server's restore, on the atlas.
     restored(from: DiagramFile[], r: Removed) -> DiagramFile[] {
         const next = from.map((f) => ({ ...f }))
+        for (const d of r.diagrams ?? []) {
+            if (!next.some((f) => f.diagram.id == d.diagram.id)) next.push(({ ...d,
+                waypoints: [...d.waypoints], appearances: [...d.appearances], edges: [...d.edges], tours: [...(d.tours ?? [])] }))
+            }
+        for (const dr of r.doors ?? []) {
+            if (!next.some((f) => f.diagram.id == dr.opensDiagramId)) continue
+            for (let i = 0; i < next.length; i++) {
+                if (next[i].waypoints.some((w) => w.id == dr.waypointId)) {
+                    next[i] = ({ ...next[i], waypoints: next[i].waypoints.map((w) => (w.id == dr.waypointId ? ({ ...w, opensDiagramId: dr.opensDiagramId }) : w)) })
+                    }
+                }
+            }
         const at = (d: string) => Math.max(0, next.findIndex((f) => f.diagram.id == d))
         for (const t of r.tours ?? []) {
             const i = at(t.diagramId ?? "d-map")
@@ -2323,7 +2336,7 @@ App [ appName = "Cognitive Tours · Overview", theme = SanFrancisco,
         const removed = (reply as { removed?: Removed }).removed
         const body = j.body as { waypointId?: string, edgeId?: string, tourId?: string, diagramId?: string }
         const id = j.route == "delete-waypoint" ? body.waypointId : j.route == "delete-link" ? body.edgeId
-            : j.route == "delete-tour" ? body.tourId
+            : j.route == "delete-tour" ? body.tourId : j.route == "delete-diagram" ? body.diagramId
             : j.route == "remove-appearance" ? (body.waypointId ?? "") + "@" + (body.diagramId ?? "") : null
         if (removed == null || id == null) return
         undoStack = undoStack.map((u) => (u.id == id ? ({ id: u.id, removed: removed }) : u))
@@ -2747,12 +2760,17 @@ App [ appName = "Cognitive Tours · Overview", theme = SanFrancisco,
     // Every diagram, indented by its depth in the tree, the one shown checked. A pick goes
     // there through the URL, so Back comes back.
 
-    // Where the map can be saved, New diagram\u2026 at its foot opens the form beside the button.
+    // Where the map can be saved, New diagram\u2026 and Delete diagram (off Overview) sit at its foot.
     diagramsMenu: Menu [
         items = { [...app.tree.map((r) => ({ id: r.id, label: "\u2003".repeat(r.depth) + r.name, group: "diagram",
             checked: r.id == app.diagramId })),
-            ...(app.editable ? [({ divider: true }), ({ id: "new-diagram", label: "New diagram\u2026" })] : [])] },
-        picked(id: string) { if (id == "new-diagram") app.makingDiagram = true; else app.location = id }
+            ...(app.editable ? [({ divider: true }), ({ id: "new-diagram", label: "New diagram\u2026" }),
+                ({ id: "delete-diagram", label: "Delete diagram", enabled: app.diagramId != "d-map" })] : [])] },
+        picked(id: string) {
+            if (id == "new-diagram") app.makingDiagram = true
+            else if (id == "delete-diagram") app.deleteDiagram(app.diagramId)
+            else app.location = id
+            }
         ],
 
     // A new diagram: the form, the door's type menu, and the one write that makes both. The
@@ -2789,6 +2807,43 @@ App [ appName = "Cognitive Tours · Overview", theme = SanFrancisco,
         if (i < 0 || name == "" || files[i].diagram.name == name) return
         atlas.set(["files", i, "diagram", "name"], name)
         save.send("rename-diagram", ({ diagramId: id, name: name }))
+        },
+    deleteDiagram(id: string) {
+        if (id == "d-map") return
+        const target = files.find((f) => f.diagram.id == id)
+        if (target == null) return
+        const up = parentOf(id) != "" ? parentOf(id) : "d-map"
+        const owned = target.waypoints.map((w) => w.id)
+        const hasOwned = (wid: string) => owned.some((x) => x == wid)
+        const doors: RemovedDoor[] = []
+        const appearances: Appearance[] = []
+        const edges: Link[] = []
+        const stops: RemovedStop[] = []
+        const next: DiagramFile[] = []
+        for (const f of files) {
+            if (f.diagram.id == id) continue
+            const waypoints = f.waypoints.map((w) => {
+                if (w.opensDiagramId != id) return w
+                doors.push(({ waypointId: w.id, opensDiagramId: id }))
+                return ({ ...w, opensDiagramId: null })
+                })
+            for (const a of f.appearances) if (hasOwned(a.waypointId)) appearances.push(a)
+            for (const e of f.edges) if (hasOwned(e.source) || hasOwned(e.target)) edges.push(e)
+            const tours = (f.tours ?? []).map((t) => {
+                for (let k = 0; k < t.stops.length; k++) if (hasOwned(t.stops[k].waypointId)) stops.push(({ tourId: t.id, index: k, stop: t.stops[k] }))
+                return ({ ...t, stops: t.stops.filter((s) => !hasOwned(s.waypointId)) })
+                })
+            next.push(({ ...f, waypoints: waypoints, appearances: f.appearances.filter((a) => !hasOwned(a.waypointId)),
+                edges: f.edges.filter((e) => !hasOwned(e.source) && !hasOwned(e.target)), tours: tours }))
+            }
+        const removed: Removed = ({ waypoints: [], appearances: appearances, edges: edges, stops: stops, tours: [], diagrams: [target], doors: doors })
+        atlas.set(["files"], next)
+        if (hasOwned(cardId) || diagramId == id) closeCard()
+        if ((target.tours ?? []).some((t) => t.id == tourId)) { touring = false; tourId = "" }
+        selected = null
+        if (diagramId == id) location = up
+        remember(id, removed, "Deleted diagram “" + target.diagram.name + "”")
+        save.send("delete-diagram", ({ diagramId: id }))
         },
 
     // Every tour, under its diagram's name, in the tree's order. A pick starts that tour.

@@ -20,6 +20,7 @@
 //   POST /declare/api/add-diagram      { diagram: { id, name }, door: { id, label, type, position: { x, y }, diagramId } }
 //                                      (the new diagram's file and the door to it on door.diagramId, or neither)
 //   POST /declare/api/rename-diagram   { diagramId, name }
+//   POST /declare/api/delete-diagram   { diagramId }   → { ok, removed }   (non-root; clears doors to it)
 //   POST /declare/api/add-tour         { id, name, diagramId }   (no stops, no description yet)
 //   POST /declare/api/set-tour         { tourId, name?, description?, stops?: [{ waypointId }, …] }
 //   POST /declare/api/delete-tour      { tourId }       → { ok, removed }   (removed.tours: [the tour])
@@ -225,10 +226,11 @@ function writeAtomic(name, content) {
   fs.renameSync(tmp, file);
 }
 
-// Write every file whose rendering no longer matches what was read.
+// Write every file whose rendering no longer matches what was read, and unlink deleted ones.
 function writeChanged(files) {
   const written = [];
   for (const f of files) {
+    if (f.deleted) { fs.unlinkSync(path.join(mapDir, f.name)); written.push(f.name); continue; }
     const out = render(f.file);
     if (out !== f.text) { writeAtomic(f.name, out); written.push(f.name); }
   }
@@ -317,6 +319,8 @@ function idsOf(body) {
   if (body.door && typeof body.door === 'object') { add(body.door.id); add(body.door.diagramId); }
   const r = body.removed;
   if (r && typeof r === 'object') {
+    if (Array.isArray(r.diagrams)) r.diagrams.forEach(d => add(d?.diagram?.id));
+    if (Array.isArray(r.doors)) r.doors.forEach(d => { add(d?.waypointId); add(d?.opensDiagramId); });
     for (const k of ['waypoints', 'edges', 'tours']) if (Array.isArray(r[k])) r[k].forEach(x => add(x?.id));
     if (Array.isArray(r.appearances)) r.appearances.forEach(a => { add(a?.waypointId); add(a?.diagramId); });
   }
@@ -487,6 +491,40 @@ function renameDiagram(files, { diagramId, name }) {
   return { journal: { diagram: to, what: 'renamed a diagram', ids: [diagramId, diagramId] } };
 }
 
+// Delete a non-root diagram (empty or not), clearing any doors that opened it and removing
+// cross-diagram appearances, links and tour stops that reference waypoints whose home was here.
+function deleteDiagram(files, { diagramId }) {
+  need(isString(diagramId) && diagramId !== '', 'diagramId must be a string');
+  need(diagramId !== MAP, 'cannot delete the overview diagram');
+  const target = diagramFile(files, diagramId);
+  if (!target) throw new HttpError(404, `no diagram "${diagramId}"`);
+  const owned = new Set(target.file.waypoints.map(w => w.id));
+  const removed = { diagrams: [target.file], doors: [], waypoints: [], appearances: [], edges: [], stops: [], tours: [] };
+  target.deleted = true;
+  for (const f of files) {
+    if (f === target) continue;
+    const file = f.file;
+    for (const w of file.waypoints) {
+      if (w.opensDiagramId === diagramId) {
+        removed.doors.push({ waypointId: w.id, opensDiagramId: diagramId });
+        w.opensDiagramId = null;
+      }
+    }
+    if (owned.size > 0) {
+      removed.appearances.push(...file.appearances.filter(a => owned.has(a.waypointId)));
+      file.appearances = file.appearances.filter(a => !owned.has(a.waypointId));
+      removed.edges.push(...file.edges.filter(e => owned.has(e.source) || owned.has(e.target)));
+      file.edges = file.edges.filter(e => !owned.has(e.source) && !owned.has(e.target));
+      for (const t of file.tours ?? []) {
+        t.stops.forEach((stop, index) => { if (owned.has(stop.waypointId)) removed.stops.push({ tourId: t.id, index, stop }); });
+        t.stops = t.stops.filter(s => !owned.has(s.waypointId));
+      }
+    }
+  }
+  return { journal: { diagram: target.file.diagram.name, what: 'deleted a diagram', ids: [diagramId, diagramId] },
+    reply: { removed } };
+}
+
 function deleteWaypoint(files, { waypointId }) {
   const { home, w } = mustWaypoint(files, waypointId);
   const removed = { waypoints: [w], appearances: [], edges: [], stops: [] };
@@ -637,9 +675,31 @@ function deleteTour(files, { tourId }) {
 // diagram's file, where it sorts. A record that is already there is left as it is.
 function restore(files, { removed }) {
   need(removed && typeof removed === 'object', 'body must be { removed }');
-  const { waypoints = [], appearances = [], edges = [], stops = [], tours = [] } = removed;
-  need([waypoints, appearances, edges, stops, tours].every(Array.isArray), 'removed must hold arrays');
-  need(waypoints.length + appearances.length + edges.length + tours.length > 0, 'nothing to restore');
+  const { diagrams = [], doors = [], waypoints = [], appearances = [], edges = [], stops = [], tours = [] } = removed;
+  need([diagrams, doors, waypoints, appearances, edges, stops, tours].every(Array.isArray), 'removed must hold arrays');
+  need(diagrams.length + doors.length + waypoints.length + appearances.length + edges.length + tours.length > 0, 'nothing to restore');
+  for (const d of diagrams) {
+    need(isString(d?.diagram?.id) && /^d-[A-Za-z0-9-]+$/.test(d.diagram.id), 'a diagram needs a valid id');
+    if (!diagramFile(files, d.diagram.id)) {
+      files.push({
+        name: `${d.diagram.id}.json`,
+        text: '',
+        file: {
+          diagram: d.diagram,
+          waypoints: d.waypoints ?? [],
+          appearances: d.appearances ?? [],
+          edges: d.edges ?? [],
+          tours: d.tours ?? [],
+        },
+      });
+    }
+  }
+  for (const dr of doors) {
+    const w = waypointOf(files, dr?.waypointId);
+    if (w && isString(dr?.opensDiagramId) && diagramFile(files, dr.opensDiagramId)) {
+      w.opensDiagramId = dr.opensDiagramId;
+    }
+  }
   for (const t of tours) {
     need(isString(t?.id) && Array.isArray(t.stops), 'a tour needs an id and stops');
     if (!files.some(f => (f.file.tours ?? []).some(x => x.id === t.id))) insertSorted(fileFor(files, t.diagramId).file.tours ??= [], t, byId);
@@ -666,6 +726,10 @@ function restore(files, { removed }) {
       t.stops.splice(Math.min(s.index, t.stops.length), 0, s.stop);
     }
   }
+  if (diagrams.length > 0) {
+    const d = diagrams[0].diagram;
+    return { journal: { diagram: d.name, what: 'restored', ids: [d.id, d.id] } };
+  }
   const w = waypoints[0];
   if (w) {
     const home = homeOf(files, w.id);
@@ -691,7 +755,7 @@ const ROUTES = {
   'add-waypoint': addWaypoint, 'delete-waypoint': deleteWaypoint,
   'add-link': addLink, 'delete-link': deleteLink, 'set-link': setLink,
   'add-appearance': addAppearance, 'remove-appearance': removeAppearance,
-  'add-diagram': addDiagram, 'rename-diagram': renameDiagram,
+  'add-diagram': addDiagram, 'rename-diagram': renameDiagram, 'delete-diagram': deleteDiagram,
   'add-tour': addTour, 'set-tour': setTour, 'delete-tour': deleteTour,
 };
 

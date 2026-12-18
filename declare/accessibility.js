@@ -429,6 +429,7 @@
         (canvas.width / 2 - canvas.panX) / canvas.zoom, (canvas.height / 2 - canvas.panY) / canvas.zoom)));
       const controls = actions(add);
       if (app.undoStack.length) controls.append(button("Undo delete", () => act(() => app.undo())));
+      controls.append(button("Delete diagram", () => act(() => app.deleteDiagram(id)), id === "d-map"));
       controls.append(button("Review map changes", () => {
         close();
         modal.addEventListener("close", () => app.review.show(), { once: true });
