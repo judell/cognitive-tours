@@ -1980,7 +1980,12 @@ App [ appName = "Cognitive Tours · Overview", theme = SanFrancisco,
     wanted: string = { app.asked == "" && !app.listingDone ? ""
         : [app.asked, ...["d-map", ...app.listed, ...app.files.flatMap((f) => f.waypoints.map((w) => w.opensDiagramId ?? ""))]
             .filter((id) => app.listed.length == 0 || app.listed.includes(id))]
-        .find((id) => id != "" && app.fileOf(id) == null) ?? "" },
+        .find((id) => id != "" && app.fileOf(id) == null && !app.gone.includes(id)) ?? "" },
+    // The diagrams deleted here since the page loaded: still on the list fetched at the start, and
+    // not to be asked for again. Asked for, a deleted diagram came back as a ghost when the request
+    // beat the server's unlink, and was "Couldn't read the map" when it didn't (Dec 18). Undo takes
+    // a diagram off this list.
+    gone: string[] = [],
     ready: boolean = { app.wanted == "" && app.listingDone },
     // Where the map's files are. `?repo=<owner>/<name>&map=<folder>&branch=` reads a map from
     // its home repo, through raw.githubusercontent.com (no API call, no token); on GitHub
@@ -2078,7 +2083,8 @@ App [ appName = "Cognitive Tours · Overview", theme = SanFrancisco,
         if (s != null && !fresh.some((f) => f.edges.some((e) => e.id == s.edgeId))) selected = null
         },
     loader: DataSource [ url = { app.wanted == "" ? "" : app.base + app.wanted + ".json" }, autoFetch = true, schema = DiagramFile,
-        onLoad() { app.atlas.set("/files/-", renamedTypes(structuredClone(this.value))) }
+        onLoad() { app.atlas.set("/files/-", renamedTypes(structuredClone(this.value))) },
+        onError() { app.logger.say("read", "viewer", "read-failed", ({ file: this.url, why: this.failure })) }
         ],
 
     // A finished drag is one write: the diagram, the waypoint and where it now stands. The
@@ -2285,6 +2291,8 @@ App [ appName = "Cognitive Tours · Overview", theme = SanFrancisco,
         if (u == null) return
         undoStack = undoStack.slice(0, -1)
         keepUndo()
+        const back = (u.removed.diagrams ?? []).map((d) => d.diagram.id)
+        if (back.length > 0) gone = gone.filter((id) => !back.includes(id))
         atlas.set(["files"], restored(files, u.removed).map((f) => renamedTypes(f)))
         save.send("restore", ({ removed: u.removed }))
         toast.close()
@@ -2609,10 +2617,13 @@ App [ appName = "Cognitive Tours · Overview", theme = SanFrancisco,
             from = { app.canvas.nodeById(:source) }, to = { app.canvas.nodeById(:target) } ]
         ],
     // A map that can't be read (a misspelled repo or map, a missing diagram) says so.
-    problem: Text [ visible = { app.loader.failed }, x = center, y = center, width = { Math.min(520, app.width - 48) },
+    // A diagram deleted here and then gone back to (Back, an old link) says so too.
+    missing: boolean = { app.ready && app.diagramId != "" && app.fileOf(app.diagramId) == null },
+    problem: Text [ visible = { app.loader.failed || app.missing }, x = center, y = center, width = { Math.min(520, app.width - 48) },
         accessibilityRole = status, accessibilityLive = assertive,
         textAlign = center, wrap = true, fontSize = 16,
-        text = { "Couldn't read " + (app.repo != "" ? "map “" + app.mapName + "” from " + app.repo + " (" + app.branch + ")"
+        text = { app.missing && !app.loader.failed ? "This diagram isn't in the map" + (app.gone.includes(app.diagramId) ? ": it was deleted. Undo brings it back." : ".")
+            : "Couldn't read " + (app.repo != "" ? "map “" + app.mapName + "” from " + app.repo + " (" + app.branch + ")"
             : "the map") + ": " + app.base + app.wanted + ".json" } ],
     // The top bar: at the left the way up, the trail, what was saved and what to do next (wrapped
     // short of the toolbar, the bar growing to fit it; Jon, Dec 14: "so wrap it"); at the right
@@ -2782,8 +2793,11 @@ App [ appName = "Cognitive Tours · Overview", theme = SanFrancisco,
                 ({ id: "delete-diagram", label: "Delete diagram", enabled: app.diagramId != app.rootId })] : [])] },
         picked(id: string) {
             if (id == "new-diagram") app.makingDiagram = true
-            else if (id == "open-here") app.setOpening(app.diagramId)
-            else if (id == "delete-diagram") app.deleteDiagram(app.diagramId)
+            // Each of these changes the menu's own rows (the tree): once the menu has closed, not
+            // while it is closing, when the engine threw "Cannot read properties of undefined
+            // (reading 'slots')" for a row taken away under it (Dec 18).
+            else if (id == "open-here") { const at = app.diagramId; afterSettle(() => app.setOpening(at)) }
+            else if (id == "delete-diagram") { const at = app.diagramId; afterSettle(() => app.deleteDiagram(at)) }
             else app.location = id
             }
         ],
@@ -2861,11 +2875,13 @@ App [ appName = "Cognitive Tours · Overview", theme = SanFrancisco,
                 edges: f.edges.filter((e) => !hasOwned(e.source) && !hasOwned(e.target)), tours: tours }))
             }
         const removed: Removed = ({ waypoints: [], appearances: appearances, edges: edges, stops: stops, tours: [], diagrams: [target], doors: doors })
-        atlas.set(["files"], next)
+        // Away first, then the file out of the atlas: nothing is drawn of a diagram that isn't there.
         if (hasOwned(cardId) || diagramId == id) closeCard()
         if ((target.tours ?? []).some((t) => t.id == tourId)) { touring = false; tourId = "" }
         selected = null
         if (diagramId == id) location = up
+        gone = [...gone.filter((g) => g != id), id]
+        atlas.set(["files"], next)
         remember(id, removed, "Deleted diagram “" + target.diagram.name + "”")
         save.send("delete-diagram", ({ diagramId: id }))
         },
