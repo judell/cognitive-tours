@@ -235,7 +235,7 @@ export default async ({ drive, expect, page }) => {
   await drive.click("app.card.header.typePick");
   await drive.settleMotion();
   const types = ["Persona", "Goal", "Product", "User Need", "Feature", "Decision", "Code Component", "Operation", "Model", "Data",
-    "Test", "Issue", "Branch", "Worktree", "Pull Request", "Risk", "AI Instruction", "Open Question", "Deprecated", "Group"];
+    "Test", "Repo", "Issue", "Branch", "Worktree", "Pull Request", "Risk", "AI Instruction", "Open Question", "Deprecated", "Group"];
   expect((await drive.read("app.typeMenu.items")).map((i) => i.label)).toEqual(types);
   expect(await page.getByRole("menuitemradio").count()).toBe(types.length);
   for (const t of types) await expect(page.getByRole("menuitemradio", { name: t, exact: true })).toBeVisible();

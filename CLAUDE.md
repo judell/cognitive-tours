@@ -68,6 +68,7 @@ Margaret-Anne's intended ontology — not fully implemented yet:
 - **Decision** (called ADR until Dec 17; the viewer reads an old map's
   `ADR` as Decision) — a choice made and why, linked to what it led to
 - **Test** — linked to features they validate
+- **Repo** (Dec 18) — a git repository: where code, branches and a map live
 - **Issue** (Dec 18) — a reported problem or request, on the forge
 - **Branch** (Dec 18) — a line of commits, apart from main
 - **Worktree** (Dec 18) — a second working folder of one repo, with a 
@@ -116,6 +117,7 @@ Margaret-Anne's intended ontology — not fully implemented yet:
   primary motivation is a user-facing capability rather than an 
   implementation detail)
 - Test → validates → Feature
+- Repo → contains → Code Component, Branch
 - Issue → worked on in → Branch
 - Branch → checked out in → Worktree
 - Branch → proposed by → Pull Request
@@ -255,7 +257,7 @@ The viewer's features, one line each. The detail is in `declare/README.md` (what
 - **Open the map here** (Dec 18, `opening-diagram`): **Diagrams → Open the map here** (and Text view) makes the diagram shown the one the map opens on, the root of the tree and trail; marked `"opensMap":true` on its record (`set-opening` in `server.mjs`), `d-map` when nothing is marked; the old overview becomes deletable
 - **Undo is a toolbar icon that opens the stack; no Saved notice** (Dec 18, `undo-stack-menu`): steps briefly named, a tooltip saying what comes back, a pick undoes back to that point; deletes only, the last 20; the top bar says only “Not saved (…)”
 - **The engine is our fork's, for editing and viewing** (Dec 18, `engine-from-local-checkout`, `pages-engine-from-fork`): `server.mjs` serves the local Declare checkout under `/declare-engine/` and points the page at it; Pages builds with `judell/declarelang` at a pinned commit
-- **Issue, Branch, Worktree and Pull Request types** (Dec 18, `git-work-types`): each with a colour and a lucide icon, after Test in the type menus
+- **Repo, Issue, Branch, Worktree and Pull Request types** (Dec 18, `git-work-types`): each with a colour and a lucide icon, after Test in the type menus
 - **Not ported from the React app** (bring back on demand): batch selection, Reverse and Unpin on a link, setting "Opens" on an existing waypoint from elsewhere, make-room, Arrange around frame
 
 ---

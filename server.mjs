@@ -222,7 +222,7 @@ const HANDLES = ['top-left', 'top', 'top-right', 'right-top', 'right', 'right-bo
 const MAP = 'd-map';
 // WAYPOINT_TYPES, the definition: the types a waypoint may have.
 const WAYPOINT_TYPES = ['Persona', 'Goal', 'Product', 'User Need', 'Feature', 'Decision', 'Code Component', 'Operation',
-  'Model', 'Data', 'Test', 'Issue', 'Branch', 'Worktree', 'Pull Request', 'Risk', 'AI Instruction', 'Open Question', 'Deprecated', 'Group'];
+  'Model', 'Data', 'Test', 'Repo', 'Issue', 'Branch', 'Worktree', 'Pull Request', 'Risk', 'AI Instruction', 'Open Question', 'Deprecated', 'Group'];
 
 // render(), the definition of the file format, for one file.
 const lines = records => (records.length === 0 ? '[]' : '[\n' + records.map(r => JSON.stringify(r)).join(',\n') + '\n]');

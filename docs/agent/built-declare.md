@@ -133,3 +133,7 @@ Jon: "need new types: pull request, worktree, issue, branch". Nothing in the 16 
 Jon: "Remove workarounds? Just do it." The fork's engine has the fixes for its issues 2 (a link set late had no name) and 3 (a field retired with its row threw), so `Crumb` is one name and one field again, as before `viewer-checks-drift`: no second name view, no field after the rows, no `renameOf`. This needs the fork's engine: upstream's published one may still throw.
 
 It also mended something nobody had reported. With the field outside the rows, a name half typed was lost, with no word, on leaving by the browser's Back, by a door or for a diagram elsewhere; only a click on a link in the trail saved it. In the row, every way out saves it to the diagram it was typed on. `tests/rename.mjs` checks the four.
+
+## Repo, a type (Dec 18)
+
+Jon: "also add a new type: repo." A git repository, between Test and Issue, so it heads the git types. Orange (`#fed7aa`), lucide's BookMarked: GitHub's mark for a repo is a book, and lucide's FolderGit is too close to Worktree's FolderGit2 at 12 px. 21 types now.
