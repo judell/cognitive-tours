@@ -79,7 +79,8 @@ async function launch(mode) {
 }
 const smoke = process.argv.includes("--smoke");
 try {
-  servers.local = await startServer([]);
+  // --compiled: the page Pages ships, not the local checkout's engine (server.mjs, THE ENGINE).
+  servers.local = await startServer(["--compiled"]);
   assert.match(await (await fetch(servers.local.url)).text(), /dist\/app\./, "Run node declare/build.mjs first");
   if (!smoke) servers.source = await startServer(["--source"]);
   const times = smoke ? { local: [], pages: [] } : { source: [], local: [], pages: [] };

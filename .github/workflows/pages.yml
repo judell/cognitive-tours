@@ -33,8 +33,10 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
-          repository: davidtemkin/declarelang
-          ref: eb4437cfab3364afd2b60406af93dcc247d4ec9b # main on Dec 17 2026 (v0.8.0 + 19)
+          # Our fork, where the engine fixes this viewer needs are made first. To move to newer
+          # engine work, change this commit: the change itself triggers the rebuild.
+          repository: judell/declarelang
+          ref: 7a74f77faab1335adc27622dd288f0737cd2bad2 # studio-fixes on Dec 18 2026 (upstream main at eb4437cf + fixes for fork issues 2, 3, 4)
           path: declarelang
           persist-credentials: false
       - run: npm ci --prefix declarelang --ignore-scripts --no-audit --no-fund

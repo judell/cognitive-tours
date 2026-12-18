@@ -109,4 +109,17 @@ Five of 17 `verify` scripts failed, and nobody had seen it because they weren't 
 - **`diagrams`: the viewer, around an engine error.** The rename field lived in the last crumb's row and the engine threw as it was retired with the row ("reading 'slots'", the uncaught error first seen on Delete diagram). There is now one field after the rows, `app.top.crumbs.name`; `renameOf` remembers the diagram an edit began on.
 - **`readonly`** (run by hand) waited too little: since the Open the map here item an address that names no diagram makes two requests in turn.
 
-All 17 pass on Declare main (eb4437cf), with `readonly`, the Pages check (`accessibility.mjs`) and `routes.mjs`. Both engine defects are filed on the fork with small reproductions: judell/declarelang issues 2 (the link's name) and 3 (the retired field).
+All 17 passed on Declare main (eb4437cf), with `readonly`, the Pages check (`accessibility.mjs`) and `routes.mjs`. Both engine defects are filed on the fork with small reproductions: judell/declarelang issues 2 (the link's name) and 3 (the retired field).
+
+## The local editor runs on the Declare checkout's engine (Dec 18, `engine-from-local-checkout`)
+
+Jon: "our work is pushing declare hard, this experimental repo should use our best current work at ~/declarelang both for editing and viewing." Until now the local page ran upstream's published engine, or a compiled page with whichever engine built it last, so a fix made in `~/declarelang` (the link ghosts of fork issue 4, found the same day) could not be seen here until upstream published it.
+
+- **`server.mjs`** serves `declare/index.html` with the engine's address replaced by `/declare-engine/bundles/declare-boot.js` when the checkout (`DECLARE_HOME`, or `../declarelang`) has built bundles, and serves the checkout under `/declare-engine/`: only `bundles/`, `library/`, `runtime/` and `assets/`, no dotfile, never cached. The checkout's layout is kept because the engine finds its library and workers beside itself.
+- **The route's name.** It was `/__declare/` at first, and the page then failed in Bram's app pane ("Cognitive Tours couldn't start"): the pane shows the app at `bramapp://localhost` and keeps paths beginning with `__` for Bram. A headless load straight from port 8300 had passed, so check a change to how the page loads in the pane too.
+- **The compiled page is passed over** in that case; `--compiled` asks for it (`declare/tests/startup.mjs` does, since it times the page Pages ships). The cost is a slower first paint locally: the app is compiled in the browser.
+- **The service worker.** On a host that is not Declare's own dev server the engine registers `../service-worker.js`, which caches the engine's files. `/declare-engine/service-worker.js` answers with a worker that unregisters itself. The engine's marker for "under a server" (`window.declare-engineServer`) was not used: it also sends compiling to the server.
+- **The start line** names the engine and when its bundles were built, on the console and in `op=start`.
+- **Viewing** is the other half, `pages-engine-from-fork`: the Pages workflow builds with `judell/declarelang` at a pinned commit (`7a74f77f`, upstream main plus the fixes for fork issues 2, 3 and 4).
+
+Checked: `routes.mjs` (17 new checks, a scratch folder standing in for the checkout), all 17 viewer checks on `~/declarelang` at `7a74f77f`, and a headless load of the fixture map that fetched every engine file from `/declare-engine/` and nothing from the network.

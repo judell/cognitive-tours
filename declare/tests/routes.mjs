@@ -24,10 +24,13 @@
 // api/diagrams name the map, ping's `changed` moves with each write and with a change made outside
 // the server, and each write answers `before` and `changed`. A second server on a folder that
 // isn't there yet makes it, with an empty Overview d-map.json, and a third leaves that alone.
+// The engine: with a Declare checkout (DECLARE_HOME; a scratch folder stands in for it) the page
+// names the local engine and /declare-engine/ serves the checkout's served folders and nothing else;
+// with none, or with --compiled, the page does not name it and the route refuses.
 //   node ~/cognitive-tours/declare/tests/routes.mjs
 
 import { execFileSync, spawn } from "node:child_process";
-import { cpSync, mkdtempSync, readFileSync, readdirSync, rmSync, existsSync, utimesSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, existsSync, utimesSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
@@ -898,6 +901,65 @@ try {
   await new Promise((ok) => third.stdout.once("data", ok));
   third.kill();
   check(() => assert.equal(readFileSync(join(fresh, "d-map.json"), "utf-8"), before2), "an existing d-map is left as it is");
+
+  // The engine. A scratch folder stands in for the Declare checkout.
+  const checkout = mkdtempSync(join(tmpdir(), "ct-engine-"));
+  mkdirSync(join(checkout, "bundles"));
+  mkdirSync(join(checkout, "library"));
+  mkdirSync(join(checkout, "tools"));
+  writeFileSync(join(checkout, "bundles", "declare-boot.js"), "export default async () => {};\n");
+  writeFileSync(join(checkout, "bundles", ".hidden.js"), "hidden\n");
+  writeFileSync(join(checkout, "library", "card.declare"), "class Card [ ]\n");
+  writeFileSync(join(checkout, "tools", "secret.mjs"), "not served\n");
+  writeFileSync(join(checkout, "service-worker.js"), "the checkout's own worker\n");
+  const withEngine = async (args, home) => {
+    const p = await freePort();
+    const child = spawn(process.execPath, [join(repo, "server.mjs"), "--map", fresh, "--port", String(p), ...args],
+      { stdio: ["ignore", "pipe", "inherit"], env: { ...process.env, DECLARE_HOME: home } });
+    let out = "";
+    await new Promise((ok) => child.stdout.on("data", (d) => { out += d; if (/Declare engine: /.test(out)) ok(); }));
+    const at = (path) => fetch(`http://127.0.0.1:${p}${path}`);
+    return { child, out, at, text: async (path) => (await at(path)).text(), status: async (path) => (await at(path)).status };
+  };
+  const local = await withEngine([], checkout);
+  try {
+    check(() => assert.match(local.out, new RegExp("Declare engine: " + checkout.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))), "the start line names the local checkout");
+    await checkAsync(async () => {
+      const page = await local.text("/declare/");
+      assert.match(page, /import\("\/declare-engine\/bundles\/declare-boot\.js"\)/);
+      assert.doesNotMatch(page, /https:\/\/[^"]+declare-boot\.js/);
+    }, "the page names the local engine");
+    check(() => assert.match(readFileSync(join(repo, "declare", "index.html"), "utf-8"), /https:\/\/[^"]+\/bundles\/declare-boot\.js/), "declare/index.html itself still names the published engine");
+    await checkAsync(async () => {
+      const r = await local.at("/declare-engine/bundles/declare-boot.js");
+      assert.equal(r.status, 200);
+      assert.equal(r.headers.get("cache-control"), "no-store");
+      assert.equal(await r.text(), "export default async () => {};\n");
+    }, "the engine's bundle is served, never cached");
+    await checkAsync(async () => assert.equal(await local.text("/declare-engine/library/card.declare"), "class Card [ ]\n"), "the checkout's library is served");
+    await checkAsync(async () => assert.equal(await local.status("/declare-engine/tools/secret.mjs"), 403), "a folder not on the list is refused");
+    await checkAsync(async () => assert.equal(await local.status("/declare-engine/bundles/.hidden.js"), 403), "a dotfile is refused");
+    await checkAsync(async () => assert.equal(await local.status("/declare-engine/bundles/%2e%2e/tools/secret.mjs"), 403), "a path out of a served folder is refused");
+    await checkAsync(async () => assert.equal(await local.status("/declare-engine/bundles/missing.js"), 404), "a file that isn't there is not found");
+    await checkAsync(async () => {
+      const worker = await local.text("/declare-engine/service-worker.js");
+      assert.match(worker, /registration\.unregister\(\)/);
+      assert.doesNotMatch(worker, /the checkout's own worker/);
+    }, "the worker served unregisters itself; it is not the checkout's");
+  } finally {
+    local.child.kill();
+  }
+  for (const [args, home, what] of [[[], join(checkout, "nowhere"), "no checkout"], [["--compiled"], checkout, "--compiled"]]) {
+    const plain = await withEngine(args, home);
+    try {
+      check(() => assert.match(plain.out, /Declare engine: (compiled|published)/), `${what}: the start line says compiled or published`);
+      await checkAsync(async () => assert.doesNotMatch(await plain.text("/declare/"), /declare-engine/), `${what}: the page does not name the local engine`);
+      await checkAsync(async () => assert.equal(await plain.status("/declare-engine/bundles/declare-boot.js"), 403), `${what}: the engine route refuses`);
+    } finally {
+      plain.child.kill();
+    }
+  }
+  rmSync(checkout, { recursive: true, force: true });
 
   console.log(`routes: ${checks} checks passed`);
 } finally {

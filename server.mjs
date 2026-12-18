@@ -34,9 +34,27 @@
 //                                        map folder, by id: its name less .json, sorted; the viewer loads
 //                                        them all, not only those a door reaches)
 //   GET  /maps/<map>/<file>            → a file of the map folder, wherever it is
+//   GET  /declare-engine/<path>             → a file of the local Declare checkout (THE ENGINE, below)
 //   GET  anything else                 → a file of the repo
 //
-//   node server.mjs [--map maps/architecture] [--port 8300]
+//   node server.mjs [--map maps/architecture] [--port 8300] [--compiled] [--source]
+//
+// THE ENGINE the page runs is the local Declare checkout's, when there is one (Jon, Dec 18: this
+// repo "should use our best current work at ~/declarelang both for editing and viewing"). The
+// checkout is DECLARE_HOME, or ../declarelang beside this repo, as declare/build.mjs and
+// declare/tests/run-verify.sh have it. Where it has bundles/declare-boot.js, declare/index.html
+// is served with the engine's address replaced by /declare-engine/bundles/declare-boot.js (the file
+// itself is not changed, so a plain file server still gets the published engine), and
+// /declare-engine/ serves the checkout read-only, laid out as the checkout is because the engine
+// finds its other files beside itself: only bundles/, library/, runtime/ and assets/, no
+// dotfile, never cached. (Not /__declare/, tried first: Bram's app pane keeps paths that begin
+// with __ for itself, so the page could not load its engine there.) /declare-engine/service-worker.js is not the checkout's: the engine registers
+// a worker there on any host, and its real one caches the engine's files, so the answer is a
+// worker that unregisters itself. The engine is the checkout's *built* bundles: a change to its source
+// shows after `npm run build` there, and the start line says when they were built. The compiled
+// page (declare/dist) is passed over, since its engine is whichever checkout built it last.
+// With no checkout, or with --compiled, the page is as before: the compiled one when it is
+// fresh, else declare/index.html and the published engine. --source serves the file untouched.
 //
 // THE MAP FOLDER may be anywhere (`--map /path/to/maps/architecture`); `map` is its
 // folder name. It is served at /maps/<map>/, so the viewer, which reads ../maps/<map>/
@@ -169,6 +187,19 @@ const mapDir = path.resolve(root, arg('map', 'maps/architecture'));
 const mapName = path.basename(mapDir);
 const port = Number(arg('port', '8300'));
 const sourceOnly = process.argv.includes('--source'); // Declare inspector and development tests
+// THE ENGINE (above): the local checkout, the folders of it served, and the page that uses it.
+const engineHome = path.resolve(process.env.DECLARE_HOME || path.join(root, '../declarelang'));
+const engineBoot = path.join(engineHome, 'bundles/declare-boot.js');
+const ENGINE_DIRS = ['bundles', 'library', 'runtime', 'assets'];
+const ENGINE_URL = '/declare-engine/bundles/declare-boot.js';
+const NO_WORKER = "self.addEventListener('install', () => self.skipWaiting());\nself.addEventListener('activate', () => self.registration.unregister());\n";
+const PUBLISHED_ENGINE = /https:\/\/[^"'\s]+\/bundles\/declare-boot\.js/;
+const localEngine = () => !sourceOnly && !process.argv.includes('--compiled') && fs.existsSync(engineBoot);
+function localEnginePage() {
+  if (!localEngine()) return null;
+  const template = fs.readFileSync(path.join(root, 'declare/index.html'), 'utf8');
+  return PUBLISHED_ENGINE.test(template) ? template.replace(PUBLISHED_ENGINE, ENGINE_URL) : null;
+}
 
 // Git sees staged, unstaged, deleted and new diagrams, even after an external
 // commit that leaves file times unchanged. Outside Git, omit the unknown state.
@@ -987,6 +1018,18 @@ http.createServer((req, res) => {
   if (route !== null) return send(res, 404, JSON.stringify({ ok: false, error: `no route "${route}"` }));
   let p;
   try { p = decodeURIComponent(url.pathname); } catch { return send(res, 400, 'bad path', TYPES['.txt']); }
+  // /declare-engine/… is the local Declare checkout (THE ENGINE): its served folders only.
+  if (p === '/declare-engine/service-worker.js' && localEngine()) return send(res, 200, NO_WORKER, TYPES['.js']);
+  if (p.startsWith('/declare-engine/')) {
+    const parts = p.slice('/declare-engine/'.length).split('/');
+    const file = path.join(engineHome, ...parts);
+    if (!localEngine() || !ENGINE_DIRS.includes(parts[0]) || parts.some(s => s === '' || s.startsWith('.')) ||
+        !file.startsWith(engineHome + path.sep)) return send(res, 403, 'forbidden', TYPES['.txt']);
+    if (!fs.existsSync(file) || !fs.statSync(file).isFile()) return send(res, 404, 'not found', TYPES['.txt']);
+    res.writeHead(200, { 'Content-Type': TYPES[path.extname(file)] ?? 'application/octet-stream', 'Cache-Control': 'no-store' });
+    if (req.method === 'HEAD') return res.end();
+    return fs.createReadStream(file).pipe(res);
+  }
   // /maps/<map>/… is the map folder, wherever it is; anything else is the repo. Each
   // stays inside its own folder.
   const inMap = p.startsWith(`/maps/${mapName}/`);
@@ -995,7 +1038,7 @@ http.createServer((req, res) => {
   if (file !== top && !file.startsWith(top + path.sep)) return send(res, 403, 'forbidden', TYPES['.txt']);
   if (fs.existsSync(file) && fs.statSync(file).isDirectory()) file = path.join(file, 'index.html');
   if (!sourceOnly && file === path.join(root, 'declare/index.html')) {
-    const page = compiledPage();
+    const page = localEnginePage() ?? compiledPage();
     if (page) return send(res, 200, page, TYPES['.html']);
   }
   if (!fs.existsSync(file)) return send(res, 404, 'not found', TYPES['.txt']);
@@ -1009,6 +1052,9 @@ http.createServer((req, res) => {
   const { port } = this.address(); // report the OS-assigned port for --port 0
   const where = path.relative(root, mapDir);
   const page = `http://127.0.0.1:${port}/declare/` + (mapName === 'architecture' ? '' : `?map=${encodeURIComponent(mapName)}`);
-  log('server', 'start', { port, map: mapName, dir: mapDir, pid: process.pid, node: process.version });
+  const engine = localEngine() ? { engine: engineHome, built: fs.statSync(engineBoot).mtime.toISOString() }
+    : { engine: !sourceOnly && compiledPage() ? 'compiled' : 'published' };
+  log('server', 'start', { port, map: mapName, dir: mapDir, pid: process.pid, node: process.version, ...engine });
   console.log(`Declare viewer: ${page}  (map: ${where.startsWith('..') || path.isAbsolute(where) ? mapDir : where || '.'})`);
+  console.log(engine.built ? `Declare engine: ${engineHome}  (bundles built ${engine.built})` : `Declare engine: ${engine.engine}`);
 });

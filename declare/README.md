@@ -38,11 +38,13 @@ Bram runs it as this project's app (`.bram.json`'s `server` block): it starts wi
 
 then open <http://127.0.0.1:8300/declare/>. The map is read in place from `../maps/<map>/` beside `declare/` (the `base` attribute on the App in `app.declare`), where `<map>` is the page's `?map=`, `architecture` when there is none; so serve the repo root, not `declare/`. Edits land in the real map folder and are journalled in its git-ignored `.journal.jsonl`; the `commit-map` skill turns them into commits. Any plain file server (`python3 -m http.server 8300`) shows the map without saving.
 
+**Which engine.** With a Declare checkout at `~/declarelang` (beside this repo; `DECLARE_HOME` names another), the server runs the viewer on that checkout's engine, not the published one: it serves `declare/index.html` with the engine's address replaced by `/declare-engine/bundles/declare-boot.js`, and serves the checkout's `bundles/`, `library/`, `runtime/` and `assets/` under `/declare-engine/`, read-only and never cached. The file itself still names the published engine, which is what a plain file server gets. The engine is the checkout's **built** bundles, so a change to its source shows after `npm run build` there and a reload here. The server's second line at start, and its `op=start` log line, say which engine and when its bundles were built. `--compiled` asks for the page Pages ships instead (below).
+
 **A map anywhere.** `--map` may name any folder, in this repo or not (`--map ~/other-repo/maps/architecture`). The server serves it at `/maps/<folder name>/`, so the viewer reads the folder the server writes, and prints the page's address with `?map=<folder name>` when that isn't `architecture`. A folder that isn't there is made, and a map with no `d-map.json` and no diagram marked as the one it opens on gets an empty Overview (so every map has a root diagram). A page whose `?map=` isn't the server's map is view-only, so it can't write into the wrong folder.
 
 ## On GitHub Pages
 
-Pages publishes the precompiled `declare/dist/` from `.github/workflows/pages.yml`. The local server uses the compiled viewer when current and falls back to compiling `app.declare` in the browser otherwise. Run `node declare/build.mjs` after changes to rebuild for distribution. See [Faster first launch](../README.md#faster-first-launch) for setup. On Pages and on any server that doesn't answer `GET api/ping`, the viewer offers only reading controls. It reads each map from its home repo through raw.githubusercontent.com when the page opens.
+Pages publishes the precompiled `declare/dist/` from `.github/workflows/pages.yml`. The local server uses the Declare checkout's engine when there is one (see **Which engine**, above), compiling `app.declare` in the browser. With no checkout, or with `--compiled`, it uses the compiled viewer when current and falls back to the published engine otherwise. Run `node declare/build.mjs` after changes to rebuild for distribution. See [Faster first launch](../README.md#faster-first-launch) for setup. On Pages and on any server that doesn't answer `GET api/ping`, the viewer offers only reading controls. It reads each map from its home repo through raw.githubusercontent.com when the page opens.
 
     https://judell.github.io/cognitive-tours/?repo=<owner>/<name>&map=<folder>[&branch=<b>]#<diagram id>[/<tour id>/<stop>]
 
@@ -102,7 +104,7 @@ with a value quoted (as JSON) only when it holds a space, a quote or `=`, and a 
 
 | Category and op | Emitter | Fields | Used for |
 | --- | --- | --- | --- |
-| `[server] op=start` | `server.mjs`, the `listen` callback | `port`, `map` (folder name), `dir`, `pid`, `node` | Which server wrote what follows, and on which folder. Two starts with no lines between them: it was restarted. |
+| `[server] op=start` | `server.mjs`, the `listen` callback | `port`, `map` (folder name), `dir`, `pid`, `node`, `engine` (the Declare checkout's path, or `compiled`, or `published`), `built` (when the checkout's bundles were built) | Which server wrote what follows, on which folder, and with which engine. Two starts with no lines between them: it was restarted. |
 | `[server] op=folder-made`, `op=dmap-made` | `server.mjs`, start-up | `dir`; `file` | The `--map` folder wasn't there (a typo in a path makes an empty map), or had no `d-map.json` and got an empty Overview. |
 | `[server] op=gitignore` | `server.mjs` `log()` (via `ignoreOwnFiles`) | `added` (the lines appended) | The folder's `.gitignore` was made or lacked the journal's or the log's line. |
 | `[server] op=log-rotated` | `server.mjs` `log()` | `bytes` (the old log's size), `kept` | The first line of a log that turned over: earlier lines are in `.server.log.1`. |
