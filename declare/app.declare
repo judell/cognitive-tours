@@ -1,6 +1,7 @@
 // ---- Toolkit (pasted) ------------------------------------------------------
-// flow.declare and steps.declare are copied unchanged from declarelang,
-// apps/explainers/toolkit/, at commit 07c7f72f. They are pasted here because
+// flow.declare and steps.declare are copied from judell/declarelang,
+// apps/explainers/toolkit/, at commit 76537292 (studio-fixes), with one line of
+// ours: FlowEdge draws no pulse under reduced motion. They are pasted here because
 // `include` resolves against the engine's site when the engine is loaded from
 // another origin (tested Dec 12), so a relative include would not find them.
 // Delete the copy once includes resolve beside the program.
@@ -265,13 +266,21 @@ class FlowEdge [
 
     // The curve's four points, in canvas coordinates. The control points leave
     // each port perpendicular to its side, a distance that grows with the
-    // span so a long edge bows gently and a short one still curves.
+    // span so a long edge bows gently and a short one still curves. With the
+    // other end ahead, it is never more than half the room there is, so an edge
+    // to a node far to the side and a little below doesn't swing out past both
+    // and across its neighbors; with the other end level or behind, the curve
+    // goes out by `reach` and loops round.
 
     a: Pt = { from?.port(fromPort) ?? ({ x: 0, y: 0 }) },
     b: Pt = { to?.port(toPort) ?? ({ x: 0, y: 0 }) },
     reach: number = { Math.max(40, Math.hypot(b.x - a.x, b.y - a.y) * 0.35) },
-    c1: Pt = { classroot.lead(a, from?.portDir(fromPort) ?? ({ x: 1, y: 0 }), reach) },
-    c2: Pt = { classroot.lead(b, to?.portDir(toPort) ?? ({ x: -1, y: 0 }), reach) },
+    c1: Pt = { classroot.out(a, b, from?.portDir(fromPort) ?? ({ x: 1, y: 0 })) },
+    c2: Pt = { classroot.out(b, a, to?.portDir(toPort) ?? ({ x: -1, y: 0 })) },
+    out(p: Pt, other: Pt, dir: Pt) -> Pt {
+        const ahead = (other.x - p.x) * dir.x + (other.y - p.y) * dir.y
+        return lead(p, dir, ahead > 0 ? Math.min(reach, Math.max(16, ahead / 2)) : reach)
+        },
     lead(p: Pt, dir: Pt, k: number) -> Pt { return ({ x: p.x + dir.x * k, y: p.y + dir.y * k }) },
 
     // The box: the hull of the four points, plus the margin. Set with `{ }`,
@@ -1243,16 +1252,6 @@ class MapLink extends FlowEdge [
     fromPort = { sourceChoice || :sourceHandle },
     toPort = { targetChoice || :targetHandle },
     pressLabel() { app.selectLink(this) },
-    // The curve leaves a box by no more than half the room there is ahead of it, so a link to a
-    // box far to the side and a little below doesn't swing out past both and across its
-    // neighbours (Jon, Dec 18: "lines should not cross"). With the other end level or behind,
-    // it goes out by the toolkit's `reach`, and loops round.
-    c1 = { classroot.out(a, b, from?.portDir(fromPort) ?? ({ x: 1, y: 0 })) },
-    c2 = { classroot.out(b, a, to?.portDir(toPort) ?? ({ x: -1, y: 0 })) },
-    out(p: Pt, other: Pt, dir: Pt) -> Pt {
-        const ahead = (other.x - p.x) * dir.x + (other.y - p.y) * dir.y
-        return lead(p, dir, ahead > 0 ? Math.min(reach, Math.max(16, ahead / 2)) : reach)
-        },
     // Measure against short chords of the drawn cubic, including gaps in dashed lines.
     distanceTo(px: number, py: number) -> number {
         const steps = Math.max(12, Math.ceil(Math.sqrt(reach * app.canvas.zoom) * 2))

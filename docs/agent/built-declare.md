@@ -145,3 +145,7 @@ Jon, on the `~/declarelang` workspace map, where the link from issue #3 to PR #4
 `MapLink` now sets its own control points: out by the smaller of that and half the gap ahead, never under 16. With the other end level or behind, as before, since the curve has to loop round. `FlowEdge` is left as it was copied from Declare's toolkit, which has the same flaw.
 
 Measured on positions read from the running viewer (the workspace, Studio, fixture and architecture maps at three window sizes: 30 views, 192 links): 5 crossings and 1 link over a box before, none after. The workspace map gained boxes while this was being built; on that version, 8 before and 3 after, the same pair at each size: Cognitive Tours stands inside a ring of linked boxes and its new link goes to a box outside it. It is not a router: where the boxes' places make links cross, they cross. `tests/link-curves.mjs` fails on the old curve.
+
+## The curve rule comes from the toolkit (Dec 18, `issue-7-toolkit-catch-up`)
+
+Declare's toolkit took the rule of `link-curves-fit-the-gap` into `FlowEdge` (issue 7; `76537292` on `studio-fixes`), so the newer `flow.declare` is pasted over the old copy and `MapLink` has no `c1`, `c2` or `out` of its own. One line of the copy stays ours: no pulse under reduced motion. `steps.declare` hadn't changed. Every link in the fixture and architecture maps keeps the same curve, compared point by point at three window sizes.
