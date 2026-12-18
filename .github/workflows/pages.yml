@@ -34,7 +34,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           repository: davidtemkin/declarelang
-          ref: 53efe7398e1794be06e03a860a49bac05d1da982 # v0.7.2
+          ref: eb4437cfab3364afd2b60406af93dcc247d4ec9b # main on Dec 17 2026 (v0.8.0 + 19)
           path: declarelang
           persist-credentials: false
       - run: npm ci --prefix declarelang --ignore-scripts --no-audit --no-fund
