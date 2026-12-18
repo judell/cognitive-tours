@@ -543,7 +543,7 @@ schema Waypoint [ id: string, label: string, type: string, position: Pt, descrip
     diagramId?: string, opensDiagramId?: string, key?: string ]
 schema Link [ id: string, source: string, target: string, label?: string,
     sourceHandle: string, targetHandle: string, startMarker?: string, endMarker?: string, lineStyle?: string ]
-schema Diagram [ id: string, name: string ]
+schema Diagram [ id: string, name: string, opensMap?: boolean ]
 schema Appearance [ waypointId: string, diagramId?: string, position: Pt ]
 schema TourStop [ waypointId: string ]
 schema Tour [ id: string, name: string, description?: string, diagramId?: string, stops[]: TourStop ]
@@ -1699,8 +1699,14 @@ App [ appName = "Cognitive Tours · Overview", theme = SanFrancisco,
     // link handed to someone opens that tour at that stop (Jon, Dec 13: "we should absolutely be
     // able to refer anyone into any step of a tour").
 
-    location = "d-map",
-    diagramId: string = { app.location.split("/")[0] || "d-map" },
+    // An address that names no diagram shows the one the map opens on (rootId), once the map
+    // is in: until then nothing is shown, so the old overview doesn't flash by on its way.
+    location = "",
+    asked: string = { app.location.split("/")[0] },
+    diagramId: string = { app.asked || (app.ready ? app.rootId : "") },
+    // The diagram the map opens on, the root of the tree and the trail: the one whose record is
+    // marked `opensMap` (server.mjs, THE OPENING DIAGRAM), or d-map when none is.
+    rootId: string = { app.files.find((f) => f.diagram.opensMap == true)?.diagram.id ?? "d-map" },
     // A URL that arrives (the first load, a pasted link, Back, Forward) is applied once the map is
     // in: a tour and stop it names are started there; Back from a tour's first stop to the bare
     // diagram ends the tour. A tour or stop that isn't there leaves the bare diagram.
@@ -1969,7 +1975,11 @@ App [ appName = "Cognitive Tours · Overview", theme = SanFrancisco,
     // The root, d-map, is always wanted second: without a list, a link into a diagram deep in the
     // tree still loads the whole tree from the top, so its trail and the tours kept above it are
     // there (a tour stop's URL names a tour that may live in any diagram).
-    wanted: string = { [app.diagramId, "d-map", ...app.listed, ...app.files.flatMap((f) => f.waypoints.map((w) => w.opensDiagramId ?? ""))]
+    // An address that names no diagram waits for the list, so a map whose d-map is gone isn't
+    // asked for it; and with a list, only a diagram on it is asked for (but the one in the address).
+    wanted: string = { app.asked == "" && !app.listingDone ? ""
+        : [app.asked, ...["d-map", ...app.listed, ...app.files.flatMap((f) => f.waypoints.map((w) => w.opensDiagramId ?? ""))]
+            .filter((id) => app.listed.length == 0 || app.listed.includes(id))]
         .find((id) => id != "" && app.fileOf(id) == null) ?? "" },
     ready: boolean = { app.wanted == "" && app.listingDone },
     // Where the map's files are. `?repo=<owner>/<name>&map=<folder>&branch=` reads a map from
@@ -2377,13 +2387,14 @@ App [ appName = "Cognitive Tours · Overview", theme = SanFrancisco,
     parentOf(id: string) -> string { return app.files.find((f) => f.waypoints.some((w) => w.opensDiagramId == id))?.diagram.id ?? "" },
     trailTo(id: string) -> Diagram[] {
         const rows: Diagram[] = []
-        for (let at = id; at != "" && rows.length < 12; at = app.parentOf(at)) {
+        const top = app.rootId
+        for (let at = id; at != "" && rows.length < 12; at = at == top ? "" : app.parentOf(at)) {
             const f = app.fileOf(at)
             if (f == null || rows.some((r) => r.id == at)) break
             rows.unshift(f.diagram)
             }
-        const root = app.fileOf("d-map")
-        if (root != null && rows.length > 0 && rows[0].id != "d-map") rows.unshift(root.diagram)
+        const root = app.fileOf(top)
+        if (root != null && rows.length > 0 && rows[0].id != top) rows.unshift(root.diagram)
         return rows
         },
 
@@ -2395,15 +2406,16 @@ App [ appName = "Cognitive Tours · Overview", theme = SanFrancisco,
     treeOf(ds: Diagram[]) -> DiagramRow[] {
         const ids = ds.map((d) => d.id)
         const up = new Map<string, string>()
+        const top = app.rootId
         for (const d of ds) {
-            const p = d.id == "d-map" ? "" : app.parentOf(d.id)
-            up.set(d.id, d.id == "d-map" ? "" : p != "" && p != d.id && ids.includes(p) ? p : "d-map")
+            const p = d.id == top ? "" : app.parentOf(d.id)
+            up.set(d.id, d.id == top ? "" : p != "" && p != d.id && ids.includes(p) ? p : top)
             }
         for (const d of ds) {
             const chain: string[] = []
             let at = d.id
-            while (at != "" && at != "d-map" && !chain.includes(at)) { chain.push(at); at = up.get(at) ?? "" }
-            if (at != "" && at != "d-map") for (const id of chain.slice(chain.indexOf(at))) up.set(id, "d-map")
+            while (at != "" && at != top && !chain.includes(at)) { chain.push(at); at = up.get(at) ?? "" }
+            if (at != "" && at != top) for (const id of chain.slice(chain.indexOf(at))) up.set(id, top)
             }
         // with no Overview loaded, its children are the top level
         const under = (d: Diagram) => { const p = up.get(d.id) ?? ""; return ids.includes(p) ? p : "" }
@@ -2760,14 +2772,17 @@ App [ appName = "Cognitive Tours · Overview", theme = SanFrancisco,
     // Every diagram, indented by its depth in the tree, the one shown checked. A pick goes
     // there through the URL, so Back comes back.
 
-    // Where the map can be saved, New diagram\u2026 and Delete diagram (off Overview) sit at its foot.
+    // Where the map can be saved, New diagram\u2026, Open the map here and Delete diagram sit at its
+    // foot (the last two not on the diagram the map opens on).
     diagramsMenu: Menu [
         items = { [...app.tree.map((r) => ({ id: r.id, label: "\u2003".repeat(r.depth) + r.name, group: "diagram",
             checked: r.id == app.diagramId })),
             ...(app.editable ? [({ divider: true }), ({ id: "new-diagram", label: "New diagram\u2026" }),
-                ({ id: "delete-diagram", label: "Delete diagram", enabled: app.diagramId != "d-map" })] : [])] },
+                ({ id: "open-here", label: "Open the map here", enabled: app.diagramId != app.rootId }),
+                ({ id: "delete-diagram", label: "Delete diagram", enabled: app.diagramId != app.rootId })] : [])] },
         picked(id: string) {
             if (id == "new-diagram") app.makingDiagram = true
+            else if (id == "open-here") app.setOpening(app.diagramId)
             else if (id == "delete-diagram") app.deleteDiagram(app.diagramId)
             else app.location = id
             }
@@ -2808,11 +2823,20 @@ App [ appName = "Cognitive Tours · Overview", theme = SanFrancisco,
         atlas.set(["files", i, "diagram", "name"], name)
         save.send("rename-diagram", ({ diagramId: id, name: name }))
         },
+    // The diagram the map opens on, from now on: its record marked, every other's not (d-map by
+    // no mark at all). It becomes the root of the tree and the trail at once; doors are left.
+    setOpening(id: string) {
+        if (id == rootId || fileOf(id) == null) return
+        atlas.set(["files"], files.map((f) => (f.diagram.opensMap == true || f.diagram.id == id
+            ? ({ ...f, diagram: ({ ...f.diagram, opensMap: f.diagram.id == id && id != "d-map" }) }) : f)))
+        save.send("set-opening", ({ diagramId: id }))
+        toast.say("The map now opens on “" + diagramName(id) + "”")
+        },
     deleteDiagram(id: string) {
-        if (id == "d-map") return
+        if (id == rootId) return
         const target = files.find((f) => f.diagram.id == id)
         if (target == null) return
-        const up = parentOf(id) != "" ? parentOf(id) : "d-map"
+        const up = parentOf(id) != "" ? parentOf(id) : rootId
         const owned = target.waypoints.map((w) => w.id)
         const hasOwned = (wid: string) => owned.some((x) => x == wid)
         const doors: RemovedDoor[] = []

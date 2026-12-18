@@ -241,6 +241,7 @@ The viewer's features, one line each. The detail is in `declare/README.md` (what
 - **Cards: quieter, smaller, with a − / + for the text** (Dec 14, `card-typography-and-text-size`): title 16, description 14, muted lines 12; five sizes stepped from the card's header, kept in local storage for every card
 - **Persona, and a lucide icon for every type** (Dec 17, `persona-type-and-icons`): before the type's name on boxes and cards; the path data is in the `kinds` dataset in `app.declare`
 - **Delete diagram** (Dec 17, `delete-diagram`): **Diagrams → Delete diagram** (and Text view), deleting non-empty non-Overview diagrams with full **Undo** (`delete-diagram` + `restore` in `server.mjs`)
+- **Open the map here** (Dec 18, `opening-diagram`): **Diagrams → Open the map here** (and Text view) makes the diagram shown the one the map opens on, the root of the tree and trail; marked `"opensMap":true` on its record (`set-opening` in `server.mjs`), `d-map` when nothing is marked; the old overview becomes deletable
 - **Not ported from the React app** (bring back on demand): batch selection, Reverse and Unpin on a link, setting "Opens" on an existing waypoint from elsewhere, make-room, Arrange around frame
 
 ---

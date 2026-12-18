@@ -20,7 +20,8 @@
 //   POST /declare/api/add-diagram      { diagram: { id, name }, door: { id, label, type, position: { x, y }, diagramId } }
 //                                      (the new diagram's file and the door to it on door.diagramId, or neither)
 //   POST /declare/api/rename-diagram   { diagramId, name }
-//   POST /declare/api/delete-diagram   { diagramId }   → { ok, removed }   (non-root; clears doors to it)
+//   POST /declare/api/delete-diagram   { diagramId }   → { ok, removed }   (not the opening diagram; clears doors to it)
+//   POST /declare/api/set-opening      { diagramId }   (the diagram the map opens on: THE OPENING DIAGRAM, below)
 //   POST /declare/api/add-tour         { id, name, diagramId }   (no stops, no description yet)
 //   POST /declare/api/set-tour         { tourId, name?, description?, stops?: [{ waypointId }, …] }
 //   POST /declare/api/delete-tour      { tourId }       → { ok, removed }   (removed.tours: [the tour])
@@ -40,9 +41,15 @@
 // THE MAP FOLDER may be anywhere (`--map /path/to/maps/architecture`); `map` is its
 // folder name. It is served at /maps/<map>/, so the viewer, which reads ../maps/<map>/
 // beside declare/ (its ?map=, default architecture), reads the folder the server writes. A
-// folder that isn't there is made, and a map with no d-map.json gets an empty Overview,
-// so every map has a root diagram. The page's
+// folder that isn't there is made, and a map with no opening diagram (no d-map.json and no
+// diagram marked `opensMap`) gets an empty Overview, so every map has a root diagram. The page's
 // address, with ?map= when the folder isn't architecture, is printed at start.
+//
+// THE OPENING DIAGRAM is the one a map opens on, the root of the viewer's tree and trail: the
+// diagram whose record says `"opensMap":true` (at the record's end), or d-map when none does.
+// set-opening marks one diagram and unmarks every other; d-map is never marked (no mark means
+// d-map), so setting it back leaves the files as they were. Doors are left alone: a door to the
+// opening diagram still goes there. delete-diagram refuses the opening diagram, whichever it is.
 //
 // CHANGES: `changed` is when the map folder last changed, as a number that only grows
 // (the latest mtime, in ms, of its *.json files, its journal, and the folder when a *.json
@@ -105,7 +112,7 @@
 //             tour, the diagram it belongs to)
 //   what      the kind of edit: "moved", "retitled", "described", "retyped",
 //             "added", "deleted", "linked", "unlinked", "restored",
-//             "made a diagram", "renamed a diagram", "made a tour",
+//             "made a diagram", "renamed a diagram", "set the opening diagram", "made a tour",
 //             "changed a tour", "deleted a tour", "changed a link",
 //             "showed elsewhere" or "unshowed" (an appearance added, removed;
 //             `diagram` is the diagram it is shown on), "set a door" (what a
@@ -117,7 +124,7 @@
 //   tour      for an edit to a tour, its name (the new one, after a rename)
 //   ids       [record id, diagramId], so a reader can find the records (for
 //             "made a diagram", [new diagram id, the door's diagram id]; for
-//             "renamed a diagram", [diagram id, diagram id])
+//             "renamed a diagram" and "set the opening diagram", [diagram id, diagram id])
 // An edit of the same kind to the same record within 60 s of the journal's
 // last line replaces that line instead of adding one, so a run of moves or
 // retitles is one line.
@@ -344,10 +351,11 @@ function viewerLine(body) {
   return { line: [category, body.op, fields] };
 }
 
-// A map folder that isn't there is made, and one with no d-map gets an empty Overview.
+// A map folder that isn't there is made, and one with no opening diagram (no d-map, and no
+// diagram marked opensMap) gets an empty Overview.
 const folderMade = !fs.existsSync(mapDir);
 fs.mkdirSync(mapDir, { recursive: true });
-const dmapMade = !fs.existsSync(path.join(mapDir, `${MAP}.json`));
+const dmapMade = !fs.existsSync(path.join(mapDir, `${MAP}.json`)) && !readFiles().some(f => f.file.diagram?.opensMap === true);
 if (dmapMade) {
   writeAtomic(`${MAP}.json`, render({ diagram: { id: MAP, name: 'Overview', createdAt: new Date().toISOString() },
     waypoints: [], appearances: [], edges: [], tours: [] }));
@@ -364,8 +372,10 @@ const homeOf = (files, waypointId) => files.find(f => f.file.waypoints.some(w =>
 const waypointOf = (files, id) => homeOf(files, id)?.file.waypoints.find(w => w.id === id) ?? null;
 const titleOf = (files, id) => waypointOf(files, id)?.label ?? id;
 const linkName = (files, e) => `${titleOf(files, e.source)} → ${titleOf(files, e.target)}`;
-// fileFor: a diagram that isn't there falls back on d-map.
-const fileFor = (files, diagramId) => diagramFile(files, diagramId ?? MAP) ?? diagramFile(files, MAP);
+// The opening diagram's id: the one marked opensMap, or d-map.
+const openingOf = files => files.find(f => !f.deleted && f.file.diagram?.opensMap === true)?.file.diagram.id ?? MAP;
+// fileFor: a diagram that isn't there falls back on d-map, or the opening diagram when d-map is gone.
+const fileFor = (files, diagramId) => diagramFile(files, diagramId ?? MAP) ?? diagramFile(files, MAP) ?? diagramFile(files, openingOf(files));
 
 const isString = v => typeof v === 'string';
 const need = (cond, msg) => { if (!cond) throw new HttpError(400, msg); };
@@ -491,11 +501,21 @@ function renameDiagram(files, { diagramId, name }) {
   return { journal: { diagram: to, what: 'renamed a diagram', ids: [diagramId, diagramId] } };
 }
 
-// Delete a non-root diagram (empty or not), clearing any doors that opened it and removing
+// The diagram the map opens on: marked on its record, every other unmarked; d-map by no mark.
+function setOpening(files, { diagramId }) {
+  need(isString(diagramId) && diagramId !== '', 'diagramId must be a string');
+  const f = diagramFile(files, diagramId);
+  if (!f) throw new HttpError(404, `no diagram "${diagramId}"`);
+  for (const g of files) if (g.file.diagram) delete g.file.diagram.opensMap;
+  if (diagramId !== MAP) f.file.diagram.opensMap = true;
+  return { journal: { diagram: f.file.diagram.name, what: 'set the opening diagram', ids: [diagramId, diagramId] } };
+}
+
+// Delete a diagram that isn't the opening one (empty or not), clearing any doors that opened it and removing
 // cross-diagram appearances, links and tour stops that reference waypoints whose home was here.
 function deleteDiagram(files, { diagramId }) {
   need(isString(diagramId) && diagramId !== '', 'diagramId must be a string');
-  need(diagramId !== MAP, 'cannot delete the overview diagram');
+  need(diagramId !== openingOf(files), 'cannot delete the diagram the map opens on');
   const target = diagramFile(files, diagramId);
   if (!target) throw new HttpError(404, `no diagram "${diagramId}"`);
   const owned = new Set(target.file.waypoints.map(w => w.id));
@@ -681,6 +701,7 @@ function restore(files, { removed }) {
   for (const d of diagrams) {
     need(isString(d?.diagram?.id) && /^d-[A-Za-z0-9-]+$/.test(d.diagram.id), 'a diagram needs a valid id');
     if (!diagramFile(files, d.diagram.id)) {
+      if (d.diagram.opensMap !== true || files.some(f => f.file.diagram?.opensMap === true)) delete d.diagram.opensMap;
       files.push({
         name: `${d.diagram.id}.json`,
         text: '',
@@ -756,6 +777,7 @@ const ROUTES = {
   'add-link': addLink, 'delete-link': deleteLink, 'set-link': setLink,
   'add-appearance': addAppearance, 'remove-appearance': removeAppearance,
   'add-diagram': addDiagram, 'rename-diagram': renameDiagram, 'delete-diagram': deleteDiagram,
+  'set-opening': setOpening,
   'add-tour': addTour, 'set-tour': setTour, 'delete-tour': deleteTour,
 };
 
@@ -833,6 +855,9 @@ function describeDiagram(before, after, files, recent) {
       rows.push({ line, rank: recent.get(id) ?? -1 });
     }
   }
+  // The opening diagram, set or unset here: a line of its own (the mark is on the diagram's record).
+  const opens = d => d?.diagram?.opensMap === true;
+  if (opens(before) !== opens(after)) rows.push({ line: opens(after) ? 'the map now opens here' : 'the map no longer opens here', rank: Infinity });
   const title = !before ? `Added diagram “${name}”`
     : before.diagram.name !== name ? `Renamed “${before.diagram.name}” to “${name}”`
     : rows.length ? name : `Updated file for “${name}”`;

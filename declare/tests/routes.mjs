@@ -368,6 +368,28 @@ try {
   check(() => assert.equal(r.ok, true), "restore diagram ok");
   check(() => assert.deepEqual(texts(), beforeDeleteDiagram), "diagram deleted then restored: byte for byte");
   check(() => assert.equal(journal().at(-1).what, "restored"), "restored diagram journal line");
+
+  // ── the opening diagram: a mark on one diagram's record, d-map by no mark. Refusals change
+  // nothing; the diagram the map opens on can't be deleted, whichever it is; set back, no trace.
+  for (const [body, status] of [[{}, 400], [{ diagramId: "" }, 400], [{ diagramId: "d-nope" }, 404]]) {
+    r = await post("set-opening", body);
+    check(() => assert.equal(r.status, status, `set-opening ${JSON.stringify(body)}`), "set-opening refused");
+  }
+  check(() => assert.deepEqual(texts(), beforeDeleteDiagram), "set-opening refusals: as it was");
+  const marked = () => Object.values(parsed()).filter((f) => f.diagram.opensMap === true).map((f) => f.diagram.id);
+  r = await post("set-opening", { diagramId: did });
+  check(() => assert.equal(r.ok, true), "set-opening ok");
+  check(() => assert.deepEqual(marked(), [did]), "the diagram is marked");
+  check(() => assert.ok(readFileSync(join(dir, `${did}.json`), "utf-8").split("\n")[1].endsWith(',"opensMap":true},')), "the mark at the record's end");
+  check(() => assert.deepEqual([journal().at(-1).what, journal().at(-1).ids], ["set the opening diagram", [did, did]]), "set-opening journal line");
+  r = await post("delete-diagram", { diagramId: did });
+  check(() => assert.equal(r.status, 400), "the opening diagram can't be deleted");
+  r = await post("set-opening", { diagramId: podcast.diagram.id });
+  check(() => assert.deepEqual(marked(), [podcast.diagram.id]), "one mark at a time");
+  r = await post("set-opening", { diagramId: "d-map" });
+  check(() => assert.deepEqual(marked(), []), "d-map opens by no mark");
+  check(() => assert.deepEqual(texts(), beforeDeleteDiagram), "opening set and set back: byte for byte");
+  wellFormed();
   // Now delete the test diagram and its door waypoint so the map returns to original.
   await post("delete-diagram", { diagramId: did });
   await post("delete-waypoint", { waypointId: door });
@@ -627,7 +649,8 @@ try {
   j = journal();
   check(() => assert.deepEqual(j.map((l) => l.what),
     ["retitled", "described", "retyped", "set a door", "set a door", "showed elsewhere", "added", "deleted", "linked", "unlinked", "deleted", "restored", "unlinked", "restored",
-      "made a diagram", "renamed a diagram", "added", "showed elsewhere", "linked", "deleted a diagram", "restored", "deleted a diagram", "deleted",
+      "made a diagram", "renamed a diagram", "added", "showed elsewhere", "linked", "deleted a diagram", "restored",
+      "set the opening diagram", "set the opening diagram", "set the opening diagram", "deleted a diagram", "deleted",
       "made a tour", "changed a tour", "deleted a tour", "restored", "deleted a tour", "deleted a tour", "restored",
       "changed a link", "changed a link",
       "showed elsewhere", "unshowed", "restored", "unshowed", "unshowed", "restored"]), "the journal");
