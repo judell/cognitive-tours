@@ -562,7 +562,9 @@ schema DiagramRow [ id: string, name: string, depth: number ]
 schema RemovedDoor [ waypointId: string, opensDiagramId: string ]
 schema RemovedStop [ tourId: string, index: number, stop: TourStop ]
 schema Removed [ waypoints[]: Waypoint, appearances[]: Appearance, edges[]: Link, stops[]: RemovedStop, tours[]?: Tour, diagrams[]?: DiagramFile, doors[]?: RemovedDoor ]
-schema Undo [ id: string, removed: Removed ]
+schema Undo [ id: string, removed: Removed, label?: string, at?: number, where?: string ]
+// A row of the Undo stack's list: a step briefly named, and what its tooltip says.
+schema UndoStep [ label: string, tip: string ]
 
 // A write waiting its turn: the route under api/ and the body it sends.
 
@@ -1016,7 +1018,7 @@ class TourForm [ width = 300,
 // that starts on it moves nothing. With a `menu`, a press opens it, below.
 
 class Glyph extends Control [ width = { size + 8 }, height = { size + 8 }, cornerRadius = 6,
-    shape: "down-right" | "up-left" | "left" | "right" | "boxes" | "route" | "plus" | "minus" | "fit" | "commit" = "right",
+    shape: "down-right" | "up-left" | "left" | "right" | "boxes" | "route" | "plus" | "minus" | "fit" | "commit" | "undo" = "right",
     press() { if (this.menu != null) this.openMenu() },
     size: number = 16,
     weight: number = 2.25,
@@ -1047,6 +1049,8 @@ class Glyph extends Control [ width = { size + 8 }, height = { size + 8 }, corne
             }
         else if (shape == "plus") { d.moveTo(5, 12); d.lineTo(19, 12); d.moveTo(12, 5); d.lineTo(12, 19) }
         else if (shape == "minus") { d.moveTo(5, 12); d.lineTo(19, 12) }
+        // lucide Undo2: a hook back to the left
+        else if (shape == "undo") { d.moveTo(9, 14); d.lineTo(4, 9); d.lineTo(9, 4); d.moveTo(4, 9); d.lineTo(14.5, 9); d.arc(14.5, 14.5, 5.5, -Math.PI / 2, Math.PI / 2); d.lineTo(11, 20) }
         else if (shape == "fit") {
             d.moveTo(8, 3); d.lineTo(3, 3); d.lineTo(3, 8); d.moveTo(16, 3); d.lineTo(21, 3); d.lineTo(21, 8)
             d.moveTo(3, 16); d.lineTo(3, 21); d.lineTo(8, 21); d.moveTo(16, 21); d.lineTo(21, 21); d.lineTo(21, 16)
@@ -1107,6 +1111,22 @@ class Quiet extends Control [ height = 28, cornerRadius = 6, padding = [0, 8, 0,
 
 // The − and + on a card's header: a Quiet made small and subtle, 12 px in muted ink.
 class TextStep extends Quiet [ height = 22, padding = [0, 5, 0, 5], labelSize = 12, weight = "normal", ink = { provided("theme").textMuted } ]
+
+// A step in the Undo stack's list (app.undoMenu), newest first. A pick undoes back to it: this
+// step and every newer one above it, which are marked as the pointer comes down the list. The
+// tooltip says when, where and what comes back.
+class UndoRow extends Quiet [ weight = "normal", width = 300,
+    label = { :label ?? "" },
+    marked: boolean = { app.undoHover >= classroot.rowIndex },
+    fill = { classroot.marked ? provided("theme").controlHovered : null },
+    tooltipLabel = { app.tourTip(:tip ?? "") },
+    trackChanges = ["hovered"],
+    onChange() {
+        if (hovered) app.undoHover = classroot.rowIndex
+        else if (app.undoHover == classroot.rowIndex) app.undoHover = -1
+        },
+    onClick() { app.pickUndo(classroot.rowIndex + 1) }
+    ]
 
 class WaypointBox extends FlowNode [ width = { app.waypointWidth(:label, :type, !!:opensDiagramId) }, snap = 0,
     // A door keeps room in its bottom-right corner for its arrow.
@@ -1406,7 +1426,7 @@ App [ appName = "Cognitive Tours · Overview", theme = SanFrancisco,
     keyBindings = { [...(cardShown || selected ? [({ key: "Escape", command: "escape" })] : []),
         ...(touring ? [({ key: "ArrowRight", command: "keyNextStop" }), ({ key: "ArrowLeft", command: "keyPrevStop" })] : []),
         ...(selected && editable ? [({ key: "Delete", command: "deleteSelected" }), ({ key: "Backspace", command: "deleteSelected" })] : []),
-        ...(editable ? [({ key: "Ctrl+Z", command: "undo", label: "Undo delete", enabled: undoStack.length > 0 })] : [])] },
+        ...(editable ? [({ key: "Ctrl+Z", command: "undo", label: "Undo", enabled: undoStack.length > 0 })] : [])] },
     card: Card [ visible = { app.cardShown != null && app.selected == null }, padding = 12,
         accessibilityRole = region, accessibilityLabel = { app.cardShown?.label ?? "Waypoint" },
         x = { app.panelX }, y = { app.panelY },
@@ -2281,22 +2301,73 @@ App [ appName = "Cognitive Tours · Overview", theme = SanFrancisco,
 
     undoStack: Undo[] = { JSON.parse(keptUndo(app.base)) as Undo[] },
     keepUndo() { storeUndo(app.base, JSON.stringify(undoStack)) },
+    // Each step is named (the toast's words), with when and on which diagram, for the stack's list.
     remember(id: string, removed: Removed, message: string) {
-        undoStack = [...undoStack, ({ id: id, removed: removed })].slice(-20)
+        undoStack = [...undoStack, ({ id: id, removed: removed, label: message, at: Date.now(), where: diagramName(diagramId) })].slice(-20)
         keepUndo()
         toast.say(message, ({ id: "undo", label: "Undo" }))
         },
-    undo() {
-        const u = undoStack.length > 0 ? undoStack[undoStack.length - 1] : null
-        if (u == null) return
-        undoStack = undoStack.slice(0, -1)
+    undo() { undoTo(1) },
+    // Undo the newest `count` steps, newest first: the atlas takes them all at once, the server
+    // one restore each, in that order.
+    undoTo(count: number) {
+        const steps = undoStack.slice(Math.max(0, undoStack.length - count)).reverse()
+        if (steps.length == 0) return
+        undoStack = undoStack.slice(0, undoStack.length - steps.length)
         keepUndo()
-        const back = (u.removed.diagrams ?? []).map((d) => d.diagram.id)
-        if (back.length > 0) gone = gone.filter((id) => !back.includes(id))
-        atlas.set(["files"], restored(files, u.removed).map((f) => renamedTypes(f)))
-        save.send("restore", ({ removed: u.removed }))
+        let next = files
+        for (const u of steps) {
+            const back = (u.removed.diagrams ?? []).map((d) => d.diagram.id)
+            if (back.length > 0) gone = gone.filter((id) => !back.includes(id))
+            next = restored(next, u.removed)
+            }
+        atlas.set(["files"], next.map((f) => renamedTypes(f)))
+        for (const u of steps) save.send("restore", ({ removed: u.removed }))
         toast.close()
         },
+    // The stack, from the toolbar's Undo (Jon, Dec 18: "make undo an icon, on click it opens a
+    // stack of undoable steps briefly named, hovering each says more, can select anywhere in the
+    // stack to undo to that point"): newest first; `undoHover` is the row under the pointer, so
+    // the rows a pick would take are marked. The pick acts once the list has closed, since it
+    // changes the list's own rows.
+    undoOpen: boolean = false,
+    undoHover: number = -1,
+    undoRows: Dataset [ schema = [ rows[]: UndoStep ], contents = { { rows: app.undoSteps(app.undoStack) } } ],
+    undoSteps(stack: Undo[]) -> UndoStep[] {
+        return [...stack].reverse().map((u) => ({ label: u.label ?? "Deleted item", tip: app.undoTip(u) }))
+        },
+    // What a step's tooltip says: when, on which diagram, and what comes back.
+    undoTip(u: Undo) -> string {
+        const r = u.removed
+        const n = (k: number, one: string, many: string) => (k == 1 ? "1 " + one : k + " " + many)
+        const parts: string[] = []
+        for (const d of r.diagrams ?? []) parts.push("the diagram, with " + n(d.waypoints.length, "waypoint", "waypoints"))
+        if (r.waypoints.length > 0) parts.push(r.waypoints.length == 1 ? "the waypoint" : r.waypoints.length + " waypoints")
+        for (const t of r.tours ?? []) parts.push("the tour, with " + n(t.stops.length, "stop", "stops"))
+        if ((r.doors ?? []).length > 0) parts.push(n((r.doors ?? []).length, "door to it", "doors to it"))
+        if (r.edges.length == 1 && r.waypoints.length == 0 && (r.diagrams ?? []).length == 0) parts.push("the link " + titleOfId(r.edges[0].source) + " → " + titleOfId(r.edges[0].target))
+        else if (r.edges.length > 0) parts.push(n(r.edges.length, "link", "links"))
+        if (r.stops.length > 0) parts.push(n(r.stops.length, "tour stop", "tour stops"))
+        if (r.appearances.length > 0) parts.push(n(r.appearances.length, "place it is shown", "places it is shown"))
+        const what = parts.length == 0 ? "" : "Brings back " + (parts.length == 1 ? parts[0] : parts.slice(0, -1).join(", ") + " and " + parts[parts.length - 1]) + "."
+        const when = u.at == null ? "" : new Date(u.at).toLocaleTimeString([], ({ hour: "numeric", minute: "2-digit" }))
+        const head = [when, (u.where ?? "") == "" || (r.diagrams ?? []).length > 0 ? "" : "on " + u.where].filter((x) => x != "").join(", ")
+        return [head == "" ? "" : head + ".", what].filter((x) => x != "").join(" ")
+        },
+    pickUndo(count: number) {
+        undoOpen = false
+        undoHover = -1
+        afterSettle(() => app.undoTo(count))
+        },
+    undoMenu: Popover [ anchorTo = { app.tools.undo }, placement = "below", shown = { app.undoOpen },
+        commit(open: boolean) { app.undoOpen = open; if (!open) app.undoHover = -1 },
+        accessibilityLabel = "Undo", takesFocus = true,
+        list: View [ datapath = { app.undoRows.value }, layout: SimpleLayout [ axis = y, spacing = 2 ],
+            Text [ fontSize = 12, textColor = { provided("theme").textMuted },
+                text = { app.undoHover > 0 ? "Undo these " + (app.undoHover + 1) + " steps" : "Undo back to a step" } ],
+            UndoRow [ datapath = :rows[] ]
+            ]
+        ],
     // The files with what a delete removed put back where each record sorts, each stop at
     // its old index: the server's restore, on the atlas.
     restored(from: DiagramFile[], r: Removed) -> DiagramFile[] {
@@ -2357,7 +2428,7 @@ App [ appName = "Cognitive Tours · Overview", theme = SanFrancisco,
             : j.route == "delete-tour" ? body.tourId : j.route == "delete-diagram" ? body.diagramId
             : j.route == "remove-appearance" ? (body.waypointId ?? "") + "@" + (body.diagramId ?? "") : null
         if (removed == null || id == null) return
-        undoStack = undoStack.map((u) => (u.id == id ? ({ id: u.id, removed: removed }) : u))
+        undoStack = undoStack.map((u) => (u.id == id ? ({ ...u, removed: removed }) : u))
         keepUndo()
         },
     toast: Toast [ duration = 10000,
@@ -2641,11 +2712,11 @@ App [ appName = "Cognitive Tours · Overview", theme = SanFrancisco,
         crumbs: View [ datapath = { app.trail.value }, layout: SimpleLayout [ axis = x, spacing = 6, align = center ],
             Crumb [ datapath = :rows[] ]
             ],
-        Text [ fontSize = 13, wrap = false, visible = { app.save.loading || app.save.loaded },
-            accessibilityRole = status, accessibilityLive = polite,
-            textColor = { app.save.failed ? 0xb42318 : 0x067647 },
-            text = { app.save.loading ? "Saving…" : app.save.failed ? "Not saved (" + app.save.failure + ")" : "Saved" } ],
-        Quiet [ visible = { app.editable && app.undoStack.length > 0 }, label = "Undo delete", onClick() { app.undo() } ],
+        // Only a write that failed is said here (Jon, Dec 18: "lose the saved notice"); Undo is in the toolbar.
+        Text [ fontSize = 13, wrap = false, visible = { app.save.failed && !app.save.loading },
+            accessibilityRole = status, accessibilityLive = assertive,
+            textColor = 0xb42318,
+            text = { "Not saved (" + app.save.failure + ")" } ],
         Quiet [ visible = { app.tourEditable && !app.touring }, label = "Done with tour", onClick() { app.tourId = "" } ],
         line: Text [ flexes = true, fontSize = 13, wrap = true, textColor = { provided("theme").text }, text = { app.hint() } ]
         ],
@@ -2687,6 +2758,10 @@ App [ appName = "Cognitive Tours · Overview", theme = SanFrancisco,
         fit: Glyph [ shape = "fit", size = 20, weight = 2, ink = { provided("theme").text },
             accessibilityLabel = "Fit diagram", tooltipLabel = "Fit diagram",
             press() { app.canvas.fitToContent(32); app.viewMoved(); app.placeCard() } ],
+        undo: Glyph [ visible = { app.editable }, shape = "undo", size = 20, weight = 2, ink = { provided("theme").text },
+            disabled = { app.undoStack.length == 0 }, lit = { app.undoOpen },
+            accessibilityLabel = "Undo", tooltipLabel = { disabled ? "Nothing to undo" : "Undo: the steps you can take back" },
+            press() { app.undoOpen = true } ],
         commit: Glyph [ visible = { app.editable }, shape = "commit", size = 20, weight = 2,
             disabled = { app.mapDirty == false }, lit = { app.mapDirty == true },
             fill = { lit ? provided("theme").accent : null }, ink = { lit ? Color.from("#ffffff") : provided("theme").text },

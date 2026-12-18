@@ -242,6 +242,7 @@ The viewer's features, one line each. The detail is in `declare/README.md` (what
 - **Persona, and a lucide icon for every type** (Dec 17, `persona-type-and-icons`): before the type's name on boxes and cards; the path data is in the `kinds` dataset in `app.declare`
 - **Delete diagram** (Dec 17, `delete-diagram`): **Diagrams → Delete diagram** (and Text view), deleting non-empty non-Overview diagrams with full **Undo** (`delete-diagram` + `restore` in `server.mjs`)
 - **Open the map here** (Dec 18, `opening-diagram`): **Diagrams → Open the map here** (and Text view) makes the diagram shown the one the map opens on, the root of the tree and trail; marked `"opensMap":true` on its record (`set-opening` in `server.mjs`), `d-map` when nothing is marked; the old overview becomes deletable
+- **Undo is a toolbar icon that opens the stack; no Saved notice** (Dec 18, `undo-stack-menu`): steps briefly named, a tooltip saying what comes back, a pick undoes back to that point; deletes only, the last 20; the top bar says only “Not saved (…)”
 - **Not ported from the React app** (bring back on demand): batch selection, Reverse and Unpin on a link, setting "Opens" on an existing waypoint from elsewhere, make-room, Arrange around frame
 
 ---

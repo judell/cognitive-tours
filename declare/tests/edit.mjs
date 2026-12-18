@@ -276,7 +276,7 @@ export default async ({ drive, expect, page }) => {
   expect(await drive.read("app.save.failed")).toBe(false);
 
   // ── 7. Undo outlives a reload (Bram reloads the pane after a save): delete, reload, and
-  //       the top bar's Undo delete still restores it.
+  //       Undo still restores it (the toolbar's stack isn't opened here: app.undo is ⌘Z's command).
   await drive.click(await onCanvas(PODCAST));
   await drive.settleMotion();
   await drive.click('app.card.header."Delete"');
@@ -286,7 +286,7 @@ export default async ({ drive, expect, page }) => {
   await drive.settleData();
   await drive.settleMotion();
   expect(await drive.read("app.undoStack.length")).toBe(1);
-  await drive.click('app.top."Undo delete"');
+  await drive.call("app", "undo");
   await drive.settleData();
   const again = (await writes()).filter((r) => route(r) == "restore").at(-1);
   expect(again.body.removed.waypoints.map((w) => w.id)).toEqual([PODCAST]);

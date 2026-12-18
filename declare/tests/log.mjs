@@ -98,7 +98,7 @@ export default async ({ drive, expect, page }) => {
   expect(await drive.read("app.save.failed")).toBe(true);
   expect(await drive.read("app.save.failure")).toBe("the disk is full");
 
-  // A write that works afterwards sends nothing, and the bar says Saved.
+  // A write that works afterwards sends nothing, and the bar says nothing (only a failed write is said there).
   const n = logs.length;
   await drive.call("app", "setType", "w-1796923299565-zggpbh", "Risk");
   await quiet();
