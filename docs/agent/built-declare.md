@@ -123,3 +123,7 @@ Jon: "our work is pushing declare hard, this experimental repo should use our be
 - **Viewing** is the other half, `pages-engine-from-fork`: the Pages workflow builds with `judell/declarelang` at a pinned commit (`7a74f77f`, upstream main plus the fixes for fork issues 2, 3 and 4).
 
 Checked: `routes.mjs` (17 new checks, a scratch folder standing in for the checkout), all 17 viewer checks on `~/declarelang` at `7a74f77f`, and a headless load of the fixture map that fetched every engine file from `/declare-engine/` and nothing from the network.
+
+## Issue, Branch, Worktree and Pull Request types (Dec 18, `git-work-types`)
+
+Jon: "need new types: pull request, worktree, issue, branch". Nothing in the 16 types named a piece of work in git or on the forge. The four sit after Test and before Risk, in the order work usually moves, in both lists (`WAYPOINT_TYPES` in `server.mjs`, `kinds` in `app.declare`), with lucide's CircleDot, GitBranch, FolderGit2 and GitPullRequest. No map file changes. A waypoint of these types holds no link to the real issue or pull request and shows no live state; a description can carry the URL. Suggested links are in `CLAUDE.md`'s ontology.

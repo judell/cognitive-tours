@@ -159,7 +159,7 @@ try {
   check(() => assert.equal(journal().at(-1).what, "described"), "described line");
 
   // ── retyped, and back: the record's one line changes, then none.
-  const newType = "Persona"; // the newest type, so the server is known to take it
+  const newType = "Persona";
   r = await post("set-type", { waypointId: w0.id, type: newType });
   check(() => assert.equal(r.ok, true), "set-type ok");
   check(() => assert.deepEqual(changed(original), ["d-map.json"]), "set-type touches its home file only");
@@ -171,6 +171,10 @@ try {
   check(() => assert.deepEqual(Object.keys(j.at(-1)), ["at", "diagram", "what", "waypoint", "type", "ids"]), "retyped fields in order");
   check(() => assert.deepEqual([j.at(-1).what, j.at(-1).waypoint, j.at(-1).type, j.at(-1).ids],
     ["retyped", w0.label, newType, [w0.id, "d-map"]]), "retyped line");
+  for (const type of ["Issue", "Branch", "Worktree", "Pull Request"]) { // the newest types: the server takes each
+    r = await post("set-type", { waypointId: w0.id, type });
+    check(() => assert.equal(r.ok, true), `set-type takes ${type}`);
+  }
   await post("set-type", { waypointId: w0.id, type: w0.type });
   check(() => assert.deepEqual(texts(), original), "retyped back: as it was");
   check(() => assert.equal(journal().at(-1).type, w0.type), "two retypes within a minute are one line, the last type");
