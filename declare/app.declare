@@ -1191,6 +1191,9 @@ class WaypointBox extends FlowNode [ width = { app.waypointWidth(:label, :type, 
         y = { classroot.height / 2 - 23 + dy },
         fill = #3156aa, stroke = Stroke(2, white),
         accessibilityRole = image, accessibilityLabel = "Drag to another waypoint to link them",
+        // Hovering it says what it is for (Jon, Dec 18, after not finding how to link: "we need
+        // to hover the grip and explain it").
+        tooltipLabel = "Drag to another waypoint to link them", cursor = "grab",
         onDrag(e: PointerEvent) { dx = e.deltaX; dy = e.deltaY },
         onDragEnd(e: DragEndEvent) {
             if (!e.canceled) {
