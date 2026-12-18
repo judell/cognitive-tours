@@ -98,3 +98,15 @@ Started as "be on Declare main": upstream took the local fixes (PR #44, 6f91ddd4
 What landed is `declare/tests/run-verify.sh`. The `verify` scripts had been run directly on `declare/app.declare` all day and failed at once, read as "verify doesn't work here"; the README's last paragraph already said to run them through a link inside the Declare tree. The runner does that. With it: 12 of 17 pass on upstream main; `diagrams` and `log` had their expectations brought up to today's changes (the Open the map here item, the boot line's empty diagram); `doors`, `menus`, `tour-edit` and `fit` had drifted from the viewer before today (three checked on the older checkout too); `diagrams` then stops where the engine throws retiring the breadcrumb's rename field, the same "reading 'slots'" error as on Delete diagram.
 
 During these runs WindowServer was killed (11:04, at its Mach port limit after 17 days up). Measured afterwards: one run adds about 180 ports while its kept browser lives and gives them back when it exits. Stop the kept browser after a batch.
+
+## The viewer's checks pass again; the breadcrumb reworked (Dec 18, `viewer-checks-drift`)
+
+Five of 17 `verify` scripts failed, and nobody had seen it because they weren't being run. Each traced to where script and viewer parted:
+
+- **`fit`: the script.** The card header's `crowded` line went on purpose with the quieter cards (4f75c43, Dec 14); the script still read it.
+- **`tour-edit`: the script.** Opening a waypoint off the tour pauses the tour, with **Back to tour**, since 838ca6f (Dec 13); the script expected it ended.
+- **`doors`, `menus`: the viewer, around an engine defect.** A crumb that became a link after it was built (the root, on going through a door) got an `<a>` with no accessible name; one built as a link has it. So a reader walking down from the overview heard an unnamed link. `Crumb` now has two views, a linked name and a plain one, so a link is a link from the start.
+- **`diagrams`: the viewer, around an engine error.** The rename field lived in the last crumb's row and the engine threw as it was retired with the row ("reading 'slots'", the uncaught error first seen on Delete diagram). There is now one field after the rows, `app.top.crumbs.name`; `renameOf` remembers the diagram an edit began on.
+- **`readonly`** (run by hand) waited too little: since the Open the map here item an address that names no diagram makes two requests in turn.
+
+All 17 pass on Declare main (eb4437cf), with `readonly`, the Pages check (`accessibility.mjs`) and `routes.mjs`. Both engine defects are filed on the fork with small reproductions: judell/declarelang issues 2 (the link's name) and 3 (the retired field).

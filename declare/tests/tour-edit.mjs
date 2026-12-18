@@ -179,11 +179,17 @@ export default async ({ drive, expect, page }) => {
   await menu();
   await page.getByRole("menuitemradio", { name: /A quick look/ }).click();
   await drive.settleMotion();
+  // The tour is paused, not ended (838ca6f, Dec 13): the card is that waypoint's, to add it, and
+  // Back to tour returns to the stop. Escape then ends the tour, and with it the pick.
   await open(PROVIDER);
-  expect(await drive.read("app.touring")).toBe(false);
+  expect(await drive.read("app.touring")).toBe(true);
+  expect(await drive.read("app.previewing")).toBe(true);
   expect(await drive.read("app.pickedTour.id")).toBe(tid);
   await expect.visible(`${part}.stops.addStop`);
-  await drive.click('app.top."Done with tour"');
+  await drive.click('app.card.header."Back to tour"');
+  await drive.settleMotion();
+  expect(await drive.read("app.previewing")).toBe(false);
+  await drive.key("Escape");
   await drive.settleMotion();
   expect(await drive.read("app.pickedTour")).toBe(null);
   expect(await drive.read("app.card.tourPart")).toBe(null);

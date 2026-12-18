@@ -40,10 +40,7 @@ export default async ({ drive, expect, page }) => {
     return f ? JSON.parse(JSON.stringify(f)) : null;
   }, id);
   const crumbs = async () => (await drive.read("app.trail.value.rows")).map((r) => r.name);
-  const crumbField = async () => {
-    const n = (await drive.read("app.trail.value.rows")).length;
-    return `app.top.crumbs.${n - 1}.name`;
-  };
+  const crumbField = async () => "app.top.crumbs.name";   // one field, after the trail's rows
   expect(await drive.read("app.editable")).toBe(true);
   expect(await drive.read("app.diagramId")).toBe("d-map");
 

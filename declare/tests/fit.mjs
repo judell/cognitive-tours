@@ -34,7 +34,7 @@ export default async ({ drive, expect, page }) => {
     };
     walk(h, 0);
     return { room: c.width - 2 * pad, left: h.x, right: h.x + h.width, cardRight: c.x + c.width,
-      appWidth: window.__declare.find("app").width, crowded: h.crowded ?? false, kids };
+      appWidth: window.__declare.find("app").width, kids };
   }, card);
   const fits = (h, where) => {
     expect(h.left, where + ": header starts inside the card").toBeGreaterThanOrEqual(0);
@@ -62,15 +62,14 @@ export default async ({ drive, expect, page }) => {
     const h = await header("card");
     expect(h.kids.map((k) => k[0])).toContain("Close");
     fits(h, `waypoint card at ${width}`);
-    // The type's name is whole; on the narrowest card it has a line of its own.
+    // The type's name is whole. (The header's own line for it on the narrowest card, `crowded`,
+    // went with the quieter cards of Dec 14, 4f75c43.)
     await expect.text("app.card.header.typePick", "Code Component");
-    if (width != 1000) expect(h.crowded).toBe(width == 720);
   }
   // A short type at the same narrow width stays on one line with Delete and Close.
   await drive.call("app", "setType", PODCAST, "Decision");
   await drive.settleData();
   await drive.settleMotion();
-  expect(await drive.read("app.card.header.crowded")).toBe(false);
   fits(await header("card"), "waypoint card at 1000, a short type");
 
   // The link card's header: "Link", Delete and Close.

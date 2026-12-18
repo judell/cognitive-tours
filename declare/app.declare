@@ -942,26 +942,18 @@ class Reloader extends Node [
         ]
     ]
 
-// A crumb in the trail: a diagram's name, a link to it but for the last. Where the map can be
-// saved, the last is a field that renames the diagram shown: Return or leaving it saves, Escape
-// takes the edit back, and an empty name isn't saved. It is as wide as what it shows.
+// A crumb in the trail: a diagram's name, a link to it but for the last, which is plain words
+// where the map can't be saved and left to the trail's rename field (app.top.crumbs.name) where
+// it can. The linked name and the plain one are two views, so a link is a link from the moment
+// it is built: one that became a link later (the root, on going through a door) got no
+// accessible name from the engine, and a reader heard an unnamed link (Dec 18).
 
 class Crumb [ layout: SimpleLayout [ axis = x, spacing = 6, align = center ],
     diagram: string = { :id ?? "" },
-    named: string = { :name ?? "" },
     here: boolean = { classroot.diagram == app.diagramId },
-    renamable: boolean = { classroot.here && app.editable },
     Text [ visible = { classroot.rowIndex > 0 }, text = "›" ],
-    Text [ visible = { !classroot.renamable }, text = :name, fontWeight = { classroot.here ? "bold" : "normal" },
-        link = { classroot.here ? "" : "#" + :id } ],
-    // `visible`, not `exists`: the published engine (declare-boot.js) throws when a field built
-    // by `exists` inside a replicated row is discarded as the trail changes (tested Dec 13).
-    name: TextInput [ visible = { classroot.renamable }, fontSize = 16, fontWeight = bold, padding = [2, 6, 2, 6],
-        width = { Math.min(360, Math.max(60, Math.ceil(measureText(this.shown, providedTextStyle({ fontWeight: "bold" })).width) + 16)) },
-        accessibilityLabel = "Diagram name", commitOn = "end",
-        value = { classroot.named },
-        commit(v: string) { app.renameDiagram(classroot.diagram, v.trim()) }
-        ]
+    Text [ visible = { !classroot.here }, text = :name, link = { "#" + :id } ],
+    Text [ visible = { classroot.here && !app.editable }, text = :name, fontWeight = bold ]
     ]
 
 // The New diagram form, in a popover by the Diagrams button: a name and the door's type, then
@@ -2709,9 +2701,23 @@ App [ appName = "Cognitive Tours · Overview", theme = SanFrancisco,
         up: Glyph [ visible = { app.upId != "" }, shape = "up-left", ink = { provided("theme").text },
             accessibilityLabel = { "Back up to " + app.diagramName(app.upId) },
             press() { if (app.upId != "") app.location = app.upId } ],
+        // The trail, and where the map can be saved a field after it that renames the diagram shown:
+        // Return or leaving it saves, Escape takes the edit back, an empty name isn't saved, and it
+        // is as wide as what it shows. One field, outside the rows: a field in the last row was
+        // retired with its row and the engine threw ("reading 'slots'", Dec 18). `renameOf` is the
+        // diagram an edit began on, so leaving for another diagram mid-edit renames the right one.
         crumbs: View [ datapath = { app.trail.value }, layout: SimpleLayout [ axis = x, spacing = 6, align = center ],
-            Crumb [ datapath = :rows[] ]
+            Crumb [ datapath = :rows[] ],
+            name: TextInput [ visible = { app.editable && app.fileOf(app.diagramId) != null }, fontSize = 16, fontWeight = bold, padding = [2, 6, 2, 6],
+                width = { Math.min(360, Math.max(60, Math.ceil(measureText(this.shown, providedTextStyle({ fontWeight: "bold" })).width) + 16)) },
+                accessibilityLabel = "Diagram name", commitOn = "end",
+                value = { app.diagramName(app.diagramId) },
+                trackChanges = ["editing"],
+                onChange() { if (this.editing) app.top.renameOf = app.diagramId },
+                commit(v: string) { app.renameDiagram(app.top.renameOf != "" ? app.top.renameOf : app.diagramId, v.trim()); app.top.renameOf = "" }
+                ]
             ],
+        renameOf: string = "",
         // Only a write that failed is said here (Jon, Dec 18: "lose the saved notice"); Undo is in the toolbar.
         Text [ fontSize = 13, wrap = false, visible = { app.save.failed && !app.save.loading },
             accessibilityRole = status, accessibilityLive = assertive,
