@@ -2159,7 +2159,7 @@ App [ appName = "Cognitive Tours · Overview", theme = SanFrancisco,
     // with its fill, as hex: this dataset is where the colours are defined. A type not listed is slate.
     // And its icon, from lucide 0.460.0 (ISC License, (c) Lucide Contributors; portions (c) Cole
     // Bemis, MIT): User, Flag, Package, HandHelping, Puzzle, Scale, Code, Workflow, Brain, Database,
-    // FlaskConical, CircleDot, GitBranch, FolderGit2, GitPullRequest, TriangleAlert, Bot, CircleHelp,
+    // FlaskConical, Ticket, GitBranch, FolderGit2, GitPullRequest, TriangleAlert, Bot, CircleHelp,
     // Archive, Boxes. Each is the `d` of the icon's paths, as lucide writes them, joined with |; its circles, rects and lines are written as paths.
 
     kinds: Dataset [ schema = [ rows[]: WaypointKind ] ] { { "rows": [
@@ -2186,7 +2186,7 @@ App [ appName = "Cognitive Tours · Overview", theme = SanFrancisco,
         { "name": "Test", "fill": "#fce7f3",
             "icon": "M10 2v7.527a2 2 0 0 1-.211.896L4.72 20.55a1 1 0 0 0 .9 1.45h12.76a1 1 0 0 0 .9-1.45l-5.069-10.127A2 2 0 0 1 14 9.527V2|M8.5 2h7|M7 16h10" },
         { "name": "Issue", "fill": "#fecdd3",
-            "icon": "M2 12a10 10 0 1 0 20 0a10 10 0 1 0 -20 0|M11 12a1 1 0 1 0 2 0a1 1 0 1 0 -2 0" },
+            "icon": "M2 9a3 3 0 0 1 0 6v2a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-2a3 3 0 0 1 0-6V7a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2Z|M13 5v2|M13 17v2|M13 11v2" },
         { "name": "Branch", "fill": "#bae6fd",
             "icon": "M6 3L6 15|M15 6a3 3 0 1 0 6 0a3 3 0 1 0 -6 0|M3 18a3 3 0 1 0 6 0a3 3 0 1 0 -6 0|M18 9a9 9 0 0 1-9 9" },
         { "name": "Worktree", "fill": "#d6d3d1",
