@@ -137,3 +137,11 @@ It also mended something nobody had reported. With the field outside the rows, a
 ## Repo, a type (Dec 18)
 
 Jon: "also add a new type: repo." A git repository, between Test and Issue, so it heads the git types. Orange (`#fed7aa`), lucide's BookMarked: GitHub's mark for a repo is a book, and lucide's FolderGit is too close to Worktree's FolderGit2 at 12 px. 21 types now.
+
+## A link's curve fits the gap (Dec 18, `link-curves-fit-the-gap`)
+
+Jon, on the `~/declarelang` workspace map, where the link from issue #3 to PR #46 swung across the one from #4: "lines should not cross". The toolkit's `FlowEdge` sends a curve out of each box by 35% of the link's length (at least 40), however little room there is that way. #3 stood about 600 to the side of the pull request and 93 above it, so the curve dived some 215 below one and came in from 215 above the other.
+
+`MapLink` now sets its own control points: out by the smaller of that and half the gap ahead, never under 16. With the other end level or behind, as before, since the curve has to loop round. `FlowEdge` is left as it was copied from Declare's toolkit, which has the same flaw.
+
+Measured on positions read from the running viewer (the workspace, Studio, fixture and architecture maps at three window sizes: 30 views, 192 links): 5 crossings and 1 link over a box before, none after. The workspace map gained boxes while this was being built; on that version, 8 before and 3 after, the same pair at each size: Cognitive Tours stands inside a ring of linked boxes and its new link goes to a box outside it. It is not a router: where the boxes' places make links cross, they cross. `tests/link-curves.mjs` fails on the old curve.

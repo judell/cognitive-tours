@@ -258,6 +258,7 @@ The viewer's features, one line each. The detail is in `declare/README.md` (what
 - **Undo is a toolbar icon that opens the stack; no Saved notice** (Dec 18, `undo-stack-menu`): steps briefly named, a tooltip saying what comes back, a pick undoes back to that point; deletes only, the last 20; the top bar says only “Not saved (…)”
 - **The engine is our fork's, for editing and viewing** (Dec 18, `engine-from-local-checkout`, `pages-engine-from-fork`): `server.mjs` serves the local Declare checkout under `/declare-engine/` and points the page at it; Pages builds with `judell/declarelang` at a pinned commit
 - **Repo, Issue, Branch, Worktree and Pull Request types** (Dec 18, `git-work-types`): each with a colour and a lucide icon, after Test in the type menus
+- **A link's curve fits the room between its boxes** (Dec 18, `link-curves-fit-the-gap`): at most half the gap ahead, so a curve doesn't swing across its neighbours; `tests/link-curves.mjs`
 - **Not ported from the React app** (bring back on demand): batch selection, Reverse and Unpin on a link, setting "Opens" on an existing waypoint from elsewhere, make-room, Arrange around frame
 
 ---

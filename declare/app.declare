@@ -1243,6 +1243,16 @@ class MapLink extends FlowEdge [
     fromPort = { sourceChoice || :sourceHandle },
     toPort = { targetChoice || :targetHandle },
     pressLabel() { app.selectLink(this) },
+    // The curve leaves a box by no more than half the room there is ahead of it, so a link to a
+    // box far to the side and a little below doesn't swing out past both and across its
+    // neighbours (Jon, Dec 18: "lines should not cross"). With the other end level or behind,
+    // it goes out by the toolkit's `reach`, and loops round.
+    c1 = { classroot.out(a, b, from?.portDir(fromPort) ?? ({ x: 1, y: 0 })) },
+    c2 = { classroot.out(b, a, to?.portDir(toPort) ?? ({ x: -1, y: 0 })) },
+    out(p: Pt, other: Pt, dir: Pt) -> Pt {
+        const ahead = (other.x - p.x) * dir.x + (other.y - p.y) * dir.y
+        return lead(p, dir, ahead > 0 ? Math.min(reach, Math.max(16, ahead / 2)) : reach)
+        },
     // Measure against short chords of the drawn cubic, including gaps in dashed lines.
     distanceTo(px: number, py: number) -> number {
         const steps = Math.max(12, Math.ceil(Math.sqrt(reach * app.canvas.zoom) * 2))
