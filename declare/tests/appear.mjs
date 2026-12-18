@@ -107,7 +107,7 @@ export default async ({ drive, expect, page }) => {
   expect(await onScreen(PROVIDER)).toBe(false);
   expect(await drive.read("app.cardId")).toBe("");
   expect((await drive.read("app.undoStack")).map((u) => u.id)).toEqual([PROVIDER + "@d-podcast"]);
-  await drive.click('app.toast."Undo"');
+  await drive.call("app", "undo");
   await drive.settleData();
   await drive.settleMotion();
   expect(route(await lastWrite())).toBe("restore");

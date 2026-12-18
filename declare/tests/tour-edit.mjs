@@ -154,7 +154,7 @@ export default async ({ drive, expect, page }) => {
   expect(await drive.read("app.pickedTour")).toBe(null);
   expect(await drive.read("app.card.tourPart")).toBe(null);
   expect((await drive.read("app.undoStack")).map((u) => u.id)).toEqual([tid]);
-  await drive.click('app.toast."Undo"');
+  await drive.call("app", "undo");
   await drive.settleData();
   await drive.settleMotion();
   const undone = await lastWrite();

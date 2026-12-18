@@ -2290,17 +2290,16 @@ App [ appName = "Cognitive Tours · Overview", theme = SanFrancisco,
         },
     deleteSelected() { const s = selected; if (s) deleteLink(s.edgeId) },
 
-    // Undo: the last twenty deletes in this tab, last first; ⌘Z, the toast's Undo, or the top
-    // bar's Undo delete. The list is kept in the tab's session storage, so a reload (yours, or
+    // Undo: the last twenty deletes in this tab, last first; ⌘Z or the toolbar's Undo. No toast
+    // says a delete happened (Jon, Dec 18: "get rid of the undo toast"). The list is kept in the tab's session storage, so a reload (yours, or
     // Bram's after a save) doesn't lose it; it starts from there and is written back on change.
 
     undoStack: Undo[] = { JSON.parse(keptUndo(app.base)) as Undo[] },
     keepUndo() { storeUndo(app.base, JSON.stringify(undoStack)) },
-    // Each step is named (the toast's words), with when and on which diagram, for the stack's list.
+    // Each step is named, with when and on which diagram, for the stack's list.
     remember(id: string, removed: Removed, message: string) {
         undoStack = [...undoStack, ({ id: id, removed: removed, label: message, at: Date.now(), where: diagramName(diagramId) })].slice(-20)
         keepUndo()
-        toast.say(message, ({ id: "undo", label: "Undo" }))
         },
     undo() { undoTo(1) },
     // Undo the newest `count` steps, newest first: the atlas takes them all at once, the server
@@ -2318,7 +2317,6 @@ App [ appName = "Cognitive Tours · Overview", theme = SanFrancisco,
             }
         atlas.set(["files"], next.map((f) => renamedTypes(f)))
         for (const u of steps) save.send("restore", ({ removed: u.removed }))
-        toast.close()
         },
     // The stack, from the toolbar's Undo (Jon, Dec 18: "make undo an icon, on click it opens a
     // stack of undoable steps briefly named, hovering each says more, can select anywhere in the
@@ -2426,9 +2424,7 @@ App [ appName = "Cognitive Tours · Overview", theme = SanFrancisco,
         undoStack = undoStack.map((u) => (u.id == id ? ({ ...u, removed: removed }) : u))
         keepUndo()
         },
-    toast: Toast [ duration = 10000,
-        picked(id: string) { if (id == "undo") app.undo() }
-        ],
+    toast: Toast [ duration = 10000 ],
 
     // The diagram on screen: its own waypoints, and those it shows from other files at its own positions.
 

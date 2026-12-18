@@ -189,7 +189,7 @@ export default async ({ drive, expect, page }) => {
   expect((await writes()).length).toBe(7);
 
   // ── 6. A waypoint with links and tour stops deleted from its card: everything that names it
-  //       goes; the toast's Undo puts every record back where it was.
+  //       goes; Undo puts every record back where it was.
   const whole = await atlas();
   const stopsBefore = await drive.read("app.tour.steps.length");
   await drive.click(await onCanvas(PODCAST));
@@ -203,7 +203,7 @@ export default async ({ drive, expect, page }) => {
   expect(await drive.read("app.cardId")).toBe("");
   expect(await drive.read("app.tour.steps.length")).toBeLessThan(stopsBefore);
   expect(await drive.read("app.undoStack.length")).toBe(1);
-  await drive.click('app.toast."Undo"');
+  await drive.call("app", "undo");
   await drive.settleData();
   await drive.settleMotion();
   const undone = await lastWrite();

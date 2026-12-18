@@ -225,7 +225,7 @@ export default async ({ drive, expect, page }) => {
   expect(route(await lastWrite())).toBe("delete-link");
   expect(await edge(made)).toBe(null);
   await expect.hidden("app.linkCard");
-  await drive.click('app.toast."Undo"');
+  await drive.call("app", "undo");
   await drive.settleData();
   expect(route(await lastWrite())).toBe("restore");
   expect(await edge(made)).toEqual(kept);
