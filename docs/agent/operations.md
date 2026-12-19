@@ -17,7 +17,7 @@ A map is JSON in git at `maps/<name>/` in the repo it maps: one file per diagram
 
 - **This repo's Bram is the editor.** Point `.bram.json`'s `server.command` at the map, for example `node server.mjs --map ../bram-studio/maps/studio`, and its `server.path` at `/declare/?map=studio` (the folder's name). `--map` is read relative to this repo, so repos side by side need no personal path. Then open the URL it prints. Every edit is written to the home repo's working tree at once, and journalled.
 - **The home repo's Bram is the domain expert.** It reads the same files. It can stay minimized: this session reads its history through its Bram (`curl -4 -sS "http://127.0.0.1:$(cat ../bram-studio/.bram/.bram-port)/__search?q=..."`). That is read-only.
-- **To commit:** this session turns the journal and diff into batches (the `commit-map` skill) and hands them to the home repo's session, which commits through its own Worklist. Approve them in that pane. Nothing commits by itself.
+- **To commit:** the toolbar's **Commit**, then **Commit** in the dialog (Dec 18). It makes one commit of the map in its home repo, on the branch checked out there, and nothing else; read the branch in the dialog first. Push from the home repo. For several commits by meaning, use the `commit-map` skill. Nothing commits by itself.
 - **To pick up:** pull in the home repo. The viewer notices the change and re-reads the map.
 - **A merge conflict** is resolved by hand, record by record: each line is one waypoint, link, appearance or tour.
 - **A new map** is a new folder: `--map` on a folder that doesn't exist starts an empty map (just the root diagram, `d-map`).

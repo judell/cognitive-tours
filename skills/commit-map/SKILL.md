@@ -5,6 +5,10 @@ description: Turn the uncommitted edits to a Cognitive Tours map (maps/<name>/*.
 
 # commit-map
 
+The viewer's **Commit** already makes one commit of everything in a map. This
+skill is for splitting the edits into several. If the user just wants the map
+committed, point them to that button.
+
 A map is a folder of JSON files, one per diagram, one record per line. The app
 edits them in the working tree. A local server appends each edit to
 `<map folder>/.journal.jsonl` (git-ignored). Your job is to group those edits

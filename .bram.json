@@ -5,8 +5,5 @@
     "port": 8300,
     "path": "/declare/?map=architecture",
     "data": ["maps/"]
-  },
-  "prompts": {
-    "commit-map": { "file": "docs/prompts/commit-map.md", "context": true }
   }
 }

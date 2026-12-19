@@ -6,6 +6,8 @@ A Claude Code skill that turns the uncommitted edits to a Cognitive Tours map
 commits (or, in a repo with Bram, proposes Worklist items) only after you agree.
 It never pushes.
 
+For one commit of the whole map, use the viewer's **Commit** instead.
+
 ## Install
 
 Link the folder into your personal skills, which makes it available in every repo:

@@ -910,6 +910,64 @@ try {
     check(() => assert.ok(!noJournal.journaled && noJournal.summary.includes("Walkthrough")), "Git comparison works without a journal");
     writeFileSync(jf, "{");
     await checkAsync(async () => assert.match((await review()).warning, /journal/), "review flags an unreadable journal");
+
+    // ── Commit: this map's files and nothing else, exactly as reviewed. On the state left above: a
+    //    diagram changed, one new, one deleted, and the folder's .gitignore not yet in git.
+    const hooks = join(spare, ".git", "test-hooks");
+    mkdirSync(hooks);
+    for (const [k, v] of [["user.name", "Test"], ["user.email", "test@example.org"], ["commit.gpgSign", "false"], ["core.hooksPath", hooks]]) git("config", k, v);
+    writeFileSync(join(spare, "code.txt"), "staged by someone else\n");
+    writeFileSync(join(spare, "loose.txt"), "not staged\n");
+    git("add", "--", join(spare, "code.txt"));
+    const branch = String(git("symbolic-ref", "--short", "HEAD")).trim();
+    const head = () => String(git("rev-parse", "HEAD")).trim();
+    const status = () => String(git("status", "--porcelain", "--untracked-files=all"));
+    const commit = async (digest) => { const r = await post("commit", { digest }); return { status: r.status, ...(await r.json()) }; };
+    let ready = await review();
+    check(() => assert.ok(ready.branch === branch && /^[0-9a-f]{64}$/.test(ready.digest) && spare.endsWith(ready.repo)), "review says where a commit goes, with a digest");
+    const headWas = head(), statusWas = status();
+    for (const [digest, want, stale] of [[undefined, 400, undefined], ["nope", 409, true]]) {
+      const r = await commit(digest);
+      check(() => assert.deepEqual([r.ok, r.status, r.stale], [false, want, stale]), `commit refused: digest ${digest}`);
+    }
+    writeFileSync(join(fresh, "d-new.json"), render({ ...root, diagram: { ...root.diagram, id: "d-new", name: "Newer" } }));
+    let refused = await commit(ready.digest);
+    check(() => assert.ok(refused.status === 409 && refused.stale), "a map changed since the review isn't committed");
+    ready = await review();
+    writeFileSync(join(hooks, "pre-commit"), "#!/bin/sh\necho no tabs allowed >&2\nexit 1\n", { mode: 0o755 });
+    refused = await commit(ready.digest);
+    check(() => assert.ok(refused.status === 409 && !refused.stale && refused.error.includes("no tabs allowed"), JSON.stringify(refused)), "a hook's refusal comes back in its own words");
+    check(() => assert.deepEqual([head(), status()], [headWas, statusWas]), "refusals commit nothing and leave the index as it was");
+    check(() => assert.equal(readFileSync(jf, "utf8"), "{"), "and the journal");
+    rmSync(join(hooks, "pre-commit"));
+    const made = await commit(ready.digest);
+    check(() => assert.ok(made.ok && made.branch === branch && head().startsWith(made.sha) && head() !== headWas, JSON.stringify(made)), "committed");
+    check(() => assert.ok(Number.isFinite(made.before) && made.changed >= made.before), "commit answers before and changed");
+    check(() => assert.deepEqual(String(git("show", "--no-renames", "--name-status", "--format=", "HEAD")).trim().split("\n").sort(),
+      ["A\tnested/newmap/.gitignore", "A\tnested/newmap/d-new.json", "D\tnested/newmap/d-old.json", "M\tnested/newmap/d-map.json"]), "changed, new and deleted diagrams in one commit, and nothing else");
+    check(() => assert.match(status(), /^A  code\.txt$/m), "another staged file is still staged");
+    check(() => assert.match(status(), /^\?\? loose\.txt$/m), "an untracked file is still untracked");
+    const message = () => String(git("log", "-1", "--format=%B"));
+    check(() => assert.match(message(), /^Map: 3 diagrams \(\d+ changes\)\n\n/, message()), "the subject counts the diagrams and changes");
+    check(() => assert.ok(message().includes("Added diagram “Newer”") && message().includes("Removed diagram “Old”")), "the body is the review's list");
+    check(() => assert.equal(readFileSync(jf, "utf8"), ""), "the journal is emptied after a commit");
+    check(() => assert.ok(readFileSync(join(fresh, ".server.log"), "utf-8").split("\n").some((l) => l.includes("[write] op=commit") && l.includes("sha=" + made.sha))), "and logged");
+    await checkAsync(async () => assert.equal((await (await at2("/declare/api/ping")).json()).dirty, false), "the ping says clean");
+    refused = await commit(ready.digest);
+    check(() => assert.ok(refused.status === 409 && /no map changes/.test(refused.error)), "nothing to commit is refused");
+    // One diagram is named, and a title can't close an issue.
+    await post("retitle", { waypointId: first, label: "fixes #4" });
+    ready = await review();
+    await commit(ready.digest);
+    check(() => assert.match(message(), /^Map: Overview \(1 change\)\n\n[^]*“fixes issue #4”/, message()), "one diagram named; a closing keyword defused");
+    // No branch checked out: listed, with a warning and no digest, and not committed.
+    git("checkout", "-q", "--detach");
+    await post("retitle", { waypointId: first, label: "On no branch" });
+    const adrift = await review();
+    check(() => assert.ok(!adrift.clean && !adrift.digest && /No branch/.test(adrift.warning)), "review warns when no branch is checked out");
+    const at = head();
+    refused = await commit("x");
+    check(() => assert.ok(refused.status === 409 && /No branch/.test(refused.error) && head() === at), "and commit refuses");
   } finally {
     second.kill();
   }

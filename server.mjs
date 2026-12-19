@@ -31,7 +31,10 @@
 //   POST /declare/api/log              { category, op, fields } → { ok: true }   (THE LOG, below)
 //   GET  /declare/api/ping             → { ok: true, map, changed }   (the viewer offers editing only where
 //                                        this answers, and only for the map named `map`)
-//   GET  /declare/api/commit-review    → { ok: true, summary, clean, journaled, warning? }   (read only)
+//   POST /declare/api/commit           { digest }       → { ok, sha, repo, branch }   (THE COMMIT, below)
+//   GET  /declare/api/commit-review    → { ok: true, summary, clean, journaled, warning?, subject?, repo?,
+//                                        branch?, digest? }   (read only; the last four only where there
+//                                        is something to commit and a branch to commit it on)
 //   GET  /declare/api/diagrams         → { ok: true, map, diagrams: [id, …] }   (every diagram file in the
 //                                        map folder, by id: its name less .json, sorted; the viewer loads
 //                                        them all, not only those a door reaches)
@@ -123,6 +126,14 @@
 // restore puts each back where it sorts, and each stop back at its index, so a
 // delete and its restore leave the files byte for byte as they were.
 //
+// THE COMMIT (Jon, Dec 18: "skip the worklist it is too much ceremony … just 'commit'"): one git
+// commit of this map, in the repo it lives in, on the branch checked out there: its diagram files,
+// changed, new or deleted, and the folder's .gitignore. Anything else in the repo, staged or not,
+// stays as it is. `digest` is commit-review's, over the files, the branch and its head; if any of
+// them has changed since, nothing is committed (409, stale: true), so what is committed is what was
+// shown. The message is made from the review. Hooks run. A refusal answers git's own words (409)
+// and leaves the index as it was. The journal is emptied after a commit. Nothing is pushed.
+//
 // EDIT JOURNAL: every write appends one line to <map folder>/.journal.jsonl
 // (git-ignored through <map folder>/.gitignore, which the server creates).
 // One JSON object per line, with fields, in this order:
@@ -160,7 +171,8 @@
 //   [server]  op=start | folder-made | dmap-made | log-rotated | gitignore
 //   [route]   op=request phase=entry id method path, then phase=exit id status ms (same id;
 //             an entry with no exit is a request the server died or hung in)
-//   [write]   op=<route> id ids files removed?   (what a write changed: never words or bodies)
+//   [write]   op=<route> id ids files removed?   (what a write changed: never words or bodies);
+//             op=commit id sha repo branch files
 //   [refuse]  op=<route> id status error ids?
 //   [viewer], [reload]   lines the viewer sends: POST /declare/api/log { category, op, fields }
 //             → { ok: true }. category is viewer (the default) or reload; op a short lowercase
@@ -174,6 +186,7 @@
 // line never makes the viewer re-read.
 
 import { execFile } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -883,7 +896,7 @@ const diagramNameOf = (files, id) => files.find(f => f.file?.diagram?.id === id)
 
 function describeDiagram(before, after, files, recent) {
   const name = (after ?? before).diagram.name;
-  if (!after) return `Removed diagram “${name}”`;
+  if (!after) return { name, text: `Removed diagram “${name}”`, changes: 1 };
   const rows = [];
   const records = rows => new Map((rows ?? []).map(r => [r.id ?? r.waypointId, r]));
   for (const [key, kind] of [['waypoints', 'waypoint'], ['edges', 'link'], ['tours', 'tour'], ['appearances', 'appearance']]) {
@@ -909,7 +922,18 @@ function describeDiagram(before, after, files, recent) {
   rows.sort((a, b) => b.rank - a.rank);
   const lines = [title, ...rows.slice(0, 12).map(r => `• ${r.line}`)];
   if (rows.length > 12) lines.push(`… and ${rows.length - 12} more`);
-  return lines.join('\n');
+  return { name, text: lines.join('\n'), changes: Math.max(1, rows.length + (title === name ? 0 : 1)) };
+}
+
+// Where a commit would go, and a digest of what it would hold: no branch, no digest.
+async function commitTarget() {
+  const head = await gitRead('rev-parse', '-q', '--verify', 'HEAD').catch(() => '');
+  const branch = (await gitRead('symbolic-ref', '-q', '--short', 'HEAD').catch(() => '')).trim();
+  const repo = path.basename((await gitRead('rev-parse', '--show-toplevel')).trim());
+  const hash = createHash('sha256').update(`${head}\0${branch}`);
+  for (const name of fs.readdirSync(mapDir).filter(n => n.endsWith('.json')).sort())
+    hash.update(`\0${name}\0`).update(fs.readFileSync(path.join(mapDir, name)));
+  return { repo, branch, digest: hash.digest('hex') };
 }
 
 async function commitReview() {
@@ -924,6 +948,7 @@ async function commitReview() {
   const recent = new Map(entries.map((e, i) => [e.ids[0], i]));
   const result = { ok: true, journaled: entries.length > 0, clean: false };
   try {
+    const target = await commitTarget();   // before the comparison, so a change during it counts as later
     // -z gives unquoted paths relative to the repository root. Restrict
     // both the status query and every file read to this map's own folder.
     const status = await gitRead('status', '--porcelain', '-z', '--no-renames', '--untracked-files=all', '--', ':(glob)*.json');
@@ -943,7 +968,13 @@ async function commitReview() {
     // Include names of removed targets when describing links and appearances.
     for (const { before } of pairs) if (before) files.push({ file: before });
     const diagrams = pairs.map(({ before, after }) => describeDiagram(before, after, files, recent));
-    result.summary = result.clean ? 'No map changes to commit.' : diagrams.join('\n\n') || 'The staging area has changed.';
+    result.summary = result.clean ? 'No map changes to commit.' : diagrams.map(d => d.text).join('\n\n') || 'The staging area has changed.';
+    if (!result.clean && !target.branch) warnings.push(`No branch is checked out in ${target.repo}, so a commit could be lost. Check out a branch first.`);
+    else if (!result.clean) {
+      const n = diagrams.reduce((sum, d) => sum + d.changes, 0);
+      result.subject = `Map: ${diagrams.length === 1 ? diagrams[0].name : `${diagrams.length} diagrams`} (${n} change${n === 1 ? '' : 's'})`;
+      Object.assign(result, target);
+    }
   } catch {
     result.clean = false;
     warnings.push('Could not compare this map with Git.');
@@ -953,6 +984,36 @@ async function commitReview() {
   }
   if (warnings.length) result.warning = warnings.join(' ');
   return result;
+}
+
+// A title can read "fixes #4", which would close that issue when the commit is pushed.
+const noClosing = text => text.replace(/\b(close[sd]?|fix(?:e[sd])?|resolve[sd]?)(:?\s+)(?=(?:[\w.-]+\/[\w.-]+)?#\d|https?:\/\/\S+\/issues\/\d)/gi, '$1$2issue ');
+
+// THE COMMIT (above). `git commit -- <paths>` takes the map's files alone and leaves the rest of
+// the index; a file new to git has to be added first, and is taken out again if the commit fails.
+async function commitMap({ digest }, id) {
+  need(isString(digest) && digest !== '', 'digest must be a string');
+  const review = await commitReview();
+  if (review.clean) throw new HttpError(409, 'There are no map changes to commit.');
+  if (!review.digest) throw new HttpError(409, review.warning ?? 'Could not compare this map with Git.');
+  if (digest !== review.digest) throw Object.assign(new HttpError(409, 'The map changed after the review.'), { stale: true });
+  const run = (...args) => git('git', args, { cwd: mapDir, timeout: 120000, maxBuffer: 8 * 1024 * 1024 });
+  const fresh = (await gitRead('ls-files', '-z', '--others', '--exclude-standard', '--', ':(glob)*.json', '.gitignore')).split('\0').filter(Boolean);
+  const ignoreFile = fresh.includes('.gitignore') || (await gitRead('ls-files', '--', '.gitignore')) !== '' ? ['.gitignore'] : [];
+  try {
+    if (fresh.length) await run('--literal-pathspecs', 'add', '--', ...fresh);
+    await run('commit', '--cleanup=whitespace', '-m', noClosing(review.subject), '-m', noClosing(review.summary), '--', ':(glob)*.json', ...ignoreFile);
+  } catch (e) {
+    if (fresh.length) await run('--literal-pathspecs', 'rm', '--cached', '-q', '--ignore-unmatch', '--', ...fresh).catch(() => {});
+    throw new HttpError(409, e.killed ? 'git took longer than two minutes, and was stopped.'
+      : String(e.stderr || e.stdout || e.message).trim().slice(-1500));
+  }
+  const sha = (await gitRead('rev-parse', '--short', 'HEAD')).trim();
+  const journalFile = path.join(mapDir, '.journal.jsonl');
+  if (fs.existsSync(journalFile)) fs.writeFileSync(journalFile, '');
+  const files = (await gitRead('show', '--name-only', '--format=', 'HEAD')).trim().split('\n').length;
+  log('write', 'commit', { id, sha, repo: review.repo, branch: review.branch, files });
+  return { sha, repo: review.repo, branch: review.branch };
 }
 
 // An answer. A refusal's reason is kept on the response for its log line.
@@ -988,7 +1049,7 @@ http.createServer((req, res) => {
     });
   }
   if (req.method === 'POST' && route !== null) {
-    if (route !== 'log' && !Object.hasOwn(ROUTES, route)) return send(res, 404, JSON.stringify({ ok: false, error: `no route "${route}"` }));
+    if (route !== 'log' && route !== 'commit' && !Object.hasOwn(ROUTES, route)) return send(res, 404, JSON.stringify({ ok: false, error: `no route "${route}"` }));
     let raw = '';
     req.on('data', c => { raw += c; });
     req.on('end', () => {
@@ -1002,9 +1063,9 @@ http.createServer((req, res) => {
         return send(res, 200, '{"ok":true}');
       }
       res.logIds = idsOf(body);
-      enqueue(() => { const before = changedAt(); const reply = apply(route, body ?? {}, id); return { ...reply, before, changed: changedAt() }; })
+      enqueue(async () => { const before = changedAt(); const reply = route === 'commit' ? await commitMap(body ?? {}, id) : apply(route, body ?? {}, id); return { ...reply, before, changed: changedAt() }; })
         .then(reply => send(res, 200, JSON.stringify({ ok: true, ...reply })))
-        .catch(e => send(res, e.status ?? 500, JSON.stringify({ ok: false, error: e.message })));
+        .catch(e => send(res, e.status ?? 500, JSON.stringify({ ok: false, error: e.message, stale: e.stale })));
     });
     return;
   }

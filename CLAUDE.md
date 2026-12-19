@@ -37,7 +37,7 @@ create yourself repair your own cognitive debt. AI is a scaffold, not a substitu
 Each of these has cost a session before; the procedures are in `docs/agent/operations.md`. (Upstream's release rules, migrating every Turso database and `main`/`stable`, don't apply here: this repo deploys only to GitHub Pages.)
 
 - **The map is the files in `maps/<name>/`; there is no database** (ADR 010). An edit in the viewer is a change in the working tree: commit `maps/<name>/` to share it, and don't hand-edit a file while `server.mjs` may be writing it.
-- **A map lives in the repo it maps** (ADR 011). This repo's own map is `maps/architecture/` (the default). Bram Studio's is in `judell/bram-studio`: edit it from here with `node server.mjs --map ../bram-studio/maps/studio`, and let Bram Studio's session commit it, through its own Worklist. Its Bram can stay minimized: read its history through its `/__search`. `maps/fixture/` is frozen test data, not a map to edit.
+- **A map lives in the repo it maps** (ADR 011). This repo's own map is `maps/architecture/` (the default). Bram Studio's is in `judell/bram-studio`: edit it from here with `node server.mjs --map ../bram-studio/maps/studio`, and commit it with the toolbar's **Commit** (Dec 18): whoever edits a map commits it, in its home repo, on the branch checked out there, with no Worklist item. Don't commit a map Jon is editing; that click is theirs. Its Bram can stay minimized: read its history through its `/__search`. `maps/fixture/` is frozen test data, not a map to edit.
 - **The React app is gone** (Dec 13, issue #4). The app is the Declare viewer (`declare/`) and `server.mjs`; there is no `npm install`. The React code, its Playwright tests and their history are at 0ec24b6; `docs/agent/history/` keeps the feature record.
 - **The engine is our fork's, `~/declarelang`** (Dec 18). `server.mjs` runs the viewer on that checkout's built bundles (`npm run build` there, then reload; the server's start line says which engine and when it was built), and Pages builds with `judell/declarelang` at the commit pinned in `.github/workflows/pages.yml`. Run the viewer checks on a commit before pinning it.
 - **Tests are two kinds, neither touches the real map:** the viewer's, run with the Declare checkout's `verify` (`~/declarelang`; the commands are in `declare/README.md`), and `node declare/tests/routes.mjs`, which runs `server.mjs` against a scratch copy of `maps/fixture/`. Both read `maps/fixture/`, a frozen copy of the Studio map.
@@ -226,7 +226,7 @@ maps/
   architecture/        — this repo's own map, the default: <diagram id>.json per diagram, committed
   fixture/             — frozen copy of Bram Studio's map, test data only (its home is judell/bram-studio)
   local/               — scratch, gitignored
-skills/commit-map/     — turns a map's journal and diff into commits
+skills/commit-map/     — splits a map's uncommitted edits into several commits, when one isn't enough
 .github/workflows/pages.yml — uploads declare/ to GitHub Pages; runs only when declare/ changes
 docs/adr/              — ADRs (001: React Flow, superseded; 009: nested diagrams; 010: the map is JSON files; 011: a map lives in the repo it maps)
 docs/agent/            — operations.md, built-declare.md; history/ is the React app's feature record
@@ -262,6 +262,7 @@ The viewer's features, one line each. The detail is in `declare/README.md` (what
 - **A link's curve fits the room between its boxes** (Dec 18, `link-curves-fit-the-gap`): at most half the gap ahead, so a curve doesn't swing across its neighbours; `tests/link-curves.mjs`
 - **The toolkit is included, not pasted** (Dec 18, `include-the-toolkit`): `declare/toolkit/` holds unedited copies of Declare's two files; the local build's stale check covers every file of ours it read
 - **A reattached link stays put** (Dec 18, `link-reattach-saves`): an end dragged to another point of its box is saved, and kept on that diagram (`handlesDiagramId`); other links still choose sides that face
+- **Commit commits** (Dec 18, `commit-map-directly`): the review's **Commit** makes one git commit of the map (`POST api/commit`), exactly as listed, with a message made from the list; no agent, no Worklist, no push
 - **Not ported from the React app** (bring back on demand): batch selection, Reverse and Unpin on a link, setting "Opens" on an existing waypoint from elsewhere, make-room, Arrange around frame
 
 ---

@@ -44,7 +44,9 @@ schema Job [ route: string, body: any ]
 // (a number that only grows). A plain file server has no ping; a stub answers { ok }.
 
 schema Ping [ ok: boolean, map?: string, changed?: number, dirty?: boolean ]
-schema MapReview [ ok: boolean, summary: string, journaled: boolean, clean: boolean, warning?: string ]
+schema MapReview [ ok: boolean, summary: string, journaled: boolean, clean: boolean, warning?: string,
+    repo?: string, branch?: string, digest?: string ]    // where a commit goes, and what it would hold
+schema Committed [ ok: boolean, sha?: string, before?: number, changed?: number ]
 
 // Ids are w-<ms>-<6 random>, and records are kept in the order server.mjs's render() and
 // orders keep them, so a record added here sits where the server's copy sits.
@@ -178,20 +180,7 @@ script [ host = browser ] {
     // served from GitHub Pages, where there is no ../maps/ beside it.
     function pageQuery(name: string): string { return new URLSearchParams(window.location.search).get(name) ?? "" }
     function onGitHubPages(): boolean { return window.location.hostname.endsWith("github.io") }
-    // Bram's doorway (/__shell/doorway.js, which index.html loads where Bram serves the page):
-    // stage a prompt declared in .bram.json in Bram's message box, with page data, and say how it
-    // went: "staged", "missing" (no doorway here), or "rejected:<reason>" (unreachable,
-    // unknown-prompt, …).
-    function stageDoorway(prompt: string, map: string, done: (outcome: string) => void): void {
-        const d = (window as unknown as { BramDoorway?: { stage?: (p: string, o: object) => Promise<unknown> } }).BramDoorway
-        if (d == null || typeof d.stage != "function") { done("missing"); return }
-        try {
-            Promise.resolve(d.stage(prompt, { context: { map: map } })).then(
-                () => done("staged"),
-                (e: unknown) => done("rejected:" + String((e as { reason?: string, message?: string })?.reason ?? (e as { message?: string })?.message ?? e)))
-        } catch (e) { done("rejected:" + String((e as { message?: string })?.message ?? e)) }
-    }
-    // The fallback's words, on the clipboard where the browser allows it; quietly not where it doesn't.
+    // On the clipboard where the browser allows it; quietly not where it doesn't.
     function copyText(t: string): void {
         try { navigator.clipboard?.writeText(t).catch(() => { }) } catch { }
     }
@@ -2222,7 +2211,7 @@ App [ appName = "Cognitive Tours · Overview", theme = SanFrancisco,
     // The toolbar, top right, view-only as well as editable (Jon, Dec 13: icons, in a row in the
     // header): the Diagrams and Tours menus (each opens below its mark), zoom in and out about
     // the middle of the view, Fit to frame it all, and, where the map can be saved, Commit,
-    // which opens a review before handing off to the agent.
+    // which lists the changes and then commits them.
 
     tools: View [ x = { Math.max(0, app.width - this.width - 12) }, y = { app.narrowBar ? app.top.y + app.top.height + 8 : 12 }, height = 32,
         accessibilityRole = navigation, accessibilityLabel = "Map controls",
@@ -2252,10 +2241,10 @@ App [ appName = "Cognitive Tours · Overview", theme = SanFrancisco,
             accessibilityLabel = "Undo", tooltipLabel = { disabled ? "Nothing to undo" : "Undo: the steps you can take back" },
             press() { app.undoOpen = true } ],
         commit: Glyph [ visible = { app.editable }, shape = "commit", size = 20, weight = 2,
-            disabled = { app.mapDirty == false }, lit = { app.mapDirty == true },
+            disabled = { app.mapDirty == false || app.committing.loading }, lit = { app.mapDirty == true },
             fill = { lit ? provided("theme").accent : null }, ink = { lit ? Color.from("#ffffff") : provided("theme").text },
             accessibilityLabel = "Commit the map", tooltipLabel = { disabled ? "No map changes to commit" : "Review map changes" },
-            press() { app.review.show() } ]
+            press() { app.commitNote = ""; app.review.show() } ]
         ],
     zoomBy(factor: number) { canvas.zoomAbout(canvas.width / 2, canvas.height / 2, factor); viewMoved() },
     // Opening the dialog can itself end a text edit. Wait for the writer to drain
@@ -2304,18 +2293,23 @@ App [ appName = "Cognitive Tours · Overview", theme = SanFrancisco,
         trackChanges = ["readyToRead"],
         onChange() { if (readyToRead) app.reviewData.fetch() },
         loadedReview: boolean = { readyToRead && !app.reviewData.loading && app.reviewData.loaded && !app.reviewData.failed && app.reviewData.value?.ok == true },
-        canAsk: boolean = { loadedReview && app.reviewData.value?.clean == false && app.mapDirty != false },
+        hasChanges: boolean = { loadedReview && app.reviewData.value?.clean == false && app.mapDirty != false },
+        canCommit: boolean = { hasChanges && !!app.reviewData.value?.digest },
         buttons = { [({ id: "keep", label: "Keep editing", cancel: true }),
-            ...(canAsk ? [({ id: "ask", label: "Ask the agent to commit", default: true })] : [])] },
-        picked(id: string) { if (id == "ask" && !app.save.busy && app.mapDirty != false) app.commitMap() },
-        saved: string = { app.hadSaveError ? "Only saved changes are included." : app.reviewData.value?.journaled
-            ? "Your map is saved on this computer. The viewer also keeps a local journal of your edits."
-            : "Your map is saved on this computer. No local edit journal was found." },
+            ...(canCommit ? [({ id: "commit", label: "Commit", default: true })] : [])] },
+        picked(id: string) { if (id == "commit") app.commitMap() },
+        where: string = { (app.hadSaveError ? "Only saved changes are included. " : "")
+            + (canCommit ? "Commits to " + app.reviewData.value?.branch + " in " + app.reviewData.value?.repo + ". Nothing is pushed."
+                // A server from before api/commit lists the changes and says nothing of a commit.
+                : hasChanges && !app.reviewData.value?.warning ? "Not committed yet. The viewer’s server is older than this page and can’t commit: restart the server, then reload." : "") },
         result: string = { !loadedReview ? "Couldn’t read the changes. Check the local server and try again."
-            : !canAsk ? "There are no map changes to commit." : saved },
+            : !hasChanges ? "There are no map changes to commit." : where },
         body: View [ width = 100%, scrolls = y,
             height = { Math.min(content.height, Math.max(72, app.height - 230)) },
             content: View [ width = 100%, layout: SimpleLayout [ axis = y, spacing = 12 ],
+                note: Text [ width = 100%, wrap = true, fontSize = { app.ts(13) }, textColor = { provided("theme").error },
+                    accessibilityRole = status, accessibilityLive = assertive,
+                    visible = { app.commitNote != "" }, text = { app.commitNote } ],
                 saveIssue: Text [ width = 100%, wrap = true, fontSize = { app.ts(13) }, textColor = { provided("theme").error },
                     visible = { app.hadSaveError }, text = "An edit failed to save during this session. Check your work before committing." ],
                 status: Text [ width = 100%, wrap = true, fontSize = { app.ts(14) },
@@ -2323,25 +2317,39 @@ App [ appName = "Cognitive Tours · Overview", theme = SanFrancisco,
                         : app.reviewData.loading ? "Checking the saved map…" : app.review.result } ],
                 warning: Text [ width = 100%, wrap = true, fontSize = { app.ts(13) }, textColor = { provided("theme").error },
                     visible = { app.review.loadedReview && !!app.reviewData.value?.warning }, text = { app.reviewData.value?.warning ?? "" } ],
-                summary: Text [ width = 100%, wrap = true, fontSize = { app.ts(13) }, visible = { app.review.canAsk },
-                    text = { app.reviewData.value?.summary ?? "" } ],
-                next: Text [ width = 100%, wrap = true, fontSize = { app.ts(14) }, visible = { app.review.canAsk },
-                    text = "You can keep working and commit later. If this feels like a natural stopping point, ask the agent to help you commit. You’ll review and send the request in Bram." ]
+                summary: Text [ width = 100%, wrap = true, fontSize = { app.ts(13) }, visible = { app.review.hasChanges },
+                    text = { app.reviewData.value?.summary ?? "" } ]
                 ]
             ]
         ],
-    // Commit: Bram's window comes forward with "commit my map" in its message box (the
-    // commit-map prompt in .bram.json, with the map's folder as page data), for the commit-map
-    // skill. Where there is no doorway (the page not in Bram) or it refuses, a toast says what
-    // to ask, and the words go on the clipboard where the browser allows. Logged either way.
-    commitMap() { stageDoorway("commit-map", "maps/" + mapName, (outcome: string) => { app.doorwayDone(outcome) }) },
-    doorwayOutcome: string = "",
-    doorwayDone(outcome: string) {
-        doorwayOutcome = outcome
-        logger.say("doorway", "viewer", "doorway", ({ prompt: "commit-map", outcome: outcome }))
-        if (outcome == "staged") return
-        copyText("commit my map")
-        toast.say("Ask Claude: commit my map")
+    // Commit (Jon, Dec 18: "instead of ask the agent, just 'commit'"): one git commit of the map,
+    // made by server.mjs, of exactly what the dialog listed (its digest). A dialog closes as its
+    // button is picked, so a refusal opens it again with the reason, and the list read afresh.
+    commitNote: string = "",
+    committing: DataSource [ url = "api/commit", method = "POST", schema = Committed,
+        onLoad() {
+            const done = this.value
+            if (done?.ok != true) { app.commitRefused("The server refused it.", false); return }
+            app.heard(({ route: "commit", body: {} }), done as object)
+            app.mapDirty = false
+            app.toast.say("Committed " + (done.sha ?? ""))
+            },
+        onError() {
+            const said = this.errorBody as { error?: string, stale?: boolean } | null
+            app.commitRefused(said?.error ?? "The local server didn’t answer.", said?.stale == true)
+            }
+        ],
+    commitMap() {
+        const digest = reviewData.value?.digest ?? ""
+        if (digest == "" || save.busy || committing.loading) return
+        committing.body = ({ digest: digest })
+        committing.fetch()
+        },
+    commitRefused(why: string, stale: boolean) {
+        commitNote = stale ? "The map changed after this list was made, so nothing was committed. This is the list now."
+            : "Nothing was committed. " + why
+        logger.say("write", "viewer", "commit-refused", ({ why: why }))
+        review.show()
         },
 
     // Every diagram, indented by its depth in the tree, the one shown checked. A pick goes

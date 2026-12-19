@@ -169,3 +169,16 @@ Now the drag saves (`pinLink`): both ends as drawn, and `handlesDiagramId`, the 
 Not ported: Unpin, and moving an end to another box. Seen on the way and left alone: moving a box doesn't turn its unpinned links until the layout is next found (a resize or a reload).
 
 Checked: `links.mjs` (a real drag to a side that doesn't face, then a box moved and the window changed), `routes.mjs`, and a drag, save and reload at two widths against a real `server.mjs` on a scratch map.
+
+## Commit commits (Dec 18, `commit-map-directly`)
+
+Jon: "we need to streamline the commit for a changed map. let's skip the worklist it is too much ceremony. on the commit button's modal, instead of ask the agent, just 'commit'". The dialog already listed every change; what followed (a staged message, an agent's batches, a Worklist item each, and for another repo's map that repo's own session) was the ceremony.
+
+- **`server.mjs`**: `commit-review` adds the repo, the branch, and a digest of the map's files, the branch and its head. `POST api/commit { digest }` takes its turn in the write queue, refuses if the digest no longer holds, and runs `git commit -- <the map's files>`, which leaves the rest of the index alone. New files are added first and taken out again if git refuses. The journal is emptied after.
+- **`app.declare`**: the dialog's second button is **Commit**. A Declare dialog closes as its button is picked, so a refusal opens it again with the reason and the list read afresh.
+- **Gone**, with nothing else using them: the handoff through Bram's doorway (`stageDoorway`, the script in `index.html`), the `commit-map` prompt in `.bram.json` and `docs/prompts/commit-map.md`.
+- **Added while building:** a title such as "fixes #4" is written "fixes issue #4" in the message, since a push would otherwise close that issue; and with no branch checked out, the dialog warns and offers no Commit.
+
+A server started before this has no `api/commit` and sends no digest, so the dialog shows the list with no Commit and says to restart it (Jon met it without those words: "nothing here says 'already committed' but i guess it was? how?").
+
+Checked: `routes.mjs` (real commits in a scratch repo, refusals, a failing hook, other staged files untouched), `commit.mjs`, `commit-state.mjs`, and the real page committing through a real server in a scratch repo.
