@@ -15,14 +15,7 @@ This library catalogs reusable spatial storytelling patterns for [Cognitive Tour
 | Shape | Storytelling job | Live example |
 |---|---|---|
 | [Forked Comparison](forked-comparison.md) | Contrast two ways of meeting one shared goal (Then vs. Now, or Option A vs. Option B) so relative visual mass carries the thesis at a glance. | [Cognitive Tours — two architectures](https://judell.github.io/cognitive-tours/) (`maps/architecture/d-map.json`) |
-
-### Candidate shapes under exploration
-
-These shapes are observed in real maps or actively needed for open blank-slate problems, and are not yet written up as full entries (see [#6](https://github.com/judell/cognitive-tours/issues/6)):
-
-1. **State-Flow Pipeline** — `Data → Operation → Data`, where each state of the data gets its own box, contrasted against the hub-and-spoke star (every Operation writing one shared Data box) that was tried and dropped in Bram Studio's [transcription pipeline](https://judell.github.io/cognitive-tours/?repo=judell/bram-studio&map=studio).
-2. **Front-Door Constellation** — A non-linear home page for a living, multi-genre project with no predecessor to contrast against: Personas as entry points, Features as doors into deeper diagrams, and Goals, User Needs, Risks, and Decisions arranged spatially as a readable cloud rather than a fake sequence.
-3. **Door-and-Zoom** — Parent boxes opening sub-diagrams, with shared waypoints reappearing as `appearances` to anchor the boundary inputs and outputs across levels.
+| [Work in Flight](work-in-flight.md) (first notes) | Show where each change is right now, when one piece of work is spread over several repos, branches and people. Goes out of date as the work lands. | None published yet |
 
 ## Anatomy of a pattern entry
 
