@@ -34,6 +34,7 @@ schema History [ ok: boolean, available?: boolean, why?: string, steps[]?: EditS
 // A change of which boxes are selected, to be undone in its place among the edits: `after` is the
 // edit it came after (-1 until that edit has its id), `sent` the writes sent by then.
 schema Area [ x: number, y: number, width: number, height: number ]
+schema Goal [ box: string, point: string, why: string ]    // where a link's end would go: a box and its point ("" the best one), or no box and why
 schema Place [ waypointId: string, x: number, y: number ]    // a box's place in the file
 schema Ends [ source: string, target: string, cost: number ]    // a link's two points, and how badly its curve runs
 schema LinkEnds [ edgeId: string, sourceHandle: string, targetHandle: string ]    // the points a drop gave a link
@@ -720,7 +721,7 @@ class WaypointBox extends FlowNode [ width = { app.waypointWidth(:label, :type, 
             d.stroke()
             }
         const link = app.selected
-        if (!link || (link.from != this && link.to != this)) return
+        if (!link || (link.from != this && link.to != this && app.landing != nodeId)) return
         d.fillStyle = "#3156aa"
         for (const name of app.ports) {
             const p = port(name)
@@ -793,25 +794,36 @@ class LinkHandle [ width = 24, height = 24, cornerRadius = 12,
     portName: string = { (sourceEnd ? edge?.fromPort : edge?.toPort) ?? "" },
     attachment: Pt = { box?.port(portName) ?? ({ x: 0, y: 0 }) },
     dx: number = 0, dy: number = 0,
-    x = { attachment.x + dx - parent.x - width / 2 },
-    y = { attachment.y + dy - parent.y - height / 2 },
+    // Where the end would go if let go now (app.goalAt()): onto a point, the ring sits on it, filled;
+    // onto a box, the ring is filled under the pointer and the box outlined; nowhere, it stays white.
+    goal: Goal? = null,
+    held: Pt? = { goal == null || goal.point == "" ? null : app.canvas.nodeById(goal.box)?.port(goal.point) ?? null },
+    x = { (held?.x ?? attachment.x + dx) - parent.x - width / 2 },
+    y = { (held?.y ?? attachment.y + dy) - parent.y - height / 2 },
     visible = { edge != null && app.selected == edge && app.editable },
-    fill = white, stroke = Stroke(3, "#3156aa"),
+    fill = { goal != null && goal.box != "" ? 0x3156aa : 0xffffff }, stroke = { Stroke(3, goal != null && goal.box != "" ? "#ffffff" : "#3156aa") },
     // The box under the pointer, as the link grip finds it.
     boxUnder(rootX: number, rootY: number) -> WaypointBox? {
         let t: View? = app.viewAt(rootX, rootY, this)
         while (t != null && !(t as WaypointBox).nodeId) t = t.parent
         return t as WaypointBox?
         },
-    onDrag(e: PointerEvent) {
-        dx = e.deltaX; dy = e.deltaY
-        const t = boxUnder(e.rootX, e.rootY)
-        app.landing = t != null && t != box && t != (sourceEnd ? edge?.to : edge?.from) ? t.nodeId : ""
+    goalNow(rootX: number, rootY: number) -> Goal {
+        for (let v = app.viewAt(rootX, rootY, this); v != null; v = v.parent)
+            if (v == app.card || v == app.linkCard || v == app.tools || v == app.top) return ({ box: "", point: "", why: "covered" })
+        const to = app.goalAt(attachment.x + dx, attachment.y + dy, box, (sourceEnd ? edge?.to : edge?.from) ?? null)
+        if (to.box == box?.nodeId && to.point == portName) return ({ box: "", point: "", why: "same-point" })
+        return sourceEnd && to.box != "" && !app.isHome(to.box) ? ({ box: to.box, point: to.point, why: "not-home" }) : to
         },
+    mark(to: Goal?) {
+        const on = to != null && to.box != "" && to.why == "" ? to : null
+        goal = on
+        app.landing = on != null && on.box != box?.nodeId ? on.box : ""
+        },
+    onDrag(e: PointerEvent) { dx = e.deltaX; dy = e.deltaY; mark(goalNow(e.rootX, e.rootY)) },
     onDragEnd(e: DragEndEvent) {
-        app.landing = ""
-        const over = boxUnder(e.rootX, e.rootY), t = e.canceled ? null : over
-        // The nearest of its own box's points, and how far off; a drop takes it within 14 pixels.
+        const over = boxUnder(e.rootX, e.rootY), to = e.canceled ? ({ box: "", point: "", why: "canceled" }) : goalNow(e.rootX, e.rootY)
+        // The nearest of its own box's points, for the log.
         let nearest = "", off = Infinity
         const own = box
         if (own != null) for (const name of app.ports) {
@@ -819,25 +831,19 @@ class LinkHandle [ width = 24, height = 24, cornerRadius = 12,
             const gap = Math.hypot(attachment.x + dx - p.x, attachment.y + dy - p.y)
             if (gap <= off) { nearest = name; off = gap }
             }
-        const z = app.canvas.zoom, was = portName, at = box?.nodeId ?? ""
-        const moved = Math.round(dx * z) + "," + Math.round(dy * z)
-        let went = "nowhere", why = e.canceled ? "canceled" : ""
-        if (t != null && t != box && edge) {
-            // Another box: the end moves there; the box at the link's other end, or none, puts it back.
-            if (t == (sourceEnd ? edge.to : edge.from)) why = "other-end"
-            else if (sourceEnd && !app.isHome(t.nodeId)) why = "not-home"
-            else went = "box"
-            if (why != "other-end") app.moveLinkEnds(edge.edgeId, sourceEnd ? t.nodeId : (edge.from?.nodeId ?? ""), sourceEnd ? (edge.to?.nodeId ?? "") : t.nodeId)
-            }
-        else if (!e.canceled && box && edge) {
-            if (off > 14 / z) why = t == null ? "empty" : "too-far"
-            else if (nearest == portName) why = "same-point"
-            else { went = "point"; app.pinLink(edge, sourceEnd ? nearest : edge.fromPort, sourceEnd ? edge.toPort : nearest) }
+        const z = app.canvas.zoom, was = portName, at = box?.nodeId ?? "", moved = Math.round(dx * z) + "," + Math.round(dy * z)
+        const went = to.box == "" || to.why != "" ? "nowhere" : to.box == at ? "point" : "box"
+        mark(null)
+        if (edge && to.box != "") {
+            if (to.box == at) app.pinLink(edge, sourceEnd ? to.point : edge.fromPort, sourceEnd ? edge.toPort : to.point)
+            // (a start that can't be there is refused in there, with the reason)
+            else app.moveLinkEnds(edge.edgeId, sourceEnd ? to.box : (edge.from?.nodeId ?? ""), sourceEnd ? (edge.to?.nodeId ?? "") : to.box, to.point, sourceEnd)
             }
         // Each try is a line in the log, since one that comes to nothing leaves no other trace
         // (Jon, Dec 19: "sometimes works across boxes sometimes not ... let's instrument").
         app.logger.say("links", "viewer", "link-drop", ({ link: edge?.edgeId ?? "", end: sourceEnd ? "start" : "end", box: at, from: was,
-            over: over?.nodeId ?? "none", nearest: nearest, off: Math.round(off * z), moved: moved, went: went, ...(went == "nowhere" ? { why: why } : {}), ...app.tourState() }))
+            over: over?.nodeId ?? "none", nearest: nearest, off: Math.round(off * z), moved: moved, went: went,
+            ...(went == "nowhere" ? { why: to.why } : { to: to.box, point: to.point == "" ? "best" : to.point }), ...app.tourState() }))
         dx = 0; dy = 0
         }
     ]
@@ -1339,7 +1345,9 @@ App [ appName = "Cognitive Tours · Overview", theme = SanFrancisco,
     // symbols and line kept, the sides chosen to face at both ends and unpinned (to pin an end
     // is to drag it to a point afterwards). The link is kept in its starting box's file, so a
     // new starting box must be at home on this diagram, as for a new link.
-    moveLinkEnds(edgeId: string, source: string, target: string) {
+    // Dropped on a point of that box (`point`; `atStart`, the link's start), the end keeps it, set by
+    // hand as a drop on a point of its own box is; the other end stays if it was, or takes its best.
+    moveLinkEnds(edgeId: string, source: string, target: string, point?: string, atStart?: boolean) {
         const i = files.findIndex((f) => f.edges.some((e) => e.id == edgeId))
         if (i < 0 || source == target) return
         const e = files[i].edges.find((x) => x.id == edgeId)
@@ -1350,9 +1358,16 @@ App [ appName = "Cognitive Tours · Overview", theme = SanFrancisco,
             }
         const a = canvas.nodeById(source), b = canvas.nodeById(target), j = source == e.source ? i : files.findIndex((f) => f.diagram.id == diagramId)
         if (a == null || b == null || j < 0) return
-        const ends = newEnds(a, b, edgeId)
+        const at = point ?? "", pinned = at != "", kept = e.handlesDiagramId == diagramId
+        let ends = newEnds(a, b, edgeId)
+        if (pinned) {
+            const other = kept ? (atStart ? e.targetHandle : e.sourceHandle)
+                : ports.slice().sort((p, q) => atStart ? endCost(a, b, at, p) - endCost(a, b, at, q) : endCost(a, b, p, at) - endCost(a, b, q, at))[0]
+            ends = ({ source: atStart ? at : other, target: atStart ? other : at, cost: 0 })
+            }
         const next: Link = ({ ...e, source: source, target: target, sourceHandle: ends.source, targetHandle: ends.target })
-        delete next.handlesDiagramId
+        if (pinned) next.handlesDiagramId = diagramId
+        else delete next.handlesDiagramId
         if (j == i) atlas.set(["files", i, "edges", files[i].edges.findIndex((x) => x.id == edgeId)], next)
         else {
             atlas.set(["files", j, "edges"], insertSorted(files[j].edges, next, byId))
@@ -1360,10 +1375,38 @@ App [ appName = "Cognitive Tours · Overview", theme = SanFrancisco,
             }
         const v = canvas.edgeById(edgeId)
         if (v != null) { v.sourceChoice = ""; v.targetChoice = "" }
-        save.send("set-link", ({ edgeId: edgeId, source: source, target: target, sourceHandle: next.sourceHandle, targetHandle: next.targetHandle, handlesDiagramId: null }))
+        save.send("set-link", ({ edgeId: edgeId, source: source, target: target, sourceHandle: next.sourceHandle, targetHandle: next.targetHandle, handlesDiagramId: pinned ? diagramId : null }))
         },
     // The box a link's end is being dragged onto, outlined.
     landing: string = "",
+    // Where a link's end let go at (x, y) goes. Within 14 pixels of a box's point, in or out of the
+    // box, to that point, the nearest; the end's own box wins over one no more than 4 nearer, so in
+    // a packed group it doesn't slip to the neighbour. Else to the box it is on, or within 14 of: its own
+    // at the nearest point, another at the best. Not to the box at the link's other end (`far`).
+    // Jon, Dec 19, of ends let go 3 to 9 pixels above a box: "sometimes works across boxes sometimes not".
+    goalAt(x: number, y: number, own: FlowNode?, far: FlowNode?) -> Goal {
+        const z = canvas.zoom, reach = 14 / z, boxes = boxesShown()
+        let box = "", point = "", least = Infinity
+        for (const b of boxes) {
+            if (b == far) continue
+            for (const name of ports) {
+                const p = b.port(name), gap = Math.hypot(p.x - x, p.y - y)
+                const count = gap - (b == own ? 4 / z : 0)
+                if (gap <= reach && count < least) { box = b.nodeId; point = name; least = count }
+                }
+            }
+        if (box != "") return ({ box: box, point: point, why: "" })
+        let on: WaypointBox? = null, out = reach
+        for (const b of boxes) {                        // a later box is drawn over an earlier one
+            const gap = Math.hypot(Math.max(b.x - x, 0, x - b.x - b.width), Math.max(b.y - y, 0, y - b.y - b.height))
+            if (gap <= out) { on = b; out = gap }
+            }
+        if (on == null) return ({ box: "", point: "", why: "empty" })
+        if (on == far) return ({ box: "", point: "", why: "other-end" })
+        const hit = on
+        const near = on != own ? "" : ports.slice().sort((p, q) => Math.hypot(hit.port(p).x - x, hit.port(p).y - y) - Math.hypot(hit.port(q).x - x, hit.port(q).y - y))[0]
+        return ({ box: on.nodeId, point: near, why: "" })
+        },
     ports: string[] = ["top-left", "top", "top-right", "right-top", "right", "right-bottom",
         "bottom-right", "bottom", "bottom-left", "left-bottom", "left", "left-top"],
     tabOrder() { return [textButton, top, tools, chosenBar, canvas, card, linkCard, toast, markerMenu, showOnMenu, doorMenu, diagramsMenu, toursMenu, typeMenu, newDiagram, doorTypeMenu, newTour, review] },
@@ -2955,7 +2998,7 @@ App [ appName = "Cognitive Tours · Overview", theme = SanFrancisco,
         if (!sideDock && touring) return editable ? "" : "View only"
         if (!editable) return (repo != "" ? "View only: " + repo + " · " + mapName : "View only")
             + (touring ? ". The arrow keys step through the tour, or click the arrows at the top right." : "")
-        if (selected) return "Drag a ring to a blue port, or onto another box."
+        if (selected) return "Drag a ring to a blue point, or to another box."
         if (tourEditable && !touring) return "Tour “" + (pickedTour?.name ?? "") + "”: open a waypoint to add it."
         return "Double-click the diagram to add a waypoint; select a link label to change it."
         },

@@ -322,3 +322,14 @@ Jon, reattaching a link: "sometimes works across boxes sometimes not. if you can
 - How links behave is unchanged.
 
 Checked: `log.mjs` (each outcome but `not-home` and `same-point`), `links.mjs` unchanged, and the rest of the viewer's checks.
+
+## A link's end goes where it is let go near (Dec 19, `reach-links-on-a-tour`)
+
+Jon: "in the editor when a tour is active i cannot reattach links", then "sometimes works across boxes sometimes not". The log (above) settled it in five drags: the three that failed were let go 3, 5 and 9 pixels **above** the box they were meant for, aimed at its top points, which sit on its outline. Another box counted only when the pointer was inside it, while the link's own box took anything within 14 pixels of a point. The tour had nothing to do with it.
+
+- **`goalAt()`** decides for every box alike, while the ring is held and at the drop, so what is shown is what happens. The order: a point within 14 pixels; the box under or within 14 pixels; nowhere.
+- **The link's own box has 4 pixels' start,** since in a packed group its point and the neighbour's can coincide, and a drop 3 pixels past used to jump to the neighbour.
+- **A point of another box is kept,** set by hand (`handlesDiagramId`), where before the viewer always chose one. The link's other end stays if it was set by hand.
+- **The ring snaps to the point and fills.** A mark on the box would have been under the ring.
+
+Checked: `links.mjs` (each case, with and without a tour, what is marked against where it goes), `log.mjs`, Jon's three drops replayed in his window size in Chromium and WebKit, and the rest of the viewer's checks.

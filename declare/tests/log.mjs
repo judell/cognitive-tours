@@ -208,15 +208,16 @@ export default async ({ drive, expect, page }) => {
   let [f, s] = await go((s) => s.empty);
   expect([f.went, f.why, f.over, f.off > 14]).toEqual(["nowhere", "empty", "none", true]);
   [f, s] = await go((s) => s.inside);
-  expect([f.went, f.why, f.over, f.off > 14]).toEqual(["nowhere", "too-far", s.box, true]);
+  // Anywhere on its own box, the nearest point.
+  expect([f.went, f.why, f.to, f.over, f.off > 14]).toEqual(f.nearest == s.from ? ["nowhere", "same-point", undefined, s.box, true] : ["point", undefined, s.box, s.box, true]);
   [f, s] = await go((s) => s.source[1]);
   expect([f.went, f.why, f.over]).toEqual(["nowhere", "other-end", s.source[0]]);
   [f, s] = await go((s) => s.empty, true);
   expect([f.went, f.why]).toEqual(["nowhere", "canceled"]);
   [f, s] = await go((s) => s.point[1]);
-  expect([f.went, f.why, f.nearest, f.off <= 14]).toEqual(["point", undefined, s.point[0], true]);
+  expect([f.went, f.why, f.to, f.point, f.off <= 14]).toEqual(["point", undefined, s.box, s.point[0], true]);
   [f, s] = await go((s) => s.other[1]);
-  expect([f.went, f.why, f.over]).toEqual(["box", undefined, s.other[0]]);
+  expect([f.went, f.why, f.over, f.to]).toEqual(["box", undefined, s.other[0], s.other[0]]);
   // A near miss, and a press nowhere near, which says nothing.
   s = await spots();
   const m = tries().length, miss = await page.evaluate(([x, y], z) => {

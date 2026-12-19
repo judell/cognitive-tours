@@ -5,7 +5,8 @@
 // a choice it already has sends nothing. Escape, Close or a waypoint's card closes it. A link made
 // from a grip opens its card with the label field ready, as a label prompt does. An end dragged to
 // another point of its box is saved and stays there as boxes move and the window changes. A box
-// dropped past its neighbour turns its links at the drop; an end dragged onto another box moves it.
+// dropped past its neighbour turns its links at the drop; an end dragged onto another box moves it, and
+// one let go near a point of any box, in or out of it, takes that point, with or without a tour.
 // Requests go to a server.mjs on a scratch copy (undo.mjs's serveMap), so the map files in maps/fixture/ are left as they were.
 //   node ~/declarelang/tools/verify.mjs ~/cognitive-tours/declare/app.declare --assert ~/cognitive-tours/declare/tests/links.mjs --fixtures ~/cognitive-tours/declare/tests/stub
 //   Run through a link inside ~/declarelang (ln -s ~/cognitive-tours ~/declarelang/my-apps/ct-repo; see declare/README.md).
@@ -28,7 +29,7 @@ import { serveMap } from "./undo.mjs";
 
 export default async ({ drive, expect, page }) => {
   await loadFixture({ drive, page });   // every script runs on maps/fixture/
-  await serveMap({ drive, page });      // …and this one on a scratch copy, saved by a server.mjs of its own
+  const server = await serveMap({ drive, page });      // …and this one on a scratch copy, saved by a server.mjs of its own
   const before = maps();
   await drive.settleData();
   await drive.settleMotion();
@@ -458,6 +459,86 @@ export default async ({ drive, expect, page }) => {
     expect((await writes()).length).toBe(n11);
     expect(await edge(refused.id)).toEqual(before10);
   }
+
+  // ── 11. Near is enough, on any box (Jon's three drops, 3 to 9 px above a box, went nowhere). Two boxes
+  // packed side by side, clear of the rest, the link's end on the left one. What is marked while the
+  // ring is held is where it goes; on a tour it is the same.
+  await page.evaluate(() => { const a = window.__declare.find("app"); a.selected = null; a.location = "d-map"; });
+  await drive.settleData();
+  await drive.settleMotion();
+  const pack = await page.evaluate((id) => {
+    const a = window.__declare.find("app"), k = a.canvas.edgeById(id), bs = a.boxesShown(), u = bs.find((b) => b != k.from && b != k.to && a.isHome(b.nodeId));
+    const x = Math.max(...bs.map((b) => b.pos.x + b.width)) + 250, y = Math.min(...bs.map((b) => b.pos.y));
+    return { t: k.to.nodeId, u: u.nodeId, f: k.from.nodeId, moves: [{ waypointId: k.to.nodeId, x, y }, { waypointId: u.nodeId, x: x + k.to.width + 2, y }] };
+  }, GOVERNS);
+  expect((await server.post("move-many", { diagramId: "d-map", moves: pack.moves })).ok).toBe(true);
+  await page.reload();
+  await drive.settleData();
+  for (let i = 0; i < 50 && !(await drive.read("app.ready")); i++) { await drive.waitReal(100); await drive.settleData(); }
+  await drive.settleMotion();
+  for (const tour of [false, true]) {
+    if (tour) {
+      await page.evaluate(() => { const a = window.__declare.find("app"); a.selected = null; a.startTour(a.tours.find((t) => t.diagramId == "d-map").id); });
+      await drive.settleMotion();
+    }
+    // Zoomed on the two, so that 14 px is well short of the next point.
+    const ready = async () => {
+      await page.evaluate(({ id, t }) => {
+        const a = window.__declare.find("app"), c = a.canvas, b = c.nodeById(t);
+        c.zoom = 1; c.panX = 260 - b.x; c.panY = 220 - b.y;
+        a.cardId = ""; a.selected = null; a.selectLink(c.edgeById(id));
+      }, { id: GOVERNS, t: pack.t });
+      await drive.settleData();
+      await drive.settleMotion();
+    };
+    // Let go `dx`, `dy` px from a point of a box ("" its middle); then what was marked, and where the end is.
+    const drop = async (id, name, dx, dy) => {
+      await ready();
+      const at = await page.evaluate(({ e, id, name }) => {
+        const c = window.__declare.find("app").canvas, k = c.edgeById(e), on = (p) => [c.x + c.panX + p.x * c.zoom, c.y + c.panY + p.y * c.zoom], b = c.nodeById(id);
+        return { ring: on(k.endGrip.attachment), to: on(name == "" ? { x: b.x + b.width / 2, y: b.y + b.height / 2 } : b.port(name)) };
+      }, { e: GOVERNS, id, name });
+      const was = await edge(GOVERNS);
+      await page.mouse.move(...at.ring);
+      await page.mouse.down();
+      await page.mouse.move(at.to[0] + dx, at.to[1] + dy, { steps: 6 });
+      await drive.settleMotion();
+      const held = await page.evaluate((e) => { const a = window.__declare.find("app"), g = a.canvas.edgeById(e).endGrip.goal; return { goal: g == null ? null : [g.box, g.point], outlined: a.landing }; }, GOVERNS);
+      await page.mouse.up();
+      await drive.settleData();
+      await drive.settleMotion();
+      const now = await edge(GOVERNS), changed = JSON.stringify(now) != JSON.stringify(was);
+      expect([tour, id, name, dx, dy, held.goal != null]).toEqual([tour, id, name, dx, dy, changed]);
+      if (changed) {
+        expect(now.target).toBe(held.goal[0]);
+        if (held.goal[1] != "") expect([now.targetHandle, now.handlesDiagramId]).toEqual([held.goal[1], "d-map"]);
+        expect(held.outlined).toBe(held.goal[0] == was.target ? "" : held.goal[0]);
+        await drive.call("app", "undo");
+        await drive.settleData();
+        await drive.settleMotion();
+        expect((await edge(GOVERNS)).target).toBe(was.target);
+      }
+      return changed ? [now.target, now.handlesDiagramId ? now.targetHandle : "best"] : "nowhere";
+    };
+    // (the end starts on a point none of these asks for)
+    if (!tour) {
+      await page.evaluate((id) => { const a = window.__declare.find("app"), k = a.canvas.edgeById(id); a.pinLink(k, k.fromPort, "left-bottom"); }, GOVERNS);
+      await drive.settleData();
+    }
+    expect(await drop(pack.u, "top-left", -5, -3)).toEqual([pack.u, "top-left"]);
+    expect(await drop(pack.u, "top-left", 8, -5)).toEqual([pack.u, "top-left"]);
+    expect(await drop(pack.u, "top-left", 20, -9)).toEqual([pack.u, "best"]);       // near the box, and no point
+    expect(await drop(pack.u, "top", 0, -20)).toBe("nowhere");
+    expect(await drop(pack.u, "", 0, 0)).toEqual([pack.u, "best"]);
+    expect(await drop(pack.t, "right", 3, 0)).toEqual([pack.t, "right"]);           // past its edge, at the neighbour's
+    expect(await drop(pack.t, "right", -3, 0)).toEqual([pack.t, "right"]);
+    expect(["top", "bottom"]).toContain((await drop(pack.t, "", 0, 0))[1]);         // its own middle: the nearest point
+    expect(await drop(pack.t, "bottom", 0, 90)).toBe("nowhere");
+    await ready();
+    await page.evaluate(() => { const a = window.__declare.find("app"); a.selected = null; });
+  }
+  await drive.key("Escape");
+  await drive.settleMotion();
 
   sent = await writes();
   expect(sent.every((r) => r.status == 200)).toBe(true);
