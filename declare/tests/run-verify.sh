@@ -30,4 +30,7 @@ for t in ${*:-$plain $stubbed}; do
   case "$line" in clean*) echo "ok    $t" ;; *) failed=$((failed + 1)); echo "FAIL  $t: $line" ;; esac
 done
 echo "$failed failed"
+# A note only: the toolkit copies against the checkout's (quiet when it has none).
+[ -d "$home/apps/explainers/toolkit" ] && ! diff -rq "$repo/declare/toolkit" "$home/apps/explainers/toolkit" >/dev/null 2>&1 &&
+  echo "note: declare/toolkit differs from $home/apps/explainers/toolkit (see declare/README.md)"
 [ "$failed" -eq 0 ]

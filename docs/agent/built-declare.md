@@ -149,3 +149,13 @@ Measured on positions read from the running viewer (the workspace, Studio, fixtu
 ## The curve rule comes from the toolkit (Dec 18, `issue-7-toolkit-catch-up`)
 
 Declare's toolkit took the rule of `link-curves-fit-the-gap` into `FlowEdge` (issue 7; `76537292` on `studio-fixes`), so the newer `flow.declare` is pasted over the old copy and `MapLink` has no `c1`, `c2` or `out` of its own. One line of the copy stays ours: no pulse under reduced motion. `steps.declare` hadn't changed. Every link in the fixture and architecture maps keeps the same curve, compared point by point at three window sizes.
+
+## The toolkit is included, not pasted (Dec 18, `include-the-toolkit`)
+
+Declare's flow toolkit had been pasted into the top of `app.declare`, about 540 lines. It was pasted because `include` looked for files beside the engine, not beside the program, when the two came from different sites (tested Dec 12). Upstream fixed that in `6f91ddd4` (PR #44), and both our engine and the Pages pin have it. The Declare session confirmed that a relative `include` is supported.
+
+Now `declare/toolkit/flow.declare` and `steps.declare` are byte-for-byte copies from `apps/explainers/toolkit/` on `studio-fixes`, at `76537292`, and `app.declare` includes them. Updating is a file copy, and `diff` shows whether we are behind; `run-verify.sh` prints a note when we are. Our one edit to the copy, no pulse under reduced motion, is dropped: `MapLink` has its own `draw` and never draws a pulse.
+
+The build check had to change. The old one digested `app.declare` alone, so a changed toolkit file left a stale build looking current. `build.mjs` now keeps the file entries of the compiler's `closure.entries` that lie under `declare/`, leaves out Declare's own library, and records one digest, the bundle's name and the paths in `dist/.local`. The digest includes each file's length, so bytes moved from one file to the next change it. `compiledPage()` returns null for a changed or missing file and for the old two-field form.
+
+Checked: the 19 viewer scripts, `routes.mjs`, the build and `accessibility.mjs`, the stale check (fresh, edited toolkit file, restored, old form), every link of the fixture and architecture maps drawn the same as before, and the page loading from `server.mjs` with the checkout's engine and with `--compiled`. Bram's app pane was not tried.

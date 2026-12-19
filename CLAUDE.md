@@ -217,6 +217,7 @@ filter presets put them in both; the type filter went Dec 11, `minimal-only`.)
 ```
 declare/
   index.html           — the page: imports the Declare engine from a URL and boots app.declare
+  toolkit/             — Declare's flow and steps toolkit, unedited copies included by app.declare (commit named in declare/README.md)
   app.declare          — the viewer and editor: diagrams, doors, tours, cards, links, undo, the toolbar (Diagrams, Tours, zoom, Fit, Commit)
   README.md            — what the viewer does, how to run it, its tests and the log vocabulary
   tests/               — viewer checks (verify scripts, stubs in tests/stub/) and routes.mjs (the server, no browser)
@@ -259,6 +260,7 @@ The viewer's features, one line each. The detail is in `declare/README.md` (what
 - **The engine is our fork's, for editing and viewing** (Dec 18, `engine-from-local-checkout`, `pages-engine-from-fork`): `server.mjs` serves the local Declare checkout under `/declare-engine/` and points the page at it; Pages builds with `judell/declarelang` at a pinned commit
 - **Repo, Issue, Branch, Worktree and Pull Request types** (Dec 18, `git-work-types`): each with a colour and a lucide icon, after Test in the type menus
 - **A link's curve fits the room between its boxes** (Dec 18, `link-curves-fit-the-gap`): at most half the gap ahead, so a curve doesn't swing across its neighbours; `tests/link-curves.mjs`
+- **The toolkit is included, not pasted** (Dec 18, `include-the-toolkit`): `declare/toolkit/` holds unedited copies of Declare's two files; the local build's stale check covers every file of ours it read
 - **Not ported from the React app** (bring back on demand): batch selection, Reverse and Unpin on a link, setting "Opens" on an existing waypoint from elsewhere, make-room, Arrange around frame
 
 ---

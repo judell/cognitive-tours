@@ -1,0 +1,191 @@
+/*
+# Flow toolkit — the step machine
+
+An explainer walks a person through a process one step at a time: a numbered
+phase with a message, a button that runs it, edges that pulse while it runs,
+and nodes whose contents change as the phases pass. This file is that
+machinery, on top of the canvas in `flow.declare`.
+
+- **`Step`** and **`Effect`** are the data an explainer is written as: an
+  array of steps, each with the effects it runs on the canvas. The XMLUI
+  explainers (myterms, cc-architecture) declared steps this same way, in a
+  script array; here the array is typed, and the compiler checks it.
+- **`StepMachine`** interprets them. It is a class with no view, and its state
+  — `stepIndex`, `running`, and `phase`, `title`, `message`, `actionLabel`
+  derived from them — is ordinary reactive state in the same tree as the
+  nodes, so a node gating its body on `app.flow.phase` is one constraint.
+  (This is the thing the XMLUI version could not be: its attempt to make the
+  step machine a component failed at the React boundary, and state had to
+  stay in globals.)
+- **`PhaseHeader`** shows the step and its button, on the canvas.
+- **`ExplainerNode`** is the node idiom every explainer's nodes share: a
+  title, an ⓘ that opens a dialog of detail, and a body the use site fills.
+
+Effects name an edge by its `edgeId` (or its label): `pulse` runs its dot
+along once, `pulseRoundTrip` there and back, `clearPulse` stops it; `show` and
+`hide` set a declared edge's `visible`, which is how a transient edge is done
+here — declared once, shown while its step needs it — where the XMLUI version
+added and removed edges imperatively.
+*/
+
+
+// ── The data ────────────────────────────────────────────────────────────────
+
+schema Effect [ type: "pulse" | "pulseRoundTrip" | "clearPulse" | "show" | "hide", edge?: string, durationMs?: number ]
+
+schema Step [ id: string, title: string, message: string,
+    actionLabel?: string,               // the button; none, or "", means the step has no button
+    actionEnabled?: boolean,
+    phase: number,                      // what the nodes read while this step waits
+    runningPhase?: number,              // what they read while it runs; the same, if absent
+    completeAfterMs?: number,           // the run's length; the machine's pulseDuration, if absent
+    run[]?: Effect,                     // what the run does to the canvas
+    cleanup[]?: Effect,                 // what completing it undoes (a transient edge hidden)
+    next?: string,                      // the step after this one, by id; the following one, if absent
+    restartOnAction?: boolean ]         // the button starts over instead of running
+
+
+// ── The machine ─────────────────────────────────────────────────────────────
+//
+// What the data cannot say, the use site says in methods it overrides: which
+// step follows a branch (`nextAfter`), what a step's arrival or completion
+// changes in the program's own state (`entered`, `completed`), what a
+// restart resets (`restarted`), and how a step is numbered (`titleOf`). A node
+// can also drive a step itself — a choice made inside a node is `jump(id)`
+// and then `advance()`.
+
+class StepMachine extends Node [
+    steps: Step[] = [],
+    canvas: FlowCanvas? = null,
+    pulseDuration: number = 1800,
+    resets: Effect[] = [],              // run when the machine starts over
+    restartAt: number = 0,              // the step a restart returns to
+
+    // where the machine is: two facts, and everything the screen shows derived from them
+
+    stepIndex: number = 0,
+    running: boolean = false,
+
+    step: Step? = { steps[stepIndex] ?? null },
+    stepId: string = { step?.id ?? "" },
+    title: string = { step == null ? "" : titleOf(step) },
+    message: string = { step?.message ?? "" },
+    actionLabel: string = { step?.actionLabel ?? "" },
+    actionEnabled: boolean = { !running && (step?.actionEnabled ?? true) && actionLabel != "" },
+    phase: number = { running ? (step?.runningPhase ?? step?.phase ?? 0) : (step?.phase ?? 0) },
+
+    // the hooks a use site overrides
+
+    titleOf(s: Step) -> string { return s.title },
+    nextAfter(s: Step) -> string? { return null },
+    entered(s: Step) { },
+    completed(s: Step) { },
+    restarted() { },
+
+    trackChanges = ["stepIndex"],
+    onChange() { const s = step; if (s != null) entered(s) },
+
+    // The button's action: run this step's effects, and complete it after its
+    // time; or start over.
+
+    advance() {
+        const s = step
+        if (s == null || running) return
+        if (s.restartOnAction) { restart(); return }
+        running = true
+        for (const fx of s.run ?? []) apply(fx)
+        afterDelay(s.completeAfterMs ?? pulseDuration, () => complete())
+        },
+    complete() {
+        running = false
+        const s = step
+        if (s == null) return
+        for (const fx of s.cleanup ?? []) apply(fx)
+        completed(s)
+        const to = nextAfter(s) ?? s.next ?? null
+        const i = to != null ? steps.findIndex((t) => t.id == to) : stepIndex + 1
+        stepIndex = Math.min(Math.max(0, i), steps.length - 1)
+        },
+    jump(id: string) {
+        const i = steps.findIndex((t) => t.id == id)
+        if (i >= 0) { running = false; stepIndex = i }
+        },
+    restart() {
+        clearPulses()
+        for (const fx of resets) apply(fx)
+        running = false
+        restarted()
+        const same = stepIndex == restartAt
+        stepIndex = restartAt
+        if (same) { const s = step; if (s != null) entered(s) }     // no change, so onChange won't
+        },
+
+    // Effects reach the canvas's edges. The machine finds an edge by walking
+    // the surface's children once, in a method; nothing reactive hangs on it.
+
+    apply(fx: Effect) {
+        if (fx.type == "clearPulse") { clearPulses(); return }
+        const e = fx.edge != null ? edge(fx.edge) : null
+        if (e == null) return
+        const ms = fx.durationMs ?? pulseDuration
+        if (fx.type == "pulse") e.runPulse(ms)
+        else if (fx.type == "pulseRoundTrip") e.runRoundTrip(ms)
+        else if (fx.type == "show") e.visible = true
+        else if (fx.type == "hide") e.visible = false
+        },
+    edges() -> FlowEdge[] {
+        const kids = (canvas?.surface.childViews ?? []) as View[]
+        return kids.filter((c) => (c as FlowEdge).runPulse != null).map((c) => c as FlowEdge)
+        },
+    edge(name: string) -> FlowEdge? {
+        return edges().find((e) => e.edgeId == name || e.label == name) ?? null
+        },
+    clearPulses() { for (const e of edges()) e.clearPulse() }
+    ]
+
+
+// ── The header ──────────────────────────────────────────────────────────────
+//
+// The step's number and message, and its button, as one chromeless node on
+// the canvas so they pan and zoom with the diagram. `flow` is the machine it
+// shows; the button calls the machine, and everything else reads it.
+
+class PhaseHeader extends FlowNode [ chrome = false, draggable = false, padding = 0,
+    flow: StepMachine? = null,
+    width = { contentWidth },
+    layout: SimpleLayout [ axis = x, spacing = 14, align = center ],
+    Text [ fontSize = 28, fontWeight = bold, wrap = false, text = { classroot.flow?.title ?? "" } ],
+    Text [ fontSize = 20, wrap = false, text = { classroot.flow?.message ?? "" } ],
+    go: Button [ primary = true, visible = { (classroot.flow?.actionLabel ?? "") != "" },
+        label = { classroot.flow?.actionLabel ?? "" },
+        disabled = { !(classroot.flow?.actionEnabled ?? false) },
+        onClick() { classroot.flow?.advance() }
+        ]
+    ]
+
+
+// ── A node of an explainer ──────────────────────────────────────────────────
+//
+// A title row with an ⓘ, then a body the use site fills (`defaultPlacement`).
+// The ⓘ opens `detail` in a dialog; it is there only when there is detail.
+// What a node shows in each phase is the use site's: its body's children
+// read `app.flow.phase` (or whichever machine the program names).
+
+class ExplainerNode extends FlowNode [ defaultPlacement = body,
+    title: string = "",
+    detail: string = "",
+    head: View [ width = 100%,
+        layout: SimpleLayout [ axis = x, spacing = 6, align = center ],
+        Text [ flexes = true, fontWeight = semibold, fontSize = 18, wrap = false, text = { classroot.title } ],
+        about: Control [ visible = { classroot.detail != "" }, width = 28, height = 28, cornerRadius = 14,
+            accessibilityLabel = { "About " + classroot.title },
+            fill = { hovered || pressed ? provided("theme").controlHovered : null },
+            press() { classroot.info.notice(classroot.title, classroot.detail) },
+            TextLabel [ x = center, y = center, fontSize = 17, textColor = { provided("theme").accent }, text = "ⓘ" ]
+            ]
+        ],
+    body: View [ width = 100%,
+        layout: SimpleLayout [ axis = y, spacing = 6 ]
+        ],
+    info: Dialog [ ]
+    ]

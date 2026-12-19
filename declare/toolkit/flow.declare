@@ -1,0 +1,346 @@
+/*
+# Flow toolkit — the canvas
+
+The classes an interactive explainer's diagram is made of: a canvas you pan and
+zoom, nodes you drag, and edges drawn between named points on them. A program
+includes this file and writes its nodes and edges as children of a `FlowCanvas`.
+
+- **`FlowCanvas`** holds the diagram. Its `panX`, `panY` and `zoom` are the
+  viewport; dragging the background pans, the wheel and a pinch zoom about the
+  pointer, and `fitToContent(pad)` frames everything once. Nodes and edges
+  written at a use site land in its `surface`, the one view the viewport moves.
+- **`FlowNode`** is a box in canvas coordinates: `x`, `y`, `width`, `height` as
+  the use site sets them. Dragging moves it; `snap` rounds the drop to a grid.
+  `port(name)` answers a point on its border for an edge to end at (a port).
+- **`FlowEdge`** is a leaf with a `draw()`: a cubic curve from one node's port
+  to another's, an arrowhead, a label a person can press, and a `pulse` — a dot
+  at that fraction of the way along, drawn only while 0 ≤ pulse ≤ 1. The edge
+  animates it itself: `runPulse(ms)` sends the dot along once, and
+  `runRoundTrip(ms)` sends it there and back with the arrowhead swapping ends
+  for the return. The step machine (`steps.declare`) calls these by `edgeId`.
+
+Port names are a side and, after a dash, where along it: `top`, `bottom`,
+`left`, `right` alone are the midpoint; `right-top` is a quarter of the way
+down the right side, `bottom-left` a quarter of the way along the bottom,
+`right-bottom` three quarters down. The curve leaves and arrives perpendicular
+to the side named.
+*/
+
+// A point. A method returns a schema, never a record written out in place.
+
+schema Pt [ x: number, y: number ]
+
+
+// ── The canvas ──────────────────────────────────────────────────────────────
+//
+// The viewport is three numbers; `surface` reads them and nothing else does.
+// Every gesture writes the three, and the point under the hand stays under
+// the hand: a drag moves the pan by exactly the pointer's travel, a zoom keeps
+// the canvas point under the pointer where it is. The grid is drawn on the
+// canvas itself, in screen space, from the same three numbers.
+
+class FlowCanvas [ clip = true,
+    panX: number = 0,
+    panY: number = 0,
+    zoom: number = 1,
+    minZoom: number = 0.2,
+    maxZoom: number = 4,
+    grid: number = 24,                  // canvas units between grid lines; 0 for none
+    gridInk: Color = { provided("theme").line },
+    defaultPlacement = surface,
+
+    // The screen point (x, y) keeps the canvas point under it while the zoom
+    // becomes the old one times `factor`.
+
+    zoomAbout(x: number, y: number, factor: number) {
+        const z = Math.max(minZoom, Math.min(maxZoom, zoom * factor))
+        const cx = (x - panX) / zoom
+        const cy = (y - panY) / zoom
+        zoom = z
+        panX = x - cx * z
+        panY = y - cy * z
+        },
+
+    // Frame every child of the surface, `pad` screen pixels in from the edges.
+    // Imperative by nature — it reads the geometry once and writes the
+    // viewport — so it is a method, called from a handler such as `onReady`.
+
+    fitToContent(pad: number) {
+        const kids = surface.childViews as View[]
+        if (kids.length == 0) return
+        let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity
+        for (const c of kids) {
+            if (!c.visible) continue
+            x0 = Math.min(x0, c.x); y0 = Math.min(y0, c.y)
+            x1 = Math.max(x1, c.x + c.width); y1 = Math.max(y1, c.y + c.height)
+            }
+        const bw = Math.max(1, x1 - x0), bh = Math.max(1, y1 - y0)
+        const z = Math.max(minZoom, Math.min(maxZoom, (width - 2 * pad) / bw, (height - 2 * pad) / bh))
+        zoom = z
+        panX = (width - bw * z) / 2 - x0 * z
+        panY = (height - bh * z) / 2 - y0 * z
+        },
+
+    // A drag on the background pans. A node declares its own drag, so a press
+    // that lands on one is the node's; this handler hears only the rest.
+
+    _px0: number = 0,
+    _py0: number = 0,
+    onDragStart(e: PointerEvent) { _px0 = panX; _py0 = panY },
+    onDrag(e: PointerEvent) { panX = _px0 + e.deltaX; panY = _py0 + e.deltaY },
+
+    // The wheel zooms about the pointer; a trackpad pinch arrives here too,
+    // with `e.pinch`, and is given the larger gain a pinch expects.
+
+    onWheel(e: WheelEvent) { zoomAbout(e.x, e.y, Math.exp(-e.deltaY * (e.pinch ? 0.01 : 0.0025))) },
+
+    // Two fingers: the same zoom, anchored on the values at the pinch's start.
+
+    _z0: number = 1,
+    _cx0: number = 0,
+    _cy0: number = 0,
+    onPinchStart(e: PinchEvent) {
+        const o = rootOrigin()
+        _z0 = zoom; _cx0 = e.center.x - o.x; _cy0 = e.center.y - o.y
+        },
+    onPinch(e: PinchEvent) {
+        const o = rootOrigin()
+        zoomAbout(e.center.x - o.x, e.center.y - o.y, _z0 * e.scale / zoom)
+        },
+
+    // The grid, in screen space: one line every `grid` canvas units, offset so
+    // it moves with the pan and spreads with the zoom.
+
+    draw(d: DrawContext) {
+        if (grid <= 0) return
+        const s = grid * zoom
+        if (s < 6) return
+        d.strokeStyle = gridInk
+        d.lineWidth = 1
+        d.globalAlpha = 0.6
+        d.beginPath()
+        for (let gx = ((panX % s) + s) % s; gx < d.w; gx = gx + s) { d.moveTo(gx, 0); d.lineTo(gx, d.h) }
+        for (let gy = ((panY % s) + s) % s; gy < d.h; gy = gy + s) { d.moveTo(0, gy); d.lineTo(d.w, gy) }
+        d.stroke()
+        },
+
+    // Tab and a screen reader take the diagram in reading order, top to
+    // bottom and left to right, whatever order the nodes and edges were
+    // declared in — edges usually come last, so they paint over the nodes.
+
+    surface: View [ x = { classroot.panX }, y = { classroot.panY }, scale = { classroot.zoom }, pivotX = 0, pivotY = 0,
+        tabOrder() {
+            // an edge's pressable part is its label, so an edge sorts by where that sits
+            const at = (v: View) => {
+                const tag = (v as FlowEdge).tag
+                return tag != null ? ({ x: v.x + tag.x, y: v.y + tag.y }) : ({ x: v.x, y: v.y })
+                }
+            // views within a band of each other read as one row, left to right
+            const row = (v: View) => Math.round(at(v).y / 48)
+            return this.tabDefault().slice().sort((p, q) => (row(p) - row(q)) || (at(p).x - at(q).x))
+            }
+        ]
+    ]
+
+
+// ── A node ──────────────────────────────────────────────────────────────────
+//
+// A node's place is its own `x` and `y`, in canvas units: the use site sets
+// them as numbers, and a drag assigns them. (A `{ }` on either would refuse the
+// drag; give a node that must not move `draggable = false` instead.) Its
+// content is whatever the use site writes inside it, stacked by the node's own
+// layout. `chrome = false` makes it a bare box, for a heading or a button that
+// should sit on the canvas without a card around it.
+
+class FlowNode [ width = 240, cornerRadius = 12, padding = 16,
+    nodeId: string = "",
+    draggable: boolean = true,
+    chrome: boolean = true,
+    snap: number = 8,                   // the grid a drop rounds to; 0 for none
+    magnetAt: number = 0.5,             // where along a side the `-magnet` port sits, 0–1
+    fill = { chrome ? provided("theme").surface : null },
+    stroke = { chrome ? Stroke(1, provided("theme").line) : null },
+    layout: SimpleLayout [ axis = y, spacing = 6 ],
+
+    // A point on the border, in canvas coordinates. See the header for names.
+
+    port(name: string) -> Pt {
+        const p = name.split("-")
+        const side = p[0]
+        const at = p.length > 1 ? p[1] : ""
+        const f = at == "top" || at == "left" ? 0.25 : at == "bottom" || at == "right" ? 0.75 : at == "magnet" ? magnetAt : 0.5
+        if (side == "top") return ({ x: x + width * f, y: y })
+        if (side == "bottom") return ({ x: x + width * f, y: y + height })
+        if (side == "left") return ({ x: x, y: y + height * f })
+        return ({ x: x + width, y: y + height * f })
+        },
+
+    // The outward direction of a side, for an edge's curve to leave along.
+
+    portDir(name: string) -> Pt {
+        const side = name.split("-")[0]
+        if (side == "top") return ({ x: 0, y: -1 })
+        if (side == "bottom") return ({ x: 0, y: 1 })
+        if (side == "left") return ({ x: -1, y: 0 })
+        return ({ x: 1, y: 0 })
+        },
+
+    // The drag: where the node stood at the press, plus the pointer's travel,
+    // which arrives in the surface's own units however the canvas is zoomed.
+
+    _x0: number = 0,
+    _y0: number = 0,
+    onDragStart(e: PointerEvent) { _x0 = x; _y0 = y },
+    onDrag(e: PointerEvent) {
+        if (!draggable) return
+        x = _x0 + e.deltaX
+        y = _y0 + e.deltaY
+        },
+    onDragEnd(e: DragEndEvent) {
+        if (!draggable) return
+        if (e.canceled) { x = _x0; y = _y0; return }
+        if (snap > 0) { x = Math.round(x / snap) * snap; y = Math.round(y / snap) * snap }
+        }
+    ]
+
+
+// ── An edge ─────────────────────────────────────────────────────────────────
+//
+// An edge's geometry derives from its two nodes: move either and the curve,
+// the arrowhead, the label and the pulse follow, because each is a constraint
+// on the nodes' `x`, `y`, `width` and `height`. The edge sizes itself to the
+// curve's hull plus a margin, so it draws in its own small box and takes no
+// presses of its own — a click on the curve's empty box reaches whatever is
+// beneath. Only the label is pressable: a `Control`, so the keyboard reaches
+// it too, and the use site says what a press means by writing `pressLabel()`.
+
+class FlowEdge [
+    from: FlowNode? = null,
+    to: FlowNode? = null,
+    fromPort: string = "right",
+    toPort: string = "left",
+    label: string = "",
+    labelAt: number = 50,               // where along the curve the label sits, 0–100
+    noArrow: boolean = false,
+    pulse: number = -1,                 // 0–1 draws a dot that far along; anything else, none
+    thickness: number = 1.5,
+    tint: Color = { provided("theme").textMuted },
+    pulseTint: Color = { provided("theme").accent },
+    margin: number = 14,                // room past the hull for the stroke, arrowhead and dot
+
+    pressLabel() { },
+
+    // The pulse's motion. `pulse` is the edge's own: an Animator inside the
+    // edge drives it 0→1 over `ms`, and a round trip runs a second leg back
+    // with `reverse` set, so the arrowhead swaps ends for the return. A step
+    // machine calls these by the edge's `edgeId` (or its label).
+
+    edgeId: string = "",
+    reverse: boolean = false,
+    _legs: number = 0,                  // return legs still to run after this one
+    mover: Animator [ attribute = pulse, from = 0, to = 1, duration = 1800, easing = quadBoth,
+        onStop() { classroot.legDone() }
+        ],
+    runPulse(ms: number) { _legs = 0; reverse = false; startLeg(0, 1, ms) },
+    runRoundTrip(ms: number) { _legs = 1; reverse = false; startLeg(0, 1, ms) },
+    clearPulse() { _legs = 0; mover.stop(); reverse = false; pulse = -1 },
+    startLeg(f: number, t: number, ms: number) {
+        pulse = f
+        mover.from = f; mover.to = t; mover.duration = ms
+        mover.start()
+        },
+    legDone() {
+        if (!mover.arrived) { pulse = -1; return }       // stopped mid-flight
+        if (_legs > 0) { _legs = _legs - 1; reverse = true; startLeg(1, 0, mover.duration); return }
+        reverse = false
+        pulse = -1
+        },
+
+    // The curve's four points, in canvas coordinates. The control points leave
+    // each port perpendicular to its side, a distance that grows with the
+    // span so a long edge bows gently and a short one still curves. With the
+    // other end ahead, it is never more than half the room there is, so an edge
+    // to a node far to the side and a little below doesn't swing out past both
+    // and across its neighbors; with the other end level or behind, the curve
+    // goes out by `reach` and loops round.
+
+    a: Pt = { from?.port(fromPort) ?? ({ x: 0, y: 0 }) },
+    b: Pt = { to?.port(toPort) ?? ({ x: 0, y: 0 }) },
+    reach: number = { Math.max(40, Math.hypot(b.x - a.x, b.y - a.y) * 0.35) },
+    c1: Pt = { classroot.out(a, b, from?.portDir(fromPort) ?? ({ x: 1, y: 0 })) },
+    c2: Pt = { classroot.out(b, a, to?.portDir(toPort) ?? ({ x: -1, y: 0 })) },
+    out(p: Pt, other: Pt, dir: Pt) -> Pt {
+        const ahead = (other.x - p.x) * dir.x + (other.y - p.y) * dir.y
+        return lead(p, dir, ahead > 0 ? Math.min(reach, Math.max(16, ahead / 2)) : reach)
+        },
+    lead(p: Pt, dir: Pt, k: number) -> Pt { return ({ x: p.x + dir.x * k, y: p.y + dir.y * k }) },
+
+    // The box: the hull of the four points, plus the margin. Set with `{ }`,
+    // so nothing can drag an edge out of place.
+
+    x = { Math.min(a.x, b.x, c1.x, c2.x) - margin },
+    y = { Math.min(a.y, b.y, c1.y, c2.y) - margin },
+    width = { Math.max(a.x, b.x, c1.x, c2.x) - Math.min(a.x, b.x, c1.x, c2.x) + 2 * margin },
+    height = { Math.max(a.y, b.y, c1.y, c2.y) - Math.min(a.y, b.y, c1.y, c2.y) + 2 * margin },
+
+    // A point along the curve, in the edge's own coordinates.
+
+    at(t: number) -> Pt {
+        const u = 1 - t
+        const px = u * u * u * a.x + 3 * u * u * t * c1.x + 3 * u * t * t * c2.x + t * t * t * b.x
+        const py = u * u * u * a.y + 3 * u * u * t * c1.y + 3 * u * t * t * c2.y + t * t * t * b.y
+        return ({ x: px - x, y: py - y })
+        },
+
+    draw(d: DrawContext) {
+        const p0 = at(0), p3 = at(1)
+        d.strokeStyle = tint
+        d.fillStyle = tint
+        d.lineWidth = thickness
+        d.lineCap = "round"
+        d.lineJoin = "round"
+        d.beginPath()
+        d.moveTo(p0.x, p0.y)
+        d.bezierCurveTo(c1.x - x, c1.y - y, c2.x - x, c2.y - y, p3.x, p3.y)
+        d.stroke()
+        if (!noArrow) {
+            // the arrowhead points along the curve's tangent at its end: from
+            // c2 to b, or, on a round trip's return leg, from c1 back to a
+            const tip = reverse ? p0 : p3
+            const dx = reverse ? a.x - c1.x : b.x - c2.x
+            const dy = reverse ? a.y - c1.y : b.y - c2.y
+            const len = Math.max(1, Math.hypot(dx, dy))
+            const ux = dx / len, uy = dy / len
+            const size = 10
+            d.beginPath()
+            d.moveTo(tip.x, tip.y)
+            d.lineTo(tip.x - ux * size - uy * size * 0.5, tip.y - uy * size + ux * size * 0.5)
+            d.lineTo(tip.x - ux * size + uy * size * 0.5, tip.y - uy * size - ux * size * 0.5)
+            d.closePath()
+            d.fill()
+            }
+        if (pulse >= 0 && pulse <= 1) {
+            const q = at(pulse)
+            d.fillStyle = pulseTint
+            d.globalAlpha = 0.25
+            d.beginPath(); d.arc(q.x, q.y, 11, 0, Math.PI * 2); d.fill()
+            d.globalAlpha = 1
+            d.beginPath(); d.arc(q.x, q.y, 6, 0, Math.PI * 2); d.fill()
+            }
+        },
+
+    // The label: a pill on the curve, centered on its point. Drawn text is
+    // pixels a screen reader never hears, so the label is a Text in a Control.
+
+    tag: Control [ visible = { classroot.label != "" }, height = 28, cornerRadius = 14, padding = [0, 10, 0, 10],
+        pt: Pt = { classroot.at(classroot.labelAt / 100) },
+        x = { pt.x - width / 2 },
+        y = { pt.y - height / 2 },
+        fill = { hovered || pressed ? provided("theme").controlHovered : provided("theme").surface },
+        stroke = { Stroke(1, provided("theme").line) },
+        accessibilityLabel = { classroot.label },
+        press() { classroot.pressLabel() },
+        TextLabel [ x = center, y = center, fontSize = 14, wrap = false,
+            textColor = { provided("theme").textMuted }, text = { classroot.label } ]
+        ]
+    ]
