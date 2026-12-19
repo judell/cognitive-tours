@@ -8,7 +8,8 @@ const axe = require.resolve("axe-core/axe.min.js");
 const dist = new URL("../dist/", import.meta.url);
 const waypoint = (id, label, x) => ({
   id, label, type: "Goal", position: { x, y: 40 }, diagramId: "d-map",
-  description: "A [reference](https://example.org/) and [unsafe](javascript:alert) " + "long".repeat(50)
+  description: "A [reference](https://example.org/) and [unsafe](javascript:alert) " + "long".repeat(50) +
+    "\n\n**Try it:** move this box.\n\nThe end."
 });
 const diagram = {
   diagram: { id: "d-map", name: "Overview" },
@@ -84,6 +85,8 @@ try {
       await page.keyboard.press("Enter");
       await heading("An idea");
       await text.getByRole("link", { name: "reference" }).waitFor();
+      await text.getByText("The end.").waitFor();
+      assert.equal(await text.locator("strong", { hasText: "Try it:" }).count(), editable ? 1 : 0);   // only where it can be tried
       assert.equal(await text.getByRole("link", { name: "unsafe" }).count(), 0);
       await check();
       await press("Open Detail");

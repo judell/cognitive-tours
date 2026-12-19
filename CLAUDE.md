@@ -266,6 +266,7 @@ The viewer's features, one line each. The detail is in `declare/README.md` (what
 - **Commit commits** (Dec 18, `commit-map-directly`): the review's **Commit** makes one git commit of the map (`POST api/commit`), exactly as listed, with a message made from the list; no agent, no Worklist, no push
 - **Links turn when a box is dropped; an end can be dragged to another box** (Dec 18, `editing-batch`): `faceLinks()` at the drop; `set-link` takes `source` and `target`, keeping label, symbols and line
 - **Cross out and Replace** (Dec 18, `cross-out-and-replace`): a red X on a waypoint that was true and has changed (`crossedOut`), and a new box beside it linked "replaced by"; for mistakes, Delete
+- **"Try it:" paragraphs show only where the map can be edited** (Dec 18, `whats-new-tour`): `app.readable()`, for the card, Text view and tour descriptions
 - **Select several waypoints** (Dec 18, `editing-batch`): Shift-click and Shift-drag, a ring and a small bar; move them or delete them as one write (`move-many`, `delete-waypoints`), one Undo
 - **Not ported from the React app** (bring back on demand): Reverse and Unpin on a link, setting "Opens" on an existing waypoint from elsewhere, make-room, Arrange around frame
 

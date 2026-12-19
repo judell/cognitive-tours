@@ -296,6 +296,27 @@ export default async ({ drive, expect, page }) => {
   expect(byName(await atlas())).toEqual(byName(present));
   expect(Object.keys(server.texts()).length).toBe(8);
 
+  // ── 8. A paragraph that begins "Try it:" shows only where the map can be edited; the rest of the
+  //       description reads the same, and the record keeps it.
+  const words = "First.\n\n**Try it:** move a box,\nthen undo it.\n\nSay *Try it:* here.\n\nTry it: again.";
+  await drive.call("app", "describe", PODCAST, words);
+  await drive.settleData();
+  await drive.call("app", "openCard", PODCAST);
+  await drive.settleMotion();
+  const read = (on) => page.evaluate((on) => {
+    const a = window.__declare.find("app"), was = a.editable;
+    a.editable = on;
+    const said = a.card.body.content.childViews.map((v) => v.text).find((t) => typeof t == "string" && t.startsWith("First."));
+    const all = [said, a.readable("**Try it:** alone."), a.readable("No trying.")];
+    a.editable = was;
+    return all;
+  }, on);
+  expect(await read(true)).toEqual([words, "**Try it:** alone.", "No trying."]);
+  expect(await read(false)).toEqual(["First.\n\nSay *Try it:* here.", "", "No trying."]);
+  expect((await atlas()).flatMap((f) => f.waypoints).find((w) => w.id == PODCAST).description).toBe(words);
+  await drive.call("app", "undo");
+  await drive.settleData();
+
   // The map files are untouched.
   expect(maps()).toEqual(before);
 };

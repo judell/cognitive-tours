@@ -296,7 +296,7 @@
         if (!app.touring) title.textContent = current.label;
         if (app.previewing) content.append(el("h2", current.label));
         content.append(el("p", current.type + " · " + app.diagramName(here) + (current.crossedOut ? " · Crossed out" : "")),
-          description(current.description || "No description yet."));
+          description(app.readable(current.description || "") || "No description yet."));
         const links = actions();
         if (current.opensDiagramId) links.append(button("Open " + app.diagramName(current.opensDiagramId), () => go(current.opensDiagramId)));
         if (!app.touring) links.append(button("Close waypoint", () => act(() => app.closeCard())));
@@ -318,7 +318,7 @@
           if (at) target.setAttribute("aria-current", "step");
           stops.append(el("li", target));
         }
-        const list = details(t.name + " · " + t.stops.length + " stops", description(t.description || ""), stops);
+        const list = details(t.name + " · " + t.stops.length + " stops", description(app.readable(t.description || "")), stops);
         if (app.editable && tour?.id !== t.id) list.append(button("Edit tour", () => act(() => {
           app.touring = false;
           app.tourId = t.id;

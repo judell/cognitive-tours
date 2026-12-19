@@ -1020,7 +1020,7 @@ App [ appName = "Cognitive Tours · Overview", theme = SanFrancisco,
             ],
         tourTitle: Text [ visible = { app.touring }, width = 100%, fontSize = { app.ts(12) },
             textColor = { provided("theme").textMuted }, text = { (app.pickedTour?.name ?? "") + (app.previewing ? " · Paused at " + app.tour.title : "") },
-            tooltipLabel = { app.tourTip(app.pickedTour?.description ?? "") } ],
+            tooltipLabel = { app.tourTip(app.readable(app.pickedTour?.description ?? "")) } ],
         body: View [ width = 100%, scrolls = y,
             height = { Math.min(content.height, app.height * (app.sideDock ? 0.65 : 0.33)) },
             // The words are edited where they are shown. The title is a field that looks like
@@ -1045,7 +1045,7 @@ App [ appName = "Cognitive Tours · Overview", theme = SanFrancisco,
                 Markdown [ visible = { !app.editingText }, width = 100%, fontSize = { app.ts(14) }, codeSize = { app.ts(13) }, lineHeight = 1.35,
                     textColor = { provided("theme").text },
                     onLink(href: string) { app.followCardLink(href, "") },
-                    text = { app.cardShown?.description || "No description yet." } ],
+                    text = { app.readable(app.cardShown?.description ?? "") || "No description yet." } ],
                 words: MapField [ exists = { app.editingText }, width = 100%, multiline = true, wrap = true, fontSize = { app.ts(14) },
                     height = { Math.min(Math.max(contentHeight, 96), 320) },
                     accessibilityLabel = "Description", placeholder = "Description, in Markdown",
@@ -2462,6 +2462,12 @@ App [ appName = "Cognitive Tours · Overview", theme = SanFrancisco,
     touring: boolean = false,
     editingTour: boolean = false,
     // The tooltip sizes itself to explicit lines.
+    // A description as it is read. A paragraph that begins "Try it:" asks for an edit, so it shows
+    // only where the map can be edited (Jon, Dec 18: "suppress try it in viewer-only mode").
+    readable(description: string) -> string {
+        if (editable) return description
+        return description.replace(/(^|\n[ \t]*\n)(\*\*)?Try it:[^\n]*(\n(?![ \t]*\n)[^\n]+)*/g, "").trim()
+        },
     tourTip(description: string) -> string {
         return description.split("\n").map((paragraph) => {
             let line = "", result = ""

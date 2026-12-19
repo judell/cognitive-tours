@@ -249,3 +249,9 @@ Undo took back deletes only, the last 20, from a list in one browser tab. Jon: "
 Not done: a separate Redo button (⇧⌘Z or a dimmed row does it), and grouping of edits made close together.
 
 Checked: `routes.mjs`, `undo.mjs`, the rest of the viewer's checks, the Pages build with its accessibility check, and a walk in Chromium against a server on a scratch map.
+
+## "Try it" only where it can be tried (Dec 18, `whats-new-tour`)
+
+The tour **What's new · decisions and actions** (this repo's map) ends many stops with a **Try it:** paragraph, which makes no sense on Pages, where nothing can be edited. Jon: "suppress try it in viewer-only mode". `app.readable()` drops a description's paragraphs that begin "Try it:" (bold or not) unless the map is editable; the card, Text view and a tour's description all read through it. The words stay in the file, and no field was added for them.
+
+Checked: `edit.mjs`, `accessibility.mjs` (both modes), and the tour read view-only in a browser.
