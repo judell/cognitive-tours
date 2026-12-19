@@ -270,6 +270,8 @@ export default async ({ drive, expect, page }) => {
   await drive.settleData();
   await drive.settleMotion();
   expect(await drive.read("app.touring")).toBe(true);
+  await drive.click("app.tools.next");   // the first press shows stop 1
+  await drive.settleMotion();
   await expect.hidden("app.card.header.typePick");
   await drive.key("Escape");   // ends the tour: a stop's card has no End tour (Dec 14)
   await drive.settleMotion();

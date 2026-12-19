@@ -652,6 +652,7 @@ class WaypointBox extends FlowNode [ width = { app.waypointWidth(:label, :type, 
         else if (app.touring && app.tour.steps.some((s) => s.id == :id)) {
             app.cardId = ""
             app.selected = null
+            app.begun = true
             app.tour.jump(:id)
             }
         else app.openCard(:id)
@@ -894,7 +895,7 @@ App [ appName = "Cognitive Tours · Overview", theme = SanFrancisco,
         if (touring && !previewing) { tourId = ""; touring = false }
         cardId = ""; editingText = false
         },
-    cardShown: Waypoint? = { app.cardRecord ?? (app.touring ? app.stopRecord : null) },
+    cardShown: Waypoint? = { app.cardRecord ?? (app.touring && !app.waiting ? app.stopRecord : null) },
     // The waypoint's card sits as close to its waypoint as it can while covering as little of
     // the diagram as it can, tour or not; it needn't be in a corner (Jon, Dec 13). It never
     // covers its own waypoint or the toolbar unless nothing else fits. On a tour (not paused on
@@ -970,7 +971,7 @@ App [ appName = "Cognitive Tours · Overview", theme = SanFrancisco,
             if (cost < least) { least = cost; panelX = l; panelY = t }
             }
         },
-    keyBindings = { [...(cardShown || selected || chosen.length > 0 ? [({ key: "Escape", command: "escape" })] : []),
+    keyBindings = { [...(cardShown || waiting || selected || chosen.length > 0 ? [({ key: "Escape", command: "escape" })] : []),
         ...(touring ? [({ key: "ArrowRight", command: "keyNextStop" }), ({ key: "ArrowLeft", command: "keyPrevStop" })] : []),
         ...(selected && editable ? [({ key: "Delete", command: "deleteSelected" }), ({ key: "Backspace", command: "deleteSelected" })] : []),
         ...(choosing && chosen.length > 0 ? [({ key: "Delete", command: "deleteChosen" }), ({ key: "Backspace", command: "deleteChosen" })] : []),
@@ -1352,8 +1353,8 @@ App [ appName = "Cognitive Tours · Overview", theme = SanFrancisco,
         const sid = stops[n - 1].waypointId
         cardId = ""; editingText = false; editingTour = false
         // jump() is silent when the index doesn't move, so the stop is shown here too.
-        if (touring && tourId == t) { tour.jump(sid); showStop(sid); return }
-        tourId = t; touring = true
+        if (touring && tourId == t) { begun = true; tour.jump(sid); showStop(sid); return }
+        tourId = t; touring = true; begun = n > 1 || textOpen
         afterSettle(() => { app.fitTour(); app.tour.jump(sid); app.showStop(sid) })
         },
     trackChanges = ["diagramId", "ready"],
@@ -2497,6 +2498,21 @@ App [ appName = "Cognitive Tours · Overview", theme = SanFrancisco,
             return result + line
             }).join("\n")
         },
+    // A tour entered at its first stop waits there: the diagram with no card over it, and Next
+    // pulsing in the toolbar (Jon, Dec 18: "the first waypoint's modal is intrusive. hide it and
+    // pulse the arrow to indicate it starts the tour"). The first press of Next, → or a stop's box
+    // begins it, and then every stop shows its card, the first included. Text view covers no
+    // diagram and shows stop 1 at once, so a tour opened there, or Text view opened on one, has begun.
+    begun: boolean = true,
+    waiting: boolean = { app.touring && !app.begun },
+    waitWatch: Node [ on: boolean = { app.waiting }, trackChanges = ["on"],
+        onChange() {
+            afterSettle(() => {
+                const n = app.tour.steps.length
+                if (app.waiting) Accessibility.announce("Tour " + (app.pickedTour?.name ?? "") + ", " + n + (n == 1 ? " stop" : " stops") + ". Next starts it.")
+                })
+            }
+        ],
     // The tour picked from the Tours menu; until one is, the machine holds the map's first tour
     // (nothing shows it until a tour starts).
     tourId: string = "",
@@ -2591,10 +2607,10 @@ App [ appName = "Cognitive Tours · Overview", theme = SanFrancisco,
     stopRecord: Waypoint? = { (app.shown.value?.waypoints ?? []).find((w) => w.id == app.tour.stepId) ?? null },
     // The machine's steps follow the tour picked, after this settle, so it starts over then.
     startTour(id: string) {
-        tourId = id; touring = true; editingTour = false; cardId = ""; editingText = false
+        tourId = id; touring = true; begun = textOpen; editingTour = false; cardId = ""; editingText = false
         afterSettle(() => { app.fitTour(); app.tour.restart() })
         },
-    nextStop() { cardId = ""; tour.advance() },
+    nextStop() { cardId = ""; if (waiting) begun = true; else tour.advance() },
     prevStop() { cardId = ""; const s = tour.steps[tour.stepIndex - 1]; if (s) tour.jump(s.id) },
     // The arrow keys step as Prev and Next do, and flash the arrow in the toolbar, so a step by
     // the keyboard shows where a click would have gone (Jon, Dec 14). A disabled arrow doesn't flash.
@@ -2661,7 +2677,11 @@ App [ appName = "Cognitive Tours · Overview", theme = SanFrancisco,
             app.pickBoxes([])
             const link = curveAt(e)
             if (link) link.pressLabel()
-            else { app.closeCard(); app.selected = null }
+            else {
+                // A tour waiting to start has no card to close, so a press on the diagram leaves it be.
+                if (!app.waiting || app.previewing) app.closeCard()
+                app.selected = null
+                }
             },
         onDoubleClick(e: PointerEvent) { if (app.editable && !curveAt(e)) app.addWaypoint((e.x - this.panX) / this.zoom, (e.y - this.panY) / this.zoom) },
         nodeById(id: string) -> FlowNode? {
@@ -2757,9 +2777,20 @@ App [ appName = "Cognitive Tours · Overview", theme = SanFrancisco,
         prev: Glyph [ visible = { app.touring }, shape = "left", fill = { pressed ? provided("theme").controlPressed : null }, size = 20, weight = 2, ink = { provided("theme").text },
             accessibilityLabel = "Prev", tooltipLabel = { app.stopTitle(app.tour.stepIndex - 1) },
             disabled = { app.tour.stepIndex == 0 }, press() { app.prevStop() } ],
-        next: Glyph [ visible = { app.touring }, shape = "right", fill = { pressed ? provided("theme").controlPressed : null }, size = 20, weight = 2, ink = { provided("theme").text },
-            accessibilityLabel = "Next", tooltipLabel = { app.stopTitle(app.tour.stepIndex + 1) },
-            disabled = { !app.tour.actionEnabled }, press() { app.nextStop() } ],
+        // Next pulses while a tour waits to start: filled, with a ring going out from it. Where
+        // the system asks for less motion, it is filled and still.
+        next: Glyph [ visible = { app.touring }, shape = "right", size = 20, weight = 2, lit = { app.waiting },
+            fill = { app.waiting ? provided("theme").accent : pressed ? provided("theme").controlPressed : null },
+            ink = { app.waiting ? provided("theme").accentTextColor : provided("theme").text },
+            accessibilityLabel = "Next", tooltipLabel = { app.waiting ? "Start the tour: " + app.stopTitle(0) : app.stopTitle(app.tour.stepIndex + 1) },
+            disabled = { !app.waiting && !app.tour.actionEnabled }, press() { app.nextStop() },
+            ring: View [ visible = { app.waiting && !app.accessibilitySettings.reduceMotion }, pointerEvents = "none",
+                out: number = 0,
+                x = { -9 * this.out }, y = { -9 * this.out }, width = { app.tools.next.width + 18 * this.out }, height = { app.tools.next.height + 18 * this.out },
+                cornerRadius = { 6 + 9 * this.out }, stroke = { Stroke(3, provided("theme").accent) }, opacity = { 1 - this.out },
+                beat: Animator [ attribute = out, from = 0, to = 1, duration = 1400, repeat = { Infinity }, started = { app.waiting && !app.accessibilitySettings.reduceMotion } ]
+                ]
+            ],
         zoomIn: Glyph [ shape = "plus", size = 20, weight = 2, ink = { provided("theme").text },
             accessibilityLabel = "Zoom in", tooltipLabel = "Zoom in", press() { app.zoomBy(1.25) } ],
         zoomOut: Glyph [ shape = "minus", size = 20, weight = 2, ink = { provided("theme").text },

@@ -128,6 +128,7 @@
     const app = event.detail;
     if (app.textOpen) return;
     app.textOpen = true;
+    app.begun = true;   // a tour waiting at stop 1 is read here at once
     const modal = el("dialog");
     modal.className = "ct-reader";
     modal.setAttribute("aria-label", "Text view");

@@ -81,6 +81,9 @@ export default async ({ drive, expect, page }) => {
   expect(await drive.read("app.touring")).toBe(true);
   expect(await drive.read("app.tourRecord.name")).toBe("The transcription pipeline");
   expect(await drive.read("app.tour.stepIndex")).toBe(0);
+  await drive.click("app.tools.next");   // the first press shows stop 1
+  await drive.settleMotion();
+  expect(await drive.read("app.tour.stepIndex")).toBe(0);
   await expect.text("app.card.header.stepper.count", "1 of 16");
   await drive.click("app.tools.tours");
   await drive.settleMotion();

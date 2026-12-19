@@ -34,6 +34,8 @@ try {
     await page.waitForFunction(() => window.__declare?.find("app")?.tours.length && window.__declare.find("app").ping.loaded);
     assert.equal(await page.evaluate(() => window.__declare.find("app").editable), editable);
     await page.evaluate(() => window.__declare.find("app").startTour("t"));
+    await page.waitForFunction(() => window.__declare.find("app").waiting);
+    await page.keyboard.press("ArrowRight");   // the first press shows stop 1
     const link = name => page.getByRole("link", { name, exact: true });
     const state = () => page.evaluate(() => {
       const a = window.__declare.find("app");

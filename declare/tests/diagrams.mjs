@@ -219,6 +219,7 @@ export default async ({ drive, expect, page }) => {
     const says = await page.evaluate((id) => window.__declare.find("app").canvas.nodeById(id).door.accessibilityLabel, POD);
     await drive.call("app", "goThrough", POD);
     await drive.settleMotion();
+    expect([await drive.read("app.waiting"), await drive.read("app.card.visible")]).toEqual([await drive.read("app.touring"), false]);   // a tour waits, with no card
     return [says, await drive.read("app.location"), await drive.read("app.touring")];
   };
   await page.evaluate(() => {                                // on the page only: the fixture's one tour is on Overview

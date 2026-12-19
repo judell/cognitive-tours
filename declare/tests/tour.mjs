@@ -59,10 +59,26 @@ export default async ({ drive, expect, page }) => {
   await drive.settleMotion();
   await page.getByRole("menuitemradio", { name: /The transcription pipeline/ }).click();
   await drive.settleMotion();
-  await check(0);
+  // It waits at stop 1 (Dec 18): the diagram with no card, Next pulsing and saying what it does.
+  const labelOf = (id) => page.evaluate((id) => window.__declare.find("app").files.flatMap((f) => f.waypoints).find((w) => w.id == id).label, id);
+  const waits = async () => {
+    const tid = await drive.read("app.tourId");
+    expect([await drive.read("app.touring"), await drive.read("app.waiting"), await drive.read("app.card.visible"), await drive.read("app.tour.stepIndex"), await drive.read("app.location")])
+      .toEqual([true, true, false, 0, `${where[0]}/${tid}/1`]);
+    expect([await drive.read("app.tools.next.ring.visible"), await drive.read("app.tools.next.ring.beat.running")]).toEqual([true, true]);
+    expect(await drive.read("app.tools.next.tooltipLabel")).toBe("Start the tour: " + await labelOf(stops[0]));
+    expect(await drive.read("app.tools.next.disabled")).toBe(false);
+  };
+  const started = async () => {
+    expect([await drive.read("app.waiting"), await drive.read("app.tools.next.ring.visible"), await drive.read("app.tools.next.ring.beat.running")]).toEqual([false, false, false]);
+    await check(0);
+  };
+  await waits();
+  await drive.click("app.tools.next");   // the first press shows stop 1
+  await drive.settleMotion();
+  await started();
   // Prev and Next are arrows named Prev and Next, each telling its neighbour's title; the count
   // reads "1 of 16", said "Stop 1 of 16".
-  const labelOf = (id) => page.evaluate((id) => window.__declare.find("app").files.flatMap((f) => f.waypoints).find((w) => w.id == id).label, id);
   await expect(page.getByRole("button", { name: "Next", exact: true })).toBeVisible();
   await expect(page.getByRole("button", { name: "Prev", exact: true })).toBeVisible();
   expect(await drive.read("app.tools.next.tooltipLabel")).toBe(await labelOf(stops[1]));
@@ -117,6 +133,46 @@ export default async ({ drive, expect, page }) => {
   await page.goForward();
   await drive.settleMotion();
   await check(7);
+
+  // A URL that names stop 1 waits too. → starts it, and so does the stop's box; a press on the
+  // diagram leaves it waiting, a waypoint off the tour can be read meanwhile, Escape ends it.
+  const first = `#${where[0]}/${tid}/1`;
+  await openAt(first);
+  await waits();
+  await drive.key("ArrowRight");
+  await drive.settleMotion();
+  await started();
+  await drive.key("ArrowRight");
+  await drive.settleMotion();
+  await check(1);
+  await page.goBack();                    // stop 1 again, already started
+  await drive.settleMotion();
+  await check(0);
+  await openAt(first);
+  await page.evaluate(() => { const c = window.__declare.find("app").canvas; c.onClick({ x: 3, y: c.height - 3, shift: false }); });
+  await drive.settleMotion();
+  await waits();
+  const off = await page.evaluate((on) => window.__declare.find("app").shown.value.waypoints.find((w) => !on.includes(w.id)).id, stops);
+  await drive.call("app", "openCard", off);
+  await drive.settleMotion();
+  expect([await drive.read("app.previewing"), (await drive.read("app.cardShown")).id]).toEqual([true, off]);
+  await drive.key("Escape");
+  await drive.settleMotion();
+  await waits();
+  await page.evaluate((id) => window.__declare.find("app").canvas.nodeById(id).onClick({ shift: false }), stops[0]);
+  await drive.settleMotion();
+  await started();
+  await openAt(first);
+  await drive.key("Escape");
+  await drive.settleMotion();
+  expect([await drive.read("app.touring"), await drive.read("app.waiting"), await drive.read("app.location")]).toEqual([false, false, where[0]]);
+
+  // Less motion: Next is marked, and still.
+  const motion = (value) => page.emulateMediaFeatures([{ name: "prefers-color-scheme", value: "light" }, { name: "prefers-reduced-motion", value }]);
+  await motion("reduce");
+  await openAt(first);
+  expect([await drive.read("app.waiting"), await drive.read("app.tools.next.lit"), await drive.read("app.tools.next.ring.visible"), await drive.read("app.tools.next.ring.beat.running")]).toEqual([true, true, false, false]);
+  await motion("no-preference");
 
   // A tour or stop that isn't there opens the bare diagram, with no tour.
   for (const bad of [`#${TX}/t-no-such-tour/3`, `#${TX}/${tid}/99`, `#${TX}/${tid}/0`]) {

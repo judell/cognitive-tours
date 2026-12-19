@@ -42,6 +42,9 @@ export default async ({ drive, expect, page }) => {
   await page.getByRole("menuitemradio").first().click();
   await drive.settleMotion();
   expect(await drive.read("app.touring")).toBe(true);
+  await drive.click("app.tools.next");   // the first press shows stop 1
+  await drive.settleMotion();
+  await drive.waitReal(300);
   expect(await drive.read("app.card.tourPart")).toBe(null);
   // On a tour the line says how to step it; an arrow key steps it and flashes the toolbar's arrow.
   const STEP = ". The arrow keys step through the tour, or click the arrows at the top right.";

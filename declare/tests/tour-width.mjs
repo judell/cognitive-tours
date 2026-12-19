@@ -57,6 +57,8 @@ export default async ({ drive, expect, page }) => {
     await page.goto(url.toString());
     await ready();
     expect(await drive.read("app.touring")).toBe(true);
+    await drive.key("ArrowRight");   // the first press shows stop 1
+    await drive.settleMotion();
     for (let i = 1; i <= STOPS; i++) {
       const s = await seen();
       const at = `${w} px, stop ${i}`;

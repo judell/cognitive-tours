@@ -129,6 +129,8 @@ export default async ({ drive, expect, page }) => {
   await page.getByRole("menuitemradio", { name: /A quick look/ }).click();
   await drive.settleMotion();
   expect(await drive.read("app.touring")).toBe(true);
+  await drive.click("app.tools.next");   // the first press shows stop 1
+  await drive.settleMotion();
   await expect.text("app.card.header.stepper.count", "1 of 3");
   await drive.click("app.tools.next");
   await drive.settleMotion();
