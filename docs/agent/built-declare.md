@@ -344,3 +344,14 @@ Messages were in the top bar, in whatever the trail and the toolbar left. Under 
 - **`top`** is one line high whatever the trail's length.
 
 Checked: `log.mjs` (what wins, what doesn't move), `undo`, `tour-edit`, `appear`, `commit` and `readonly`, which looked for messages elsewhere, `select` (in a window 28 taller, so a card doesn't cover the box it clicks next), a look at three widths in Chromium and WebKit, and the rest of the viewer's checks.
+
+## Pages builds on upstream main again (Dec 19, `repin-declare-after-47`)
+
+The pin was the fork's `7a74f77f`, from before upstream's `fcc9ec99` ("Rows share nothing", its issue 47), so the published viewer could still meet the constraint cycle at startup that it fixes. The workflow and the README's setup now name upstream main, `c05698186fe928fc784f722089e787a753994849`.
+
+- **It has the fork's fixes this viewer needs:** issues 2, 3 and 4 went in upstream as PR 46 (`5bfdac49`). Left behind is `Table.showRow`, which the viewer doesn't use.
+- **Not in it:** the fork's `2732d6af`, the canvas's reading order found again when boxes are replaced. So `accessibility.mjs` keeps its exception for that fault until a pin has the fix.
+- **Still checked out from `judell/declarelang`,** which has no branch with this commit: GitHub serves it through the fork. The workflow's own fetch was tried and gave the same files as upstream.
+- **The local editor isn't affected.** It runs on whatever `~/declarelang` has built.
+
+Checked against a clean checkout of that commit: all 23 viewer scripts, `readonly`, `routes.mjs` (1767), the Pages build, `startup.mjs --smoke`, and `accessibility.mjs`, once at full speed and four times with the CPU slowed.

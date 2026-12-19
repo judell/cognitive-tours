@@ -124,7 +124,7 @@ command. Set `DECLARE_HOME` for a checkout elsewhere.
 
 ```sh
 git clone https://github.com/davidtemkin/declarelang ../declarelang
-git -C ../declarelang checkout eb4437cfab3364afd2b60406af93dcc247d4ec9b
+git -C ../declarelang checkout c05698186fe928fc784f722089e787a753994849
 npm ci --prefix ../declarelang --ignore-scripts
 node declare/build.mjs
 ```

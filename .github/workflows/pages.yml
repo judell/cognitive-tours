@@ -36,7 +36,7 @@ jobs:
           # Our fork, where the engine fixes this viewer needs are made first. To move to newer
           # engine work, change this commit: the change itself triggers the rebuild.
           repository: judell/declarelang
-          ref: 7a74f77faab1335adc27622dd288f0737cd2bad2 # studio-fixes on Dec 18 2026 (upstream main at eb4437cf + fixes for fork issues 2, 3, 4)
+          ref: c05698186fe928fc784f722089e787a753994849 # upstream main on Dec 19 2026 (has fcc9ec99, rows share nothing, and the fixes for fork issues 2, 3, 4, as PR 46); GitHub serves it through the fork
           path: declarelang
           persist-credentials: false
       - run: npm ci --prefix declarelang --ignore-scripts --no-audit --no-fund
