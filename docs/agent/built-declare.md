@@ -312,3 +312,13 @@ With boxes packed together, half the numbers on a tour were under the next box. 
 - **Not inside the box:** a narrow box has no room beside its type, and growing it when a tour starts would break up the packing.
 
 Checked: `groups.mjs`, `tour.mjs`, `accessibility.mjs`, the group on this map in Chromium and WebKit at desktop and phone widths, and the rest of the viewer's checks.
+
+## Every try at a link's end is logged (Dec 19, `log-link-drops`)
+
+Jon, reattaching a link: "sometimes works across boxes sometimes not. if you can't see that let's instrument so you can". The history had the six drops that worked; one that comes to nothing left no trace, and the same drags made by a script all worked.
+
+- **`link-grab`, `link-drop` and `link-miss`** in the map's log (README's Log vocabulary): what was pressed, where it was let go, where the end went, and why nowhere. Ids and numbers, no words.
+- **The press is heard on the window, before anything answers it** (`watchPresses()`), so one that something else takes is seen too.
+- How links behave is unchanged.
+
+Checked: `log.mjs` (each outcome but `not-home` and `same-point`), `links.mjs` unchanged, and the rest of the viewer's checks.

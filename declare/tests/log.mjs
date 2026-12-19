@@ -8,6 +8,8 @@
 //   than the page, and that stays after a write that works (the other messages clear);
 //   uncaught errors and unhandled rejections (op=uncaught, op=rejection) are sent, at most 20 a
 //   page load, a budget of their own, so failed writes are still told after it is spent;
+//   each try at a link's end sends op=link-grab and op=link-drop, and a press that just misses the
+//   ring op=link-miss;
 //   an api/log that fails is not reported again, so logging can't loop.
 // ([reload] lines: live.mjs.)
 // The page's requests to api/ping, retitle, describe and log are answered here (Chrome's Fetch
@@ -165,6 +167,72 @@ export default async ({ drive, expect, page }) => {
   await drive.key("Enter");
   await quiet();
   expect(failed().length).toBe(5);   // two more from the silent and older writes above
+
+  // A try at a link's end: a line for the press that takes the ring, and one for the drop, saying where
+  // it went or why nowhere; a press that just misses the ring is a line too. Pointer and keys are real.
+  await drive.key("Escape");
+  await drive.key("Escape");
+  await drive.settleMotion();
+  const tries = () => logs.filter((l) => l.op.startsWith("link-"));
+  const LINK = await page.evaluate(() => {
+    const a = window.__declare.find("app"), e = a.shown.value.edges.find((e) => a.isHome(e.source) && a.isHome(e.target));
+    a.selectLink(a.canvas.edgeById(e.id));
+    return e.id;
+  });
+  await drive.settleMotion();
+  const spots = () => page.evaluate((id) => {
+    const a = window.__declare.find("app"), c = a.canvas, z = c.zoom, k = c.edgeById(id), at = (x, y) => [c.x + c.panX + x * z, c.y + c.panY + y * z], b = k.to;
+    const up = (xy) => { let v = a.viewAt(...xy); while (v && !v.nodeId) v = v.parent; return v; };
+    const free = a.ports.filter((n) => n != k.toPort).map((n) => [n, b.port(n)]).find(([, p]) => { const v = up(at(p.x, p.y)); return v == null || v == b; });
+    let empty = null;
+    for (let y = c.y + 70; y < c.y + c.height - 20 && !empty; y += 12) for (let x = c.x + 20; x < c.x + c.width - 20 && !empty; x += 12)
+      if (a.whatIsAt(x, y) == "diagram" && a.boxesShown().every((v) => { const [l, t] = at(v.x, v.y); return x < l - 30 || x > l + v.width * z + 30 || y < t - 30 || y > t + v.height * z + 30; })) empty = [x, y];
+    const other = a.boxesShown().find((v) => v != k.from && v != k.to && a.isHome(v.nodeId) && up(at(v.x + v.width / 2, v.y + v.height / 2)) == v), mid = (v) => at(v.x + v.width / 2, v.y + v.height / 2);
+    return { on: a.selected == k, ring: at(k.endGrip.attachment.x, k.endGrip.attachment.y), from: k.toPort, box: b.nodeId, point: [free[0], at(free[1].x, free[1].y)], inside: mid(b), source: [k.from.nodeId, mid(k.from)], other: [other.nodeId, mid(other)], empty, z };
+  }, LINK);
+  const go = async (to, cancel = false) => {
+    const n = tries().length, s = await spots();
+    expect(s.on).toBe(true);
+    await page.mouse.move(...s.ring);
+    await page.mouse.down();
+    await page.mouse.move(...to(s), { steps: 6 });
+    if (cancel) await page.keyboard.press("Escape");
+    await page.mouse.up();
+    await quiet();
+    const got = tries().slice(n);
+    expect(got.map((l) => l.op)).toEqual(["link-grab", "link-drop"]);
+    expect(got[0].fields).toMatchObject({ link: LINK, end: "end", off: 0, touring: false });
+    expect(got[1].fields).toMatchObject({ link: LINK, end: "end", box: s.box, from: s.from, touring: false });
+    return [got[1].fields, s];
+  };
+  let [f, s] = await go((s) => s.empty);
+  expect([f.went, f.why, f.over, f.off > 14]).toEqual(["nowhere", "empty", "none", true]);
+  [f, s] = await go((s) => s.inside);
+  expect([f.went, f.why, f.over, f.off > 14]).toEqual(["nowhere", "too-far", s.box, true]);
+  [f, s] = await go((s) => s.source[1]);
+  expect([f.went, f.why, f.over]).toEqual(["nowhere", "other-end", s.source[0]]);
+  [f, s] = await go((s) => s.empty, true);
+  expect([f.went, f.why]).toEqual(["nowhere", "canceled"]);
+  [f, s] = await go((s) => s.point[1]);
+  expect([f.went, f.why, f.nearest, f.off <= 14]).toEqual(["point", undefined, s.point[0], true]);
+  [f, s] = await go((s) => s.other[1]);
+  expect([f.went, f.why, f.over]).toEqual(["box", undefined, s.other[0]]);
+  // A near miss, and a press nowhere near, which says nothing.
+  s = await spots();
+  const m = tries().length, miss = await page.evaluate(([x, y], z) => {
+    const a = window.__declare.find("app"), r = 12 * z + 8;
+    return [[x - r, y], [x + r, y], [x, y - r], [x, y + r]].find((p) => a.whatIsAt(...p) != "ring");
+  }, s.ring, s.z);
+  await page.mouse.click(...miss);
+  await quiet();
+  expect(tries().slice(m).map((l) => [l.op, l.fields.link, l.fields.end, l.fields.off > 8, typeof l.fields.got])).toEqual([["link-miss", LINK, "end", true, "string"]]);
+  await page.evaluate((id) => { const a = window.__declare.find("app"); a.cardId = ""; a.selected = null; a.selectLink(a.canvas.edgeById(id)); }, LINK);
+  await drive.settleMotion();
+  await page.mouse.click(...(await spots()).empty);
+  await quiet();
+  expect(tries().length).toBe(m + 1);
+  await drive.call("app", "openCard", "w-1796923299565-zggpbh");   // for its title, below
+  await drive.settleMotion();
 
   // An api/log that fails is not reported: one failed write, one attempt, nothing after it.
   logStatus = 500;

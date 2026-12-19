@@ -222,6 +222,10 @@ script [ host = browser ] {
             const r = e.reason
             tell("rejection", r instanceof Error ? r.message : String(r), r instanceof Error ? frame(r.stack) : "")
             })
+    }
+    // Every press on the page, before anything answers it.
+    function watchPresses(each: (x: number, y: number) => void): void {
+        window.addEventListener("pointerdown", (e: PointerEvent) => { try { each(e.clientX, e.clientY) } catch { } }, true)
     }    }
 
 script {
@@ -369,11 +373,11 @@ class Logger extends Node [
     waiting: object[] = [],
     sending: boolean = false,
     booted: boolean = false,
-    limits: Record<string, number> = { { error: 20, write: 40, reload: 200 } },
+    limits: Record<string, number> = { { error: 20, write: 40, reload: 200, links: 200 } },
     spent: Record<string, number> = { { } },
     pageErrors: number = { this.spent["error"] ?? 0 },
     started() { },
-    // One line, if its kind (error, write, reload; anything else is unlimited) has room left.
+    // One line, if its kind (error, write, reload, links; anything else is unlimited) has room left.
     say(kind: string, category: string, op: string, fields: object) {
         const used = spent[kind] ?? 0
         if (limits[kind] != null && used >= limits[kind]) return
@@ -806,20 +810,34 @@ class LinkHandle [ width = 24, height = 24, cornerRadius = 12,
         },
     onDragEnd(e: DragEndEvent) {
         app.landing = ""
-        const t = e.canceled ? null : boxUnder(e.rootX, e.rootY)
+        const over = boxUnder(e.rootX, e.rootY), t = e.canceled ? null : over
+        // The nearest of its own box's points, and how far off; a drop takes it within 14 pixels.
+        let nearest = "", off = Infinity
+        const own = box
+        if (own != null) for (const name of app.ports) {
+            const p = own.port(name)
+            const gap = Math.hypot(attachment.x + dx - p.x, attachment.y + dy - p.y)
+            if (gap <= off) { nearest = name; off = gap }
+            }
+        const z = app.canvas.zoom, was = portName, at = box?.nodeId ?? ""
+        const moved = Math.round(dx * z) + "," + Math.round(dy * z)
+        let went = "nowhere", why = e.canceled ? "canceled" : ""
         if (t != null && t != box && edge) {
             // Another box: the end moves there; the box at the link's other end, or none, puts it back.
-            if (t != (sourceEnd ? edge.to : edge.from)) app.moveLinkEnds(edge.edgeId, sourceEnd ? t.nodeId : (edge.from?.nodeId ?? ""), sourceEnd ? (edge.to?.nodeId ?? "") : t.nodeId)
+            if (t == (sourceEnd ? edge.to : edge.from)) why = "other-end"
+            else if (sourceEnd && !app.isHome(t.nodeId)) why = "not-home"
+            else went = "box"
+            if (why != "other-end") app.moveLinkEnds(edge.edgeId, sourceEnd ? t.nodeId : (edge.from?.nodeId ?? ""), sourceEnd ? (edge.to?.nodeId ?? "") : t.nodeId)
             }
         else if (!e.canceled && box && edge) {
-            let nearest = "", distance = 14 / app.canvas.zoom
-            for (const name of app.ports) {
-                const p = box.port(name)
-                const gap = Math.hypot(attachment.x + dx - p.x, attachment.y + dy - p.y)
-                if (gap <= distance) { nearest = name; distance = gap }
-                }
-            if (nearest && nearest != portName) app.pinLink(edge, sourceEnd ? nearest : edge.fromPort, sourceEnd ? edge.toPort : nearest)
+            if (off > 14 / z) why = t == null ? "empty" : "too-far"
+            else if (nearest == portName) why = "same-point"
+            else { went = "point"; app.pinLink(edge, sourceEnd ? nearest : edge.fromPort, sourceEnd ? edge.toPort : nearest) }
             }
+        // Each try is a line in the log, since one that comes to nothing leaves no other trace
+        // (Jon, Dec 19: "sometimes works across boxes sometimes not ... let's instrument").
+        app.logger.say("links", "viewer", "link-drop", ({ link: edge?.edgeId ?? "", end: sourceEnd ? "start" : "end", box: at, from: was,
+            over: over?.nodeId ?? "none", nearest: nearest, off: Math.round(off * z), moved: moved, went: went, ...(went == "nowhere" ? { why: why } : {}), ...app.tourState() }))
         dx = 0; dy = 0
         }
     ]
@@ -1999,8 +2017,31 @@ App [ appName = "Cognitive Tours · Overview", theme = SanFrancisco,
             app.logger.say("write", "viewer", "write-failed", ({ route: j.route, why: why }))
             }
         ],
+    // A press on or near a selected link's ring goes to the log: whether the ring took it, and if
+    // not, how far off it was and what is there. With no link-drop after a link-grab, the drag never ended.
+    pressedAt(x: number, y: number) {
+        if (!editable || textOpen || selected == null) return
+        const z = canvas.zoom, far = (r: LinkHandle) => Math.hypot(canvas.x + canvas.panX + r.attachment.x * z - x, canvas.y + canvas.panY + r.attachment.y * z - y)
+        const start = far(selected.startGrip), end = far(selected.endGrip), off = Math.min(start, end)
+        if (off > 40) return
+        const got = whatIsAt(x, y)
+        logger.say("links", "viewer", got == "ring" ? "link-grab" : "link-miss", ({ link: selected.edgeId, end: start < end ? "start" : "end", off: Math.round(off), ...(got == "ring" ? {} : { got: got }), ...tourState() }))
+        },
+    whatIsAt(x: number, y: number) -> string {
+        for (let v: View? = viewAt(x, y); v != null; v = v.parent) {
+            if (selected != null && (v == selected.startGrip || v == selected.endGrip)) return "ring"
+            if (v == card) return "card"
+            if (v == linkCard) return "link-card"
+            if (v == tools || v == top) return "toolbar"
+            if ((v as MapLink).edgeId) return (v as MapLink).edgeId
+            if ((v as WaypointBox).nodeId) return (v as WaypointBox).nodeId
+            if (v == canvas) return "diagram"
+            }
+        return "nothing"
+        },
+    tourState() -> object { return ({ zoom: Math.round(canvas.zoom * 100) / 100, touring: touring, ...(touring ? { stop: tour.stepIndex + 1 } : {}) }) },
     // What happens here that a diagnosis needs goes to server.mjs's log, where the map can be
-    // saved: one boot line, failed writes, the page's uncaught errors, and each re-read.
+    // saved: one boot line, failed writes, the page's uncaught errors, each re-read, and each try at a link's end.
     logger: Logger [ on = { app.editable },
         started() {
             const env = RuntimeMetrics.report().environment
@@ -2010,6 +2051,7 @@ App [ appName = "Cognitive Tours · Overview", theme = SanFrancisco,
         ],
     onInit() {
         watchErrors((kind: string, message: string, where: string) => { app.logger.pageError(kind, message, where) })
+        watchPresses((x: number, y: number) => { app.pressedAt(x, y) })
         if (pageQuery("view") == "text") afterSettle(() => app.textButton.onClick())
         },
     // `ends`: what the drop gave the box's links (endsAfter()), saved in the same write.
