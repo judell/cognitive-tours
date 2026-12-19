@@ -1,16 +1,18 @@
 // Crossing a waypoint out, taking the X off, and replacing it. Each is one request; the box fades
 // and says "Crossed out", on every diagram it is on; Replace adds a box of the same type to the
 // right, linked "replaced by", its card open with the title ready; nothing is offered view-only.
-// Requests go to stubs (stub/api/<route>), so the map files in maps/fixture/ are left as they were.
+// Requests go to a server.mjs on a scratch copy (undo.mjs's serveMap), so the map files in maps/fixture/ are left as they were.
 //   declare/tests/run-verify.sh cross-out
 
 import { loadFixture } from "./fixture.mjs";
+import { serveMap } from "./undo.mjs";
 
 const PODCAST = "w-1796923299565-zggpbh";
 const cross = "app.card.body.content.marks.cross", replace = "app.card.body.content.marks.swap";
 
 export default async ({ drive, expect, page }) => {
   await loadFixture({ drive, page });   // every script runs on maps/fixture/
+  const server = await serveMap({ drive, page });   // …and this one on a scratch copy, saved by a server.mjs of its own
   await drive.settleData();
   const writes = async () => (await drive.requests())
     .filter((r) => r.method != "GET" && !r.path.endsWith("/declare/api/log"))
@@ -49,6 +51,15 @@ export default async ({ drive, expect, page }) => {
   expect(await file("d-map")).toEqual(was);
   expect((await box(PODCAST)).fill).toBe(plain.fill);
 
+  // Undone, the X is back; undone again, it is as it was.
+  await drive.key("Mod+Z");
+  await settle();
+  expect((await record(PODCAST)).crossedOut).toBe(true);
+  await drive.key("Mod+Z");
+  await settle();
+  expect(await file("d-map")).toEqual(was);
+  expect((await writes()).slice(2).map((w) => w[0])).toEqual(["undo", "undo"]);
+
   // ── 3. Replace: one write; the X, a box of the same type to the right, and the link.
   const n = (await writes()).length;
   await drive.click(replace);
@@ -77,6 +88,20 @@ export default async ({ drive, expect, page }) => {
   await page.keyboard.press("Enter");
   await settle();
   expect((await writes()).at(-1)).toEqual(["retitle", { waypointId: body.id, label: "What came next" }]);
+
+  // A replace is one step: undone, the X, the new box and the link go together; redone, they are back.
+  const replacedAll = await file("d-map");
+  await drive.key("Mod+Z");
+  await settle();
+  await drive.key("Mod+Z");
+  await settle();
+  expect(await file("d-map")).toEqual(was);
+  await drive.key("Mod+Shift+Z");
+  await settle();
+  await drive.key("Mod+Shift+Z");
+  await settle();
+  expect(await file("d-map")).toEqual(replacedAll);
+  expect((await server.steps()).slice(0, 2).map((x) => [x.label, x.undone])).toEqual([["Retitled “What came next”", false], [`Replaced “${old.label}”`, false]]);
 
   // ── 4. The X is the waypoint's, so it shows on another diagram the waypoint is on; there the
   //       card can take the X off but doesn't offer Replace (its links are kept at home).

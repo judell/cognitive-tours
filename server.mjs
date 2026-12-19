@@ -2,7 +2,10 @@
 // A small dependency-free server for the Declare viewer: it serves the repo
 // root and takes the viewer's writes, one route per kind of edit:
 //
-//   POST /declare/api/move             { diagramId, waypointId, x, y }
+//   POST /declare/api/move             { diagramId, waypointId, x, y, ends? }
+//   POST /declare/api/move-many        { diagramId, moves: [{ waypointId, x, y }, …], ends? }   (all, or none)
+//                                      ends: [{ edgeId, sourceHandle, targetHandle }, …], the points
+//                                      the move gives its links; one set by hand there no longer is
 //   POST /declare/api/retitle          { waypointId, label }
 //   POST /declare/api/describe         { waypointId, description }
 //   POST /declare/api/set-type         { waypointId, type }   (type: one of WAYPOINT_TYPES, below)
@@ -14,13 +17,19 @@
 //                                      type, and links the two, "replaced by"; all three, or none)
 //   POST /declare/api/add-waypoint     { id, label, type, position: { x, y }, diagramId }
 //   POST /declare/api/delete-waypoint  { waypointId }   → { ok, removed }
+//   POST /declare/api/delete-waypoints { waypointIds: [id, …] }   → { ok, removed }   (all, or none; one
+//                                      `removed` for them all, and one step to undo)
 //   POST /declare/api/add-link         { id, source, target, sourceHandle, targetHandle }
 //   POST /declare/api/delete-link      { edgeId }       → { ok, removed }
 //   POST /declare/api/set-link         { edgeId, label?, startMarker?, endMarker?, lineStyle?,
-//                                        sourceHandle?, targetHandle?, handlesDiagramId? }
+//                                        sourceHandle?, targetHandle?, handlesDiagramId?,
+//                                        source?, target? }
 //                                      (a field left out stays; an empty label, or null, removes it;
 //                                      a marker or style null or "" removes it; handlesDiagramId is the
-//                                      diagram the sides were set on by hand, null to unpin them)
+//                                      diagram the sides were set on by hand, null to unpin them;
+//                                      source and target move an end to another waypoint, the link
+//                                      going to its new starting waypoint's file when that differs,
+//                                      its other fields as they were)
 //   POST /declare/api/add-appearance   { waypointId, diagramId, position: { x, y } }
 //   POST /declare/api/remove-appearance { waypointId, diagramId }   → { ok, removed }   (removed.appearances)
 //   POST /declare/api/add-diagram      { diagram: { id, name }, door: { id, label, type, position: { x, y }, diagramId } }
@@ -31,7 +40,10 @@
 //   POST /declare/api/add-tour         { id, name, diagramId }   (no stops, no description yet)
 //   POST /declare/api/set-tour         { tourId, name?, description?, stops?: [{ waypointId }, …] }
 //   POST /declare/api/delete-tour      { tourId }       → { ok, removed }   (removed.tours: [the tour])
-//   POST /declare/api/restore          { removed }      (what a delete answered: undo)
+//   POST /declare/api/undo             { id?, count? }  → { ok, steps: [{ id, label }], diagramId }   (THE HISTORY,
+//   POST /declare/api/redo             { id?, count? }     below: the newest edit, or every one back to `id`)
+//   GET  /declare/api/history          → { ok: true, available, why?, steps: [{ id, at, label, place, diagramId,
+//                                        touched, undone }] }   (newest first; read only)
 //   POST /declare/api/log              { category, op, fields } → { ok: true }   (THE LOG, below)
 //   GET  /declare/api/ping             → { ok: true, map, changed }   (the viewer offers editing only where
 //                                        this answers, and only for the map named `map`)
@@ -86,7 +98,8 @@
 // `before` and `changed`, the value just before and just after it, so the viewer can
 // tell its own writes from another's.
 //
-// Each write answers { ok: true, before, changed } (a delete adds `removed`) or
+// Each write answers { ok: true, before, changed } (a delete adds `removed`, and an edit the
+// history couldn't take adds `undoable: false`) or
 // { ok: false, error } with a 4xx status, and changes nothing when it refuses.
 //
 // File format: the rewrite is render() below, the definition of the format: one
@@ -119,8 +132,8 @@
 //
 // Refusals: a taken id is 409; set-tour refuses an empty name and a malformed list of stops
 // (400); a door's unknown diagram is 404, as add-waypoint's is; set-link takes the label,
-// the style and the sides (HANDLES below; it doesn't move an end to another waypoint), and an
-// unknown diagram to pin them on is 404; set-door sets opensDiagramId alone, with its
+// the style, the sides (HANDLES below) and the waypoints at its ends (an unknown waypoint is 404,
+// a link to itself 400), and an unknown diagram to pin them on is 404; set-door sets opensDiagramId alone, with its
 // rules and nothing more (an unknown waypoint is 404 and an unknown diagram 400), and requires
 // the field.
 //
@@ -128,9 +141,32 @@
 // its appearances, the links to and from it, and its stops in every tour.
 // The answer's `removed` holds all of it ({ waypoints, appearances, edges,
 // stops: [{ tourId, index, stop }] }; a deleted tour answers { …, tours: [tour] }; a removed
-// appearance answers { …, appearances: [it] }, and its links and tour stops stay);
-// restore puts each back where it sorts, and each stop back at its index, so a
-// delete and its restore leave the files byte for byte as they were.
+// appearance answers { …, appearances: [it] }, and its links and tour stops stay).
+//
+// THE HISTORY (Jon, Dec 18: "full undo"): every edit made through this server can be undone and
+// redone. It is <map folder>/.history.db, a SQLite file (node:sqlite, nothing to install): one row
+// per edit, the last HISTORY_MAX of them, kept through restarts and commits. The map stays in its
+// JSON files; delete the database and only the history is lost. It is git-ignored, never
+// committed and never served (nor are SQLite's files beside it).
+//   What a row holds is found by comparing the files' records before and after the edit, in
+// recordEdit(), so a route needs nothing of its own to be undoable. Each change is one record in
+// one file (its text before and after, null for none); or a file's whole text, for a file made or
+// deleted, and for one the records alone wouldn't give back byte for byte (written by hand in
+// another order or layout).
+//   undo takes the newest edit not undone, puts its records back and marks the row undone; redo
+// takes the oldest undone one. With `id`, every edit from there to the newest (undo), or from the
+// oldest undone to there (redo), all or none; `count` is how many the caller expects that to be,
+// and another number is refused (409), so a list that is out of date does nothing. A new edit
+// discards the undone ones.
+//   Each record must be as that edit left it (or already as it is to be), or the undo is refused
+// (409), naming it, and nothing changes: a hand edit or a `git pull` is never overwritten.
+// Other records of the same file may have changed; they stay.
+//   The order of the writes: the database is locked, the map read, the row added, the files
+// written, the row committed. A refusal or a failed file write leaves neither. A crash between
+// the last two leaves the edit saved with no row, or the undo done and its row not marked; the
+// same undo then finds its records already back, and only marks it. Two servers on one map take
+// turns by the lock. Where the history can't be opened or written (or this Node has no
+// node:sqlite), the edit is saved without it, and the console and the log say so.
 //
 // THE COMMIT (Jon, Dec 18: "skip the worklist it is too much ceremony … just 'commit'"): one git
 // commit of this map, in the repo it lives in, on the branch checked out there: its diagram files,
@@ -149,21 +185,27 @@
 //             diagram", the diagram made or renamed, by its new name; for a
 //             tour, the diagram it belongs to)
 //   what      the kind of edit: "moved", "retitled", "described", "retyped",
-//             "added", "deleted", "linked", "unlinked", "restored",
+//             "added", "deleted", "linked", "unlinked", "undid", "redid",
 //             "made a diagram", "renamed a diagram", "set the opening diagram", "made a tour",
 //             "changed a tour", "deleted a tour", "changed a link",
 //             "showed elsewhere" or "unshowed" (an appearance added, removed;
 //             `diagram` is the diagram it is shown on), "set a door" (what a
 //             waypoint opens, set or cleared; `diagram` is its home), "crossed out",
-//             "removed the X", "replaced" (by a new waypoint; `waypoint` is the old one)
-//   waypoint  for an edit to a waypoint, its title (the new one, for "retitled")
+//             "removed the X", "replaced" (by a new waypoint; `waypoint` is the old one),
+//             "moved several", "deleted several" (one write; `diagram` is the one they were moved on,
+//             or the first one's home)
+//   edit      for "undid" and "redid", the `what` of the edit undone or redone; the other fields
+//             are that edit's
+//   waypoint  for an edit to a waypoint, its title (the new one, for "retitled"); for several,
+//             their titles, joined with commas
 //   type      for "retyped", the waypoint's new type
 //   opens     for "set a door", the name of the diagram it now opens, or null
 //   link      for an edit to a link, "<source title> → <target title>"
 //   tour      for an edit to a tour, its name (the new one, after a rename)
 //   ids       [record id, diagramId], so a reader can find the records (for
 //             "made a diagram", [new diagram id, the door's diagram id]; for
-//             "renamed a diagram" and "set the opening diagram", [diagram id, diagram id])
+//             "renamed a diagram" and "set the opening diagram", [diagram id, diagram id]; for
+//             several waypoints, each one's id, then the diagramId)
 // An edit of the same kind to the same record within 60 s of the journal's
 // last line replaces that line instead of adding one, so a run of moves or
 // retitles is one line.
@@ -175,11 +217,11 @@
 //   <ISO time> [<category>] op=<name> key=value …
 // a value quoted only when it holds a space, a quote or `=`. Grep the bracketed form
 // (`grep '\[refuse\]'`). declare/README.md's "Log vocabulary" lists every category and op:
-//   [server]  op=start | folder-made | dmap-made | log-rotated | gitignore
+//   [server]  op=start | folder-made | dmap-made | log-rotated | gitignore | history-failed (why)
 //   [route]   op=request phase=entry id method path, then phase=exit id status ms (same id;
 //             an entry with no exit is a request the server died or hung in)
-//   [write]   op=<route> id ids files removed?   (what a write changed: never words or bodies);
-//             op=commit id sha repo branch files
+//   [write]   op=<route> id ids files removed? undoable=false?   (what a write changed: never words or bodies);
+//             op=commit id sha repo branch files; op=undo | redo id steps ids files
 //   [refuse]  op=<route> id status error ids?
 //   [viewer], [reload]   lines the viewer sends: POST /declare/api/log { category, op, fields }
 //             → { ok: true }. category is viewer (the default) or reload; op a short lowercase
@@ -200,6 +242,13 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { isDeepStrictEqual, promisify } from 'node:util';
 import { compiledPage } from './declare/build.mjs';
+
+// THE HISTORY's database, where this Node has it. An older one says "SQLite is an experimental
+// feature" as it loads, which is no news to the person editing.
+const warn = process.emitWarning;
+process.emitWarning = (w, ...rest) => { if (!/SQLite/.test(String(w?.message ?? w))) warn.call(process, w, ...rest); };
+const sqlite = await import('node:sqlite').catch(() => null);
+process.emitWarning = warn;
 
 const root = path.dirname(fileURLToPath(import.meta.url));
 const arg = (name, dflt) => {
@@ -287,15 +336,25 @@ function writeAtomic(name, content) {
   fs.renameSync(tmp, file);
 }
 
-// Write every file whose rendering no longer matches what was read, and unlink deleted ones.
-function writeChanged(files) {
-  const written = [];
-  for (const f of files) {
-    if (f.deleted) { fs.unlinkSync(path.join(mapDir, f.name)); written.push(f.name); continue; }
-    const out = render(f.file);
-    if (out !== f.text) { writeAtomic(f.name, out); written.push(f.name); }
+// Write every file whose rendering no longer matches what was read, and remove deleted ones.
+// `textOf` says what a file is to hold (null for none). If one can't be written, those already
+// written go back to what was read, so an edit is in every file it touches or in none.
+const rendered = f => (f.deleted ? null : render(f.file));
+function writeChanged(files, textOf = rendered) {
+  const put = (f, text) => { if (text === null) fs.rmSync(path.join(mapDir, f.name), { force: true }); else writeAtomic(f.name, text); };
+  const tried = [];
+  try {
+    for (const f of files) {
+      const out = textOf(f);
+      if (out === (f.text || null)) continue;
+      tried.push(f);
+      put(f, out);
+    }
+  } catch (e) {
+    for (const f of tried) { try { put(f, f.text || null); } catch { /* as it is */ } }
+    throw e;
   }
-  return written;
+  return tried.map(f => f.name);
 }
 
 function journal(fields) {
@@ -311,9 +370,9 @@ function journal(fields) {
 }
 
 // The files the server keeps beside the map, git-ignored through the folder's .gitignore: made
-// with both lines when it isn't there, and a line it lacks appended (a .gitignore of the
-// journal's alone, from before the log, gets the log's).
-const OWN_FILES = ['.journal.jsonl', '.server.log*'];
+// with every line when it isn't there, and a line it lacks appended (a .gitignore of the
+// journal's alone, from before the log and the history, gets theirs).
+const OWN_FILES = ['.journal.jsonl', '.server.log*', '.history.db*'];
 function ignoreOwnFiles() {
   const gi = path.join(mapDir, '.gitignore');
   const had = fs.existsSync(gi) ? fs.readFileSync(gi, 'utf-8') : '';
@@ -378,13 +437,8 @@ function idsOf(body) {
   for (const k of ['waypointId', 'diagramId', 'edgeId', 'tourId', 'id', 'source', 'target']) add(body[k]);
   if (body.diagram && typeof body.diagram === 'object') add(body.diagram.id);
   if (body.door && typeof body.door === 'object') { add(body.door.id); add(body.door.diagramId); }
-  const r = body.removed;
-  if (r && typeof r === 'object') {
-    if (Array.isArray(r.diagrams)) r.diagrams.forEach(d => add(d?.diagram?.id));
-    if (Array.isArray(r.doors)) r.doors.forEach(d => { add(d?.waypointId); add(d?.opensDiagramId); });
-    for (const k of ['waypoints', 'edges', 'tours']) if (Array.isArray(r[k])) r[k].forEach(x => add(x?.id));
-    if (Array.isArray(r.appearances)) r.appearances.forEach(a => { add(a?.waypointId); add(a?.diagramId); });
-  }
+  if (Array.isArray(body.waypointIds)) body.waypointIds.forEach(add);
+  if (Array.isArray(body.moves)) body.moves.forEach(m => add(m?.waypointId));
   return out.slice(0, 20);
 }
 
@@ -428,8 +482,6 @@ const titleOf = (files, id) => waypointOf(files, id)?.label ?? id;
 const linkName = (files, e) => `${titleOf(files, e.source)} → ${titleOf(files, e.target)}`;
 // The opening diagram's id: the one marked opensMap, or d-map.
 const openingOf = files => files.find(f => !f.deleted && f.file.diagram?.opensMap === true)?.file.diagram.id ?? MAP;
-// fileFor: a diagram that isn't there falls back on d-map, or the opening diagram when d-map is gone.
-const fileFor = (files, diagramId) => diagramFile(files, diagramId ?? MAP) ?? diagramFile(files, MAP) ?? diagramFile(files, openingOf(files));
 
 const isString = v => typeof v === 'string';
 const need = (cond, msg) => { if (!cond) throw new HttpError(400, msg); };
@@ -444,7 +496,7 @@ const mustWaypoint = (files, id) => {
 // Each takes the files and the request body, changes the files in place and
 // answers the journal line (without `at`) plus anything to add to the reply.
 
-function move(files, { diagramId, waypointId, x, y }) {
+function move(files, { diagramId, waypointId, x, y, ends = [] }) {
   if (!isString(diagramId) || !isString(waypointId) || !Number.isFinite(x) || !Number.isFinite(y)) {
     throw new HttpError(400, 'body must be { diagramId, waypointId, x, y } with numeric x and y');
   }
@@ -456,8 +508,35 @@ function move(files, { diagramId, waypointId, x, y }) {
     record = on.file.appearances.find(a => a.waypointId === waypointId && a.diagramId === diagramId);
     if (!record) throw new HttpError(404, `waypoint "${waypointId}" is not on diagram "${diagramId}"`);
   }
+  giveEnds(on, diagramId, ends);
   record.position = { x, y };
   return { journal: { diagram: on.file.diagram.name, what: 'moved', waypoint: w.label, ids: [waypointId, diagramId] } };
+}
+
+// The ends a move gives its links, on this diagram; a link set by hand here no longer is. One that
+// is gone is passed over: the move is what was asked for.
+function giveEnds(on, diagramId, ends) {
+  need(Array.isArray(ends) && ends.every(x => x && isString(x.edgeId) && HANDLES.includes(x.sourceHandle) && HANDLES.includes(x.targetHandle)),
+    'ends must be a list of { edgeId, sourceHandle, targetHandle }');
+  for (const { edgeId, sourceHandle, targetHandle } of ends) {
+    const e = on.file.edges.find(x => x.id === edgeId);
+    if (!e) continue;
+    Object.assign(e, { sourceHandle, targetHandle });
+    if (e.handlesDiagramId === diagramId) delete e.handlesDiagramId;
+  }
+}
+
+// Several waypoints on one diagram, each where `move` would put it. A refusal of any throws
+// before anything is written.
+function moveMany(files, { diagramId, moves, ends = [] }) {
+  need(Array.isArray(moves) && moves.length > 0 && moves.every(m => m && typeof m === 'object'),
+    'body must be { diagramId, moves: [{ waypointId, x, y }, …] }');
+  const ids = moves.map(m => m.waypointId);
+  need(new Set(ids).size === ids.length, 'moves must name each waypoint once');
+  for (const { waypointId, x, y } of moves) move(files, { diagramId, waypointId, x, y });
+  giveEnds(diagramFile(files, diagramId), diagramId, ends);
+  return { journal: { diagram: diagramFile(files, diagramId).file.diagram.name, what: 'moved several',
+    waypoint: ids.map(id => titleOf(files, id)).join(', '), ids: [...ids, diagramId] } };
 }
 
 function retitle(files, { waypointId, label }) {
@@ -639,6 +718,32 @@ function deleteWaypoint(files, { waypointId }) {
     reply: { removed } };
 }
 
+// Several waypoints, with everything that names any of them, in one pass: a link between two of
+// them is removed once, and each stop's index is the one it had before any of them went.
+function deleteWaypoints(files, { waypointIds }) {
+  need(Array.isArray(waypointIds) && waypointIds.length > 0, 'waypointIds must be a list of waypoint ids');
+  const gone = new Set(waypointIds);
+  need(gone.size === waypointIds.length, 'waypointIds must name each waypoint once');
+  const { home } = waypointIds.map(id => mustWaypoint(files, id))[0];
+  const titles = waypointIds.map(id => titleOf(files, id)).join(', ');
+  const removed = { waypoints: [], appearances: [], edges: [], stops: [] };
+  const take = (file, key, hit) => {
+    removed[key].push(...file[key].filter(hit));
+    file[key] = file[key].filter(x => !hit(x));
+  };
+  for (const { file } of files) {
+    take(file, 'waypoints', w => gone.has(w.id));
+    take(file, 'appearances', a => gone.has(a.waypointId));
+    take(file, 'edges', e => gone.has(e.source) || gone.has(e.target));
+    for (const t of file.tours ?? []) {
+      t.stops.forEach((stop, index) => { if (gone.has(stop.waypointId)) removed.stops.push({ tourId: t.id, index, stop }); });
+      t.stops = t.stops.filter(s => !gone.has(s.waypointId));
+    }
+  }
+  return { journal: { diagram: home.file.diagram.name, what: 'deleted several', waypoint: titles, ids: [...waypointIds, home.file.diagram.id] },
+    reply: { removed } };
+}
+
 function addLink(files, { id, source, target, sourceHandle, targetHandle }) {
   need(isString(id) && /^e-\d+-[a-z0-9]+$/.test(id), 'id must be e-<ms>-<random>');
   need(isString(source) && isString(target) && source !== target, 'source and target must be two waypoint ids');
@@ -690,10 +795,27 @@ function setLink(files, body) {
     if (on !== null && !diagramFile(files, on)) throw new HttpError(404, `no diagram "${on}"`);
     style.handlesDiagramId = on;
   }
-  const f = files.find(g => g.file.edges.some(e => e.id === edgeId));
+  for (const key of ['source', 'target']) {
+    if (body[key] !== undefined) need(isString(body[key]) && body[key] !== '', `${key} must be a waypoint id`);
+  }
+  let f = files.find(g => g.file.edges.some(e => e.id === edgeId));
   if (!f) throw new HttpError(404, `no link "${edgeId}"`);
   const edge = f.file.edges.find(e => e.id === edgeId);
+  const source = body.source ?? edge.source, target = body.target ?? edge.target;
+  if (body.source !== undefined || body.target !== undefined) {
+    const home = homeOf(files, source);
+    if (!home) throw new HttpError(404, `no waypoint "${source}"`);
+    if (!homeOf(files, target)) throw new HttpError(404, `no waypoint "${target}"`);
+    need(source !== target, 'a link needs two different waypoints');
+    if (home !== f && body.source !== undefined) {
+      f.file.edges = f.file.edges.filter(e => e !== edge);
+      insertSorted(home.file.edges, edge, byId);
+      f = home;
+    }
+  }
   if (label !== undefined) { if (label) edge.label = label; else delete edge.label; }
+  if (body.source !== undefined) edge.source = body.source;
+  if (body.target !== undefined) edge.target = body.target;
   for (const [k, v] of Object.entries(style)) { if (v === null) delete edge[k]; else edge[k] = v; }
   return { journal: { diagram: f.file.diagram.name, what: 'changed a link', link: linkName(files, edge), ids: [edgeId, f.file.diagram.id] } };
 }
@@ -776,91 +898,11 @@ function deleteTour(files, { tourId }) {
     reply: { removed: { waypoints: [], appearances: [], edges: [], stops: [], tours: [t] } } };
 }
 
-// Undo: put back what a delete answered. Waypoints first, so each link goes to
-// its source's home; each stop at its old index, lowest first; a tour in its
-// diagram's file, where it sorts. A record that is already there is left as it is.
-function restore(files, { removed }) {
-  need(removed && typeof removed === 'object', 'body must be { removed }');
-  const { diagrams = [], doors = [], waypoints = [], appearances = [], edges = [], stops = [], tours = [] } = removed;
-  need([diagrams, doors, waypoints, appearances, edges, stops, tours].every(Array.isArray), 'removed must hold arrays');
-  need(diagrams.length + doors.length + waypoints.length + appearances.length + edges.length + tours.length > 0, 'nothing to restore');
-  for (const d of diagrams) {
-    need(isString(d?.diagram?.id) && /^d-[A-Za-z0-9-]+$/.test(d.diagram.id), 'a diagram needs a valid id');
-    if (!diagramFile(files, d.diagram.id)) {
-      if (d.diagram.opensMap !== true || files.some(f => f.file.diagram?.opensMap === true)) delete d.diagram.opensMap;
-      files.push({
-        name: `${d.diagram.id}.json`,
-        text: '',
-        file: {
-          diagram: d.diagram,
-          waypoints: d.waypoints ?? [],
-          appearances: d.appearances ?? [],
-          edges: d.edges ?? [],
-          tours: d.tours ?? [],
-        },
-      });
-    }
-  }
-  for (const dr of doors) {
-    const w = waypointOf(files, dr?.waypointId);
-    if (w && isString(dr?.opensDiagramId) && diagramFile(files, dr.opensDiagramId)) {
-      w.opensDiagramId = dr.opensDiagramId;
-    }
-  }
-  for (const t of tours) {
-    need(isString(t?.id) && Array.isArray(t.stops), 'a tour needs an id and stops');
-    if (!files.some(f => (f.file.tours ?? []).some(x => x.id === t.id))) insertSorted(fileFor(files, t.diagramId).file.tours ??= [], t, byId);
-  }
-  for (const w of waypoints) {
-    need(isString(w?.id), 'a waypoint needs an id');
-    if (!waypointOf(files, w.id)) insertSorted(fileFor(files, w.diagramId).file.waypoints, w, byId);
-  }
-  for (const a of appearances) {
-    const f = diagramFile(files, a?.diagramId);
-    if (f && !f.file.appearances.some(x => x.waypointId === a.waypointId && x.diagramId === a.diagramId)) {
-      insertSorted(f.file.appearances, a, byAppearance);
-    }
-  }
-  for (const e of edges) {
-    need(isString(e?.id), 'a link needs an id');
-    if (!files.some(f => f.file.edges.some(x => x.id === e.id))) {
-      insertSorted(fileFor(files, homeOf(files, e.source)?.file.diagram.id).file.edges, e, byId);
-    }
-  }
-  for (const s of [...stops].sort((p, q) => p.index - q.index)) {
-    const t = files.flatMap(f => f.file.tours ?? []).find(x => x.id === s.tourId);
-    if (t && Number.isInteger(s.index) && !t.stops.some(x => x.waypointId === s.stop?.waypointId)) {
-      t.stops.splice(Math.min(s.index, t.stops.length), 0, s.stop);
-    }
-  }
-  if (diagrams.length > 0) {
-    const d = diagrams[0].diagram;
-    return { journal: { diagram: d.name, what: 'restored', ids: [d.id, d.id] } };
-  }
-  const w = waypoints[0];
-  if (w) {
-    const home = homeOf(files, w.id);
-    return { journal: { diagram: home.file.diagram.name, what: 'restored', waypoint: w.label, ids: [w.id, home.file.diagram.id] } };
-  }
-  const e = edges[0];
-  if (e) {
-    const home = files.find(f => f.file.edges.some(x => x.id === e.id));
-    return { journal: { diagram: home.file.diagram.name, what: 'restored', link: linkName(files, e), ids: [e.id, home.file.diagram.id] } };
-  }
-  if (tours.length > 0) {
-    const { f, t } = tourOf(files, tours[0].id);
-    return { journal: tourLine(f, t, 'restored') };
-  }
-  const a = appearances[0];
-  const on = diagramFile(files, a?.diagramId);
-  need(on, `Unknown diagram ${a?.diagramId}`);
-  return { journal: { diagram: on.file.diagram.name, what: 'restored', waypoint: titleOf(files, a.waypointId), ids: [a.waypointId, a.diagramId] } };
-}
-
 const ROUTES = {
-  move, retitle, describe, restore, 'set-type': setType, 'set-door': setDoor,
+  move, retitle, describe, 'set-type': setType, 'set-door': setDoor,
   'set-crossed-out': setCrossedOut, 'replace-waypoint': replaceWaypoint,
   'add-waypoint': addWaypoint, 'delete-waypoint': deleteWaypoint,
+  'move-many': moveMany, 'delete-waypoints': deleteWaypoints,
   'add-link': addLink, 'delete-link': deleteLink, 'set-link': setLink,
   'add-appearance': addAppearance, 'remove-appearance': removeAppearance,
   'add-diagram': addDiagram, 'rename-diagram': renameDiagram, 'delete-diagram': deleteDiagram,
@@ -868,16 +910,257 @@ const ROUTES = {
   'add-tour': addTour, 'set-tour': setTour, 'delete-tour': deleteTour,
 };
 
-// Read the map, apply one write, write the files it changed, journal it, and log what it
-// changed: the route, the request, the record ids and the files, never the words.
+// ── The history (THE HISTORY, above) ────────────────────────────────────────
+
+const HISTORY = '.history.db';
+const HISTORY_MAX = 500;
+let historyProblem = null;   // why the last edit wasn't recorded, or the list not read
+function historyFailed(e) {
+  if (historyProblem === e.message) return;   // said already
+  historyProblem = e.message;
+  console.error(`server.mjs: edits are saved, but can't be undone: ${e.message}`);
+  log('server', 'history-failed', { why: e.message });
+}
+
+// Opened for each use, so deleting the file while the server runs loses only what it held.
+function openHistory() {
+  let db = null;
+  try {
+    if (!sqlite) throw new Error(`this Node (${process.version}) has no node:sqlite`);
+    ignoreOwnFiles();   // before there is a file to ignore
+    db = new sqlite.DatabaseSync(path.join(mapDir, HISTORY));
+    db.exec(`PRAGMA busy_timeout = 2000;
+      CREATE TABLE IF NOT EXISTS edits (id INTEGER PRIMARY KEY AUTOINCREMENT, at TEXT NOT NULL, label TEXT NOT NULL,
+        place TEXT, diagramId TEXT, touched TEXT, line TEXT NOT NULL, changes TEXT NOT NULL, undone INTEGER NOT NULL DEFAULT 0)`);
+    return db;
+  } catch (e) {
+    try { db?.close(); } catch { /* not open */ }
+    historyFailed(e);
+    return null;
+  }
+}
+
+// Run `change` while holding the database's write lock. It is given `use(fn)`, which runs fn with
+// the database and answers whether that worked; once it hasn't, the history is left out and the
+// change goes on. A throw from `change` leaves the database as it was.
+function withHistory(change) {
+  let db = openHistory();
+  const close = () => { try { db?.close(); } catch { /* closed */ } db = null; };   // an open transaction is rolled back
+  const use = fn => {
+    if (!db) return false;
+    try { fn(db); return true; } catch (e) { historyFailed(e); close(); return false; }
+  };
+  try {
+    use(d => d.exec('BEGIN IMMEDIATE'));
+    const out = change(use);
+    const kept = use(d => d.exec('COMMIT'));
+    if (kept) historyProblem = null;
+    return { ...out, kept };
+  } finally { close(); }
+}
+
+// A file's records, by kind: the diagram's own, and its four lists. A record is known by its id,
+// an appearance by its waypoint and its diagram.
+const KINDS = ['diagram', 'waypoints', 'appearances', 'edges', 'tours'];
+const keyOf = r => (r.id ?? `${r.waypointId} ${r.diagramId}`);
+const recordsOf = (file, kind) => (kind === 'diagram' ? [file?.diagram].filter(Boolean) : file?.[kind] ?? []);
+const recordText = r => (r === undefined ? null : JSON.stringify(r));
+function setRecord(file, kind, key, text) {
+  const record = text === null ? null : JSON.parse(text);
+  if (kind === 'diagram') { file.diagram = record; return; }
+  const list = file[kind] ??= [];
+  const i = list.findIndex(r => keyOf(r) === key);
+  if (!record) list.splice(i, 1);
+  else if (i >= 0) list[i] = record;
+  else insertSorted(list, record, kind === 'appearances' ? byAppearance : byId);
+}
+
+// The records that differ between two files (either may be null: not there).
+function differing(before, after) {
+  const out = [];
+  for (const kind of KINDS) {
+    const was = new Map(recordsOf(before, kind).map(r => [keyOf(r), r])), now = new Map(recordsOf(after, kind).map(r => [keyOf(r), r]));
+    for (const key of new Set([...was.keys(), ...now.keys()])) {
+      const change = { kind, key, before: recordText(was.get(key)), after: recordText(now.get(key)) };
+      if (change.before !== change.after) out.push(change);
+    }
+  }
+  return out;
+}
+
+// What an edit changed, file by file: its records, where putting them back (and again) gives the
+// file's exact text, else the whole text. `layout` is a file the write only laid out afresh.
+function changesOf(files) {
+  const changes = [];
+  for (const f of files) {
+    const before = f.text || null, after = rendered(f);
+    if (before === after) continue;
+    const a = before && JSON.parse(before), b = after && JSON.parse(after);
+    const records = differing(a, b);
+    if (before && after) {
+      const there = JSON.parse(before), back = JSON.parse(after);
+      for (const r of records) { setRecord(there, r.kind, r.key, r.after); setRecord(back, r.kind, r.key, r.before); }
+      if (render(there) === after && render(back) === before) { changes.push({ file: f.name, records }); continue; }
+    }
+    changes.push({ file: f.name, before, after, ...(before && render(a) === after ? { layout: true } : {}) });
+  }
+  return changes;
+}
+
+// An edit in words, from its journal line. A kind not listed here is said as the journal says it,
+// with the title it names.
+const short = v => quote(String(v).length > 60 ? String(v).slice(0, 59) + '…' : v);
+const STEP_WORDS = {
+  described: l => `Changed the description of ${short(l.waypoint)}`,
+  retyped: l => `Made ${short(l.waypoint)} a ${l.type}`,
+  'removed the X': l => `Removed the X from ${short(l.waypoint)}`,
+  'set a door': l => `Made ${short(l.waypoint)} open ${l.opens ? short(l.opens) : 'nothing'}`,
+  'showed elsewhere': l => `Showed ${short(l.waypoint)} on ${short(l.diagram)}`,
+  unshowed: l => `Removed ${short(l.waypoint)} from ${short(l.diagram)}`,
+  unlinked: l => `Deleted the link ${short(l.link)}`,
+  'changed a link': l => `Changed the link ${short(l.link)}`,
+  'made a diagram': l => `Made the diagram ${short(l.diagram)}`,
+  'renamed a diagram': l => `Renamed the diagram ${short(l.diagram)}`,
+  'deleted a diagram': l => `Deleted the diagram ${short(l.diagram)}`,
+  'set the opening diagram': l => `Made the map open on ${short(l.diagram)}`,
+  'made a tour': l => `Made the tour ${short(l.tour)}`,
+  'changed a tour': l => `Changed the tour ${short(l.tour)}`,
+  'deleted a tour': l => `Deleted the tour ${short(l.tour)}`,
+  'moved several': l => `Moved ${l.ids.length - 1} waypoints`,
+  'deleted several': l => `Deleted ${l.ids.length - 1} waypoints`,
+};
+function stepLabel(line) {
+  if (Object.hasOwn(STEP_WORDS, line.what)) return STEP_WORDS[line.what](line);
+  const name = [line.waypoint, line.link, line.tour, line.diagram].find(v => isString(v) && v !== '');
+  return cap(String(line.what ?? 'changed')) + (name ? ` ${short(name)}` : '');
+}
+// How much it touched: "1 waypoint, 3 links and 1 tour".
+const KIND_WORDS = { diagram: ['diagram', 'diagrams'], waypoints: ['waypoint', 'waypoints'], appearances: ['place a waypoint is shown', 'places waypoints are shown'],
+  edges: ['link', 'links'], tours: ['tour', 'tours'] };
+function touchedBy(changes) {
+  const records = changes.flatMap(c => c.records ?? differing(c.before && JSON.parse(c.before), c.after && JSON.parse(c.after)));
+  const parts = KINDS.map(k => [records.filter(r => r.kind === k).length, KIND_WORDS[k]]).filter(([n]) => n > 0).map(([n, w]) => `${n} ${w[n === 1 ? 0 : 1]}`);
+  return parts.length < 2 ? parts.join('') : `${parts.slice(0, -1).join(', ')} and ${parts.at(-1)}`;
+}
+
+// Add an edit's row, and let go of the undone ones and those past HISTORY_MAX. One that changed no
+// record (the same title again) is no step.
+function recordEdit(db, line, files) {
+  const changes = changesOf(files);
+  if (changes.every(c => c.layout)) return;
+  db.exec('DELETE FROM edits WHERE undone = 1');
+  db.prepare('INSERT INTO edits (at, label, place, diagramId, touched, line, changes) VALUES (?, ?, ?, ?, ?, ?, ?)')
+    .run(new Date().toISOString(), stepLabel(line), line.diagram ?? null, line.ids?.at(-1) ?? null, touchedBy(changes), JSON.stringify(line), JSON.stringify(changes));
+  db.exec(`DELETE FROM edits WHERE id NOT IN (SELECT id FROM edits ORDER BY id DESC LIMIT ${HISTORY_MAX})`);
+}
+
+// What a file is to hold as undo and redo leave it: untouched, the text it was read as.
+const nowText = f => (f.deleted ? null : f.exact ?? (f.touched ? render(f.file) : f.text));
+
+// A record named for a refusal.
+function recordName(kind, r, files) {
+  return kind === 'waypoints' ? quote(r.label) : kind === 'edges' ? `the link ${quote(linkName(files, r))}`
+    : kind === 'tours' ? `the tour ${quote(r.name)}` : kind === 'diagram' ? `the diagram ${quote(r.name)}`
+    : `${quote(titleOf(files, r.waypointId))} on ${quote(diagramNameOf(files, r.diagramId))}`;
+}
+
+// Put one edit's records in the files as they were before it ('before') or after it ('after').
+function applyStep(files, step, to) {
+  const from = to === 'before' ? 'after' : 'before';
+  const live = files.filter(f => !f.deleted);
+  const refuse = (kind, expected, found) => {
+    const what = found === null ? 'has been deleted since' : expected === null ? 'is already there' : 'has changed since';
+    throw new HttpError(409, `Couldn't ${to === 'before' ? 'undo' : 'redo'}: ${recordName(kind, JSON.parse(found ?? expected), live)} ${what} (${step.label}). Nothing was changed.`);
+  };
+  for (const c of step.changes) {
+    const f = files.find(x => x.name === c.file), there = f && !f.deleted;
+    if (c.records) {
+      for (const r of c.records) {
+        const found = there ? recordText(recordsOf(f.file, r.kind).find(x => r.kind === 'diagram' || keyOf(x) === r.key)) : null;
+        if (there && found === r[to]) continue;
+        if (!there || found !== r[from]) refuse(r.kind, r[from] ?? (there ? null : r[to]), found);
+        setRecord(f.file, r.kind, r.key, r[to]);
+        f.exact = undefined;
+        f.touched = true;
+      }
+      continue;
+    }
+    const found = there ? nowText(f) : null;
+    if (found === c[to]) continue;
+    if (found !== c[from]) {
+      if (c.layout) continue;
+      const was = c[from] && JSON.parse(c[from]), now = found && JSON.parse(found);
+      const other = differing(was, now);
+      // The same records laid out another way are as that edit left them.
+      if (!was || !now) refuse('diagram', recordText(was?.diagram), recordText(now?.diagram));
+      if (other.length) refuse(other[0].kind, other[0].before, other[0].after);
+    }
+    if (c[to] === null) { f.deleted = true; continue; }
+    const g = f ?? { name: c.file, text: '' };
+    if (!f) files.push(g);
+    Object.assign(g, { file: JSON.parse(c[to]), exact: c[to], deleted: false });
+    for (const k of ['waypoints', 'appearances', 'edges']) g.file[k] ??= [];
+  }
+}
+
+// undo and redo: the steps asked for, all or none.
+function travel(route, { id: until, count }, request) {
+  need(until === undefined || Number.isInteger(until), 'id must be a number');
+  need(count === undefined || Number.isInteger(count), 'count must be a number');
+  const undoing = route === 'undo';
+  if (sqlite && !fs.existsSync(path.join(mapDir, HISTORY))) throw new HttpError(409, `There is nothing to ${route}.`);
+  const { steps, lines, written, diagramId } = withHistory(use => {
+    const cannot = () => new HttpError(409, `Couldn't ${route}: the history isn't available (${historyProblem}). Nothing was changed.`);
+    let steps = [];
+    if (!use(db => {
+      const where = `undone = ${undoing ? 0 : 1}${until === undefined ? '' : ` AND id ${undoing ? '>=' : '<='} ?`}`;
+      steps = db.prepare(`SELECT id, label, line, changes FROM edits WHERE ${where} ORDER BY id ${undoing ? 'DESC' : 'ASC'}${until === undefined ? ' LIMIT 1' : ''}`)
+        .all(...(until === undefined ? [] : [until])).map(s => ({ ...s, line: JSON.parse(s.line), changes: JSON.parse(s.changes) }));
+    })) throw cannot();
+    if (until === undefined && steps.length === 0) throw new HttpError(409, `There is nothing to ${route}.`);
+    if (until !== undefined && (steps.at(-1)?.id !== until || (count !== undefined && steps.length !== count)))
+      throw new HttpError(409, `Couldn't ${route}: the list of edits has changed. Nothing was changed; pick again.`);
+    const files = readFiles();
+    for (const step of steps) applyStep(files, step, undoing ? 'before' : 'after');
+    const mark = db => { const set = db.prepare('UPDATE edits SET undone = ? WHERE id = ?'); for (const s of steps) set.run(undoing ? 1 : 0, s.id); };
+    if (!use(mark)) throw cannot();
+    const written = writeChanged(files, nowText);
+    // Where to look: the last step's diagram, or one it changed, if it is in the map now.
+    const last = steps.at(-1);
+    const here = [last.line.ids?.at(-1), ...last.changes.map(c => c.file.slice(0, -5))];
+    const diagramId = here.find(d => files.some(f => !f.deleted && f.file.diagram?.id === d)) ?? null;
+    return { steps, written, diagramId, lines: steps.map(({ line: { diagram, what, ...rest } }) => ({ diagram, what: undoing ? 'undid' : 'redid', edit: what, ...rest })) };
+  });
+  for (const line of lines) journal(line);
+  log('write', route, { id: request, steps: steps.length, ids: lines.flatMap(l => l.ids ?? []).slice(0, 20), files: written.length ? written : 'none' });
+  return { steps: steps.map(({ id, label }) => ({ id, label })), diagramId };
+}
+
+// The history for the viewer's list, newest first. Reading it makes no database.
+function historyList() {
+  if (sqlite && !fs.existsSync(path.join(mapDir, HISTORY))) return { available: true, steps: [] };
+  const db = openHistory();
+  try {
+    if (db) return { available: true, steps: db.prepare('SELECT id, at, label, place, diagramId, touched, undone FROM edits ORDER BY id DESC').all()
+      .map(s => ({ ...s, undone: s.undone === 1 })) };
+  } catch (e) { historyFailed(e); } finally { try { db?.close(); } catch { /* closed */ } }
+  return { available: false, why: historyProblem, steps: [] };
+}
+
+// Read the map, apply one write, write the files it changed and the edit's row in the history,
+// journal it, and log what it changed: the route, the request, the record ids and the files,
+// never the words.
 function apply(route, body, id) {
-  const files = readFiles();
-  const { journal: line, reply } = ROUTES[route](files, body);
-  const written = writeChanged(files);
+  const { line, reply, written, kept } = withHistory(use => {
+    const files = readFiles();
+    const { journal: line, reply } = ROUTES[route](files, body);
+    use(db => recordEdit(db, line, files));
+    return { line, reply, written: writeChanged(files) };
+  });
   journal(line);
   log('write', route, { id, ids: line.ids, files: written.length ? written : 'none',
-    removed: reply?.removed ? Object.values(reply.removed).reduce((n, list) => n + (Array.isArray(list) ? list.length : 0), 0) : undefined });
-  return reply ?? {};
+    removed: reply?.removed ? Object.values(reply.removed).reduce((n, list) => n + (Array.isArray(list) ? list.length : 0), 0) : undefined, undoable: kept ? undefined : false });
+  return { ...reply, ...(kept ? {} : { undoable: false }) };
 }
 
 let queue = Promise.resolve(); // writes run one at a time, read-modify-write
@@ -889,44 +1172,59 @@ const git = promisify(execFile);
 const gitRead = async (...args) => (await git('git', ['--no-optional-locks', ...args],
   { cwd: mapDir, timeout: 3000, maxBuffer: 8 * 1024 * 1024 })).stdout;
 
-// One line per changed record, newest first: the fields that differ, as before → after where
-// a value is short (a type, a title, a label, a symbol, a line, a door, a stop count) and as
-// "edited" with a size where it is long (a description); a move alone is "moved". Jon (Dec 14,
-// of "Edited waypoints — “…”, “…”"): "I don't have enough information here to know what I
-// would be committing."
+// One line per change, the records newest first: what was done, then to what ("moved: First"),
+// with before → after in brackets where a value is short (a type, a label, a symbol, a line, a
+// stop count) and the size where it is long (a description). A record changed in several ways has
+// a line for each. Jon (Dec 14, of "Edited waypoints — “…”, “…”"): "I don't have enough
+// information here to know what I would be committing"; (Dec 18) "put the verb first, then the thing".
 const quote = v => `“${v ?? ''}”`;
 const words = v => String(v ?? '').trim().split(/\s+/).filter(Boolean).length;
 const cap = v => v ? v[0].toUpperCase() + v.slice(1) : 'None';
-function describeChange(key, a, b, files) {
-  const parts = [];
+// The lines for one changed record, `thing` being its name.
+function describeChange(key, a, b, files, thing) {
+  const lines = [];
+  const say = (did, detail) => lines.push(`${did}: ${thing}${detail ? ` (${detail})` : ''}`);
+  const differs = k => !isDeepStrictEqual(a[k], b[k]);
+  const attached = differs('sourceHandle') || differs('targetHandle');
+  if (attached) say('re-attached');
   for (const k of new Set([...Object.keys(a), ...Object.keys(b)])) {
-    if (isDeepStrictEqual(a[k], b[k]) || k === 'updatedAt' || k === 'createdAt') continue;
-    if (k === 'position') parts.push('moved');
-    else if (k === 'description') parts.push(`description edited (${words(a[k])} → ${words(b[k])} words)`);
-    else if (k === 'label') parts.push(key === 'edges' ? (a[k] ? `label ${quote(a[k])} → ${quote(b[k])}` : `label ${quote(b[k])}`) : `title was ${quote(a[k])}`);
-    else if (k === 'name') parts.push(`name was ${quote(a[k])}`);
-    else if (k === 'type') parts.push(`type ${a[k]} → ${b[k]}`);
-    else if (k === 'crossedOut') parts.push(b[k] ? 'crossed out' : 'X removed');
-    else if (k === 'opensDiagramId') parts.push(b[k] ? `opens ${quote(diagramNameOf(files, b[k]))}` : `opens nothing (was ${quote(diagramNameOf(files, a[k]))})`);
-    else if (k === 'startMarker' || k === 'endMarker') parts.push(`${k === 'startMarker' ? 'start' : 'end'} ${cap(a[k])} → ${cap(b[k])}`);
-    else if (k === 'lineStyle') parts.push(`line ${cap(a[k] ?? 'solid')} → ${cap(b[k] ?? 'solid')}`);
-    else if (k === 'sourceHandle' || k === 'targetHandle') { if (!parts.includes('re-attached')) parts.push('re-attached'); }
+    if (!differs(k) || ['updatedAt', 'createdAt', 'sourceHandle', 'targetHandle'].includes(k)) continue;
+    if (k === 'position') say('moved');
+    else if (k === 'description') say('described', `${words(a[k])} → ${words(b[k])} words`);
+    else if (k === 'label' && key === 'edges') {
+      if (!a[k]) say('labelled', quote(b[k]));
+      else if (!b[k]) say('removed the label', `was ${quote(a[k])}`);
+      else say('relabelled', `${quote(a[k])} → ${quote(b[k])}`);
+    }
+    else if (k === 'label') say('retitled', `was ${quote(a[k])}`);
+    else if (k === 'name') say('renamed', `was ${quote(a[k])}`);
+    else if (k === 'type') say('retyped', `${a[k]} → ${b[k]}`);
+    else if (k === 'crossedOut') say(b[k] ? 'crossed out' : 'removed the X');
+    else if (k === 'opensDiagramId') {
+      if (b[k]) say('set a door', `opens ${quote(diagramNameOf(files, b[k]))}`);
+      else say('removed the door', `opened ${quote(diagramNameOf(files, a[k]))}`);
+    }
+    else if (k === 'startMarker' || k === 'endMarker') say(`changed the ${k === 'startMarker' ? 'start' : 'end'} symbol`, `${cap(a[k])} → ${cap(b[k])}`);
+    else if (k === 'lineStyle') say('changed the line', `${cap(a[k] ?? 'solid')} → ${cap(b[k] ?? 'solid')}`);
+    else if (k === 'source' || k === 'target') say(`moved the ${k === 'source' ? 'start' : 'end'}`, `${quote(titleOf(files, a[k]))} → ${quote(titleOf(files, b[k]))}`);
+    else if (k === 'handlesDiagramId') { if (!attached) say(b[k] ? 'attached by hand' : 'freed', b[k] ? '' : 'no longer attached by hand'); }
     else if (k === 'stops') {
       const was = (a[k] ?? []).map(x => x.waypointId), now = (b[k] ?? []).map(x => x.waypointId);
       const added = now.filter(id => !was.includes(id)).map(id => '+ ' + quote(titleOf(files, id)));
       const gone = was.filter(id => !now.includes(id)).map(id => '− ' + quote(titleOf(files, id)));
-      const named = [...added, ...gone].slice(0, 3);
-      parts.push(`stops ${was.length} → ${now.length}${named.length ? ` (${named.join(', ')}${added.length + gone.length > 3 ? ', …' : ''})` : ', reordered'}`);
+      const named = [...added, ...gone];
+      if (named.length) say('changed the stops', `${was.length} → ${now.length}: ${named.slice(0, 3).join(', ')}${named.length > 3 ? ', …' : ''}`);
+      else say('reordered the stops');
     }
-    else parts.push(`${k} changed`);
+    else say(`changed ${k}`);
   }
-  return parts.join('; ');
+  return lines.length ? lines : [`edited: ${thing}`];
 }
 const diagramNameOf = (files, id) => files.find(f => f.file?.diagram?.id === id)?.file.diagram.name ?? id;
 
 function describeDiagram(before, after, files, recent) {
   const name = (after ?? before).diagram.name;
-  if (!after) return { name, text: `Removed diagram “${name}”`, changes: 1 };
+  if (!after) return { name, text: `removed: diagram ${name}`, changes: 1 };
   const rows = [];
   const records = rows => new Map((rows ?? []).map(r => [r.id ?? r.waypointId, r]));
   for (const [key, kind] of [['waypoints', 'waypoint'], ['edges', 'link'], ['tours', 'tour'], ['appearances', 'appearance']]) {
@@ -935,20 +1233,20 @@ function describeDiagram(before, after, files, recent) {
       const a = old.get(id), b = now.get(id);
       if (isDeepStrictEqual(a, b)) continue;
       const r = b ?? a;
-      const label = quote(key === 'edges' ? linkName(files, r) : key === 'appearances' ? titleOf(files, id) : r.label ?? r.name);
-      const named = key === 'waypoints' ? label : `${kind} ${label}`;
-      const line = !a ? `Added ${kind} ${label}${key === 'waypoints' ? ` (${r.type})` : key === 'tours' ? ` (${(r.stops ?? []).length} stops)` : ''}`
-        : !b ? `Removed ${kind} ${label}`
-        : `${named} — ${describeChange(key, a, b, files) || 'edited'}`;
-      rows.push({ line, rank: recent.get(id) ?? -1 });
+      const name = key === 'edges' ? linkName(files, r) : key === 'appearances' ? titleOf(files, id) : r.label ?? r.name;
+      const thing = key === 'waypoints' ? name : `${kind} ${name}`;
+      const lines = !a ? [`added: ${thing}${key === 'waypoints' ? ` (${r.type})` : key === 'tours' ? ` (${(r.stops ?? []).length} stops)` : ''}`]
+        : !b ? [`removed: ${thing}`]
+        : describeChange(key, a, b, files, thing);
+      for (const line of lines) rows.push({ line, rank: recent.get(id) ?? -1 });
     }
   }
   // The opening diagram, set or unset here: a line of its own (the mark is on the diagram's record).
   const opens = d => d?.diagram?.opensMap === true;
-  if (opens(before) !== opens(after)) rows.push({ line: opens(after) ? 'the map now opens here' : 'the map no longer opens here', rank: Infinity });
-  const title = !before ? `Added diagram “${name}”`
-    : before.diagram.name !== name ? `Renamed “${before.diagram.name}” to “${name}”`
-    : rows.length ? name : `Updated file for “${name}”`;
+  if (opens(before) !== opens(after)) rows.push({ line: `${opens(after) ? 'set' : 'unset'} the opening diagram: ${name}`, rank: Infinity });
+  const title = !before ? `added: diagram ${name}`
+    : before.diagram.name !== name ? `renamed: diagram ${name} (was “${before.diagram.name}”)`
+    : rows.length ? name : `updated: file for ${name}`;
   rows.sort((a, b) => b.rank - a.rank);
   const lines = [title, ...rows.slice(0, 12).map(r => `• ${r.line}`)];
   if (rows.length > 12) lines.push(`… and ${rows.length - 12} more`);
@@ -975,7 +1273,7 @@ async function commitReview() {
   } catch (e) {
     if (e.code !== 'ENOENT') warnings.push('The local edit journal could not be read.');
   }
-  const recent = new Map(entries.map((e, i) => [e.ids[0], i]));
+  const recent = new Map(entries.flatMap((e, i) => e.ids.slice(0, -1).map(id => [id, i])));   // the last id is the diagram's
   const result = { ok: true, journaled: entries.length > 0, clean: false };
   try {
     const target = await commitTarget();   // before the comparison, so a change during it counts as later
@@ -1009,7 +1307,7 @@ async function commitReview() {
     result.clean = false;
     warnings.push('Could not compare this map with Git.');
     result.summary = entries.length ? 'Recent journal entries may include earlier edits.\n' + entries.slice(-5)
-      .map(e => `• ${e.diagram} — ${e.what} ${e.waypoint ?? e.link ?? e.tour ?? ''}`.trim()).join('\n')
+      .map(e => { const thing = e.waypoint ?? e.link ?? e.tour; return `• ${e.what}: ${thing ? `${thing} (${e.diagram})` : e.diagram}`; }).join('\n')
       : 'No change summary is available.';
   }
   if (warnings.length) result.warning = warnings.join(' ');
@@ -1079,7 +1377,7 @@ http.createServer((req, res) => {
     });
   }
   if (req.method === 'POST' && route !== null) {
-    if (route !== 'log' && route !== 'commit' && !Object.hasOwn(ROUTES, route)) return send(res, 404, JSON.stringify({ ok: false, error: `no route "${route}"` }));
+    if (!['log', 'commit', 'undo', 'redo'].includes(route) && !Object.hasOwn(ROUTES, route)) return send(res, 404, JSON.stringify({ ok: false, error: `no route "${route}"` }));
     let raw = '';
     req.on('data', c => { raw += c; });
     req.on('end', () => {
@@ -1093,7 +1391,7 @@ http.createServer((req, res) => {
         return send(res, 200, '{"ok":true}');
       }
       res.logIds = idsOf(body);
-      enqueue(async () => { const before = changedAt(); const reply = route === 'commit' ? await commitMap(body ?? {}, id) : apply(route, body ?? {}, id); return { ...reply, before, changed: changedAt() }; })
+      enqueue(async () => { const before = changedAt(); const reply = route === 'commit' ? await commitMap(body ?? {}, id) : route === 'undo' || route === 'redo' ? travel(route, body ?? {}, id) : apply(route, body ?? {}, id); return { ...reply, before, changed: changedAt() }; })
         .then(reply => send(res, 200, JSON.stringify({ ok: true, ...reply })))
         .catch(e => send(res, e.status ?? 500, JSON.stringify({ ok: false, error: e.message, stale: e.stale })));
     });
@@ -1112,6 +1410,10 @@ http.createServer((req, res) => {
   if (route === 'commit-review') {
     return queue.then(commitReview).then(review => send(res, 200, JSON.stringify(review)))
       .catch(() => send(res, 500, JSON.stringify({ ok: false, error: 'Could not review the map.' })));
+  }
+  if (route === 'history') {
+    return queue.then(historyList).then(list => send(res, 200, JSON.stringify({ ok: true, ...list })))
+      .catch(e => send(res, 500, JSON.stringify({ ok: false, error: e.message })));
   }
   // Every diagram in the map folder, so the viewer can load those no door reaches.
   if (route === 'diagrams') {
@@ -1147,6 +1449,8 @@ http.createServer((req, res) => {
     if (page) return send(res, 200, page, TYPES['.html']);
   }
   if (!fs.existsSync(file)) return send(res, 404, 'not found', TYPES['.txt']);
+  // A map's history is nobody's to fetch, by any spelling of its name a file system takes.
+  if ([file, fs.realpathSync.native(file)].some(f => path.basename(f).toLowerCase().startsWith(HISTORY))) return send(res, 403, 'forbidden', TYPES['.txt']);
   const ext = path.extname(file);
   const headers = { 'Content-Type': TYPES[ext] ?? 'application/octet-stream' };
   if (ext === '.json') headers['Cache-Control'] = 'no-store';

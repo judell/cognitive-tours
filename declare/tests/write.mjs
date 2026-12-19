@@ -73,7 +73,8 @@ export default async ({ drive, expect, page }) => {
   expect(sent.length).toBe(1);
   expect(sent[0].method).toBe("POST");
   expect(sent[0].path.endsWith("/declare/api/move")).toBe(true);   // under verify, mounted at /my-apps/<link>/declare/
-  expect(sent[0].body).toEqual({ diagramId: "d-map", waypointId: PODCAST, x: moved.x, y: moved.y });
+  const { ends: _0, ...move0 } = sent[0].body;   // and the ends it gives the box's links (links.mjs, link-curves.mjs)
+  expect(move0).toEqual({ diagramId: "d-map", waypointId: PODCAST, x: moved.x, y: moved.y });
   expect(sent[0].status).toBe(200);
   expect(await drive.read("app.save.failed")).toBe(false);
 
@@ -87,7 +88,8 @@ export default async ({ drive, expect, page }) => {
   const there = await where(ALIGN);
   sent = await writes();
   expect(sent.length).toBe(2);
-  expect(sent[1].body).toEqual({ diagramId: TX, waypointId: ALIGN, x: there.x, y: there.y });
+  const { ends: _1, ...move1 } = sent[1].body;
+  expect(move1).toEqual({ diagramId: TX, waypointId: ALIGN, x: there.x, y: there.y });
 
   // The atlas keeps both moves across a round trip through the trail.
   await drive.click('app.top.crumbs."Overview"');

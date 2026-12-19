@@ -1,15 +1,17 @@
 // The write routes of server.mjs, against a scratch copy of maps/fixture/ (the real map is never
 // touched). Each edit is checked at the byte level: the files stay in server.mjs's format,
 // records stay sorted, a new record lands where it sorts in the right file, and an edit undone
-// (retitled back, added then deleted, deleted then restored) leaves every file as it was.
+// (retitled back, added then deleted, deleted then undone) leaves every file as it was.
 // A diagram is made with its door (its own file, in the format, and the door where it sorts) and
 // renamed; a tour is made in its diagram's file, its name, description and stops set, deleted and
-// restored byte for byte. A link's label, end symbols and line are set (a new field at the
+// undone byte for byte. A link's label, end symbols and line are set (a new field at the
 // record's end) and taken off again, as it was. A waypoint is shown on another
-// diagram (its appearance where it sorts in that diagram's file), removed and restored byte for
-// byte; an appearance the map had is removed with its links and stops left alone, and restored.
+// diagram (its appearance where it sorts in that diagram's file), removed and undone byte for
+// byte; an appearance the map had is removed with its links and stops left alone, and that undone.
 // A door is set (set-door: one field of one line, an appearance on the diagram it opens taken
 // away) and cleared, as it was, and its refusals change nothing.
+// Several waypoints are moved in one write (at home and shown from elsewhere), and deleted in one
+// and brought back byte for byte by one undo: linked to each other, on several diagrams, tour stops.
 // Every refusal leaves every file as it was, and makes none.
 // The log (.server.log; README's "Log vocabulary"): every line `<time> [<category>] op=…`;
 // [server] start, gitignore, folder-made, dmap-made, log-rotated; a [route] entry and exit per
@@ -19,6 +21,14 @@
 // turned over at 1 MB into one old copy; the log's line added to an existing .gitignore; and
 // none of it moving `changed`.
 // The journal gets one line per edit, with its own `what`.
+// The history (.history.db; server.mjs's THE HISTORY), on a map of its own: every route's edit made,
+// undone and redone byte for byte, one at a time and all at once; a new edit discards the undone
+// ones; a record changed, deleted or put back by hand is refused by name and nothing changes,
+// another record of the same file may change; a file written by hand in another order or layout
+// comes back as it was; a restart, a second server and a commit leave the history as it is; it is
+// git-ignored, not committed, not reviewed, not served and not counted in `changed`; the last 500;
+// a failed file write leaves no row and no half an edit; a history that can't be opened, and a Node
+// without node:sqlite, leave editing as it was.
 // The scratch copy is outside the repo, so it also checks --map anywhere: the folder is served at
 // /maps/<its name>/ (and nothing outside it is), the banner gives the page with ?map=, ping and
 // api/diagrams name the map, ping's `changed` moves with each write and with a change made outside
@@ -187,7 +197,7 @@ try {
   check(() => assert.deepEqual([journal().at(-1).what, journal().at(-1).waypoint], ["crossed out", w0.label]), "crossed out line");
   const withX = texts();
   r = await post("delete-waypoint", { waypointId: w0.id });
-  await post("restore", { removed: r.removed });
+  await post("undo", {});
   check(() => assert.deepEqual(texts(), withX), "deleted and restored: the X is kept");
   await post("set-crossed-out", { waypointId: w0.id, crossedOut: false });
   check(() => assert.deepEqual(texts(), original), "the X removed: as it was");
@@ -319,14 +329,112 @@ try {
   check(() => assert.ok(!JSON.stringify(after).includes(`"${victim.id}"`), "something still names the deleted waypoint"), "nothing names it");
   check(() => assert.ok(changed(original).length >= 2, "the cascade reaches other files"), "cascade across files");
   wellFormed();
-  r = await post("restore", { removed: r.removed });
+  r = await post("undo", {});
   check(() => assert.equal(r.ok, true), "restore ok");
   check(() => assert.deepEqual(texts(), original), "deleted then restored: every file as it was");
+
+  // ── several moved in one write: those at home here, and one shown here from elsewhere.
+  const hostFile = Object.keys(all).find((n) => all[n].appearances.length > 0 && all[n].waypoints.length > 1);
+  const hostD = all[hostFile], visitor = hostD.appearances[0];
+  const trio = [...hostD.waypoints.slice(0, 2).map((w) => w.id), visitor.waypointId];
+  const moves = trio.map((waypointId, i) => ({ waypointId, x: 1000 + i, y: -50 - i }));
+  r = await post("move-many", { diagramId: hostD.diagram.id, moves });
+  check(() => assert.equal(r.ok, true), "move-many ok");
+  check(() => assert.ok(Number.isFinite(r.before) && r.changed >= r.before), "move-many answers before and changed");
+  check(() => assert.deepEqual(changed(original), [hostFile]), "only the diagram's own file: the visitor's home is left alone");
+  const shifted = structuredClone(hostD);
+  shifted.waypoints.slice(0, 2).forEach((w, i) => { w.position = { x: 1000 + i, y: -50 - i }; });
+  shifted.appearances[0].position = { x: 1002, y: -52 };
+  check(() => assert.equal(texts()[hostFile], render(shifted)), "three positions changed, two at home and an appearance, and nothing else");
+  const titleOf = (id) => waypoints.find((w) => w.id === id).label;
+  check(() => assert.deepEqual([journal().at(-1).what, journal().at(-1).diagram, journal().at(-1).waypoint, journal().at(-1).ids],
+    ["moved several", hostD.diagram.name, trio.map(titleOf).join(", "), [...trio, hostD.diagram.id]]), "moved several line");
+  const stranger = waypoints.find((w) => w.diagramId !== hostD.diagram.id && !hostD.appearances.some((x) => x.waypointId === w.id));
+  const movedTexts = texts(), movedLines = journal().length;
+  for (const [body, status] of [
+    [{ diagramId: hostD.diagram.id, moves: [{ ...moves[0], x: 1 }, { waypointId: "w-nope", x: 1, y: 1 }] }, 404],
+    [{ diagramId: hostD.diagram.id, moves: [{ ...moves[0], x: 1 }, { waypointId: stranger.id, x: 1, y: 1 }] }, 404],   // not on this diagram
+    [{ diagramId: hostD.diagram.id, moves: [{ ...moves[0], x: 1 }, { ...moves[1], y: "2" }] }, 400],
+    [{ diagramId: hostD.diagram.id, moves: [{ ...moves[0], x: 1 }, { ...moves[0], x: 2 }] }, 400],                    // one named twice
+    [{ diagramId: hostD.diagram.id, moves: [{ ...moves[0], x: 1 }, null] }, 400],
+    [{ diagramId: hostD.diagram.id, moves: [] }, 400],
+    [{ diagramId: hostD.diagram.id }, 400],
+    [{ diagramId: "d-nope", moves }, 404],
+  ]) {
+    r = await post("move-many", body);
+    check(() => assert.equal(r.status, status, `move-many ${JSON.stringify(body)}`), "move-many refused");
+    check(() => assert.deepEqual(texts(), movedTexts), "a refused move-many moves none of them");
+  }
+  check(() => assert.equal(journal().length, movedLines), "a refusal is not journalled");
+  await post("move-many", { diagramId: hostD.diagram.id, moves: trio.map((waypointId) => {
+    const { position } = hostD.waypoints.find((w) => w.id === waypointId) ?? visitor;
+    return { waypointId, ...position };
+  }) });
+  check(() => assert.deepEqual(texts(), original), "moved back: as it was");
+
+  // ── a move that frees links set by hand: those set on that diagram, in the same write; one undo
+  //    puts back the position and the mark. Any other id is passed over.
+  const rope = hostD.edges[0], ropeOf = () => parsed()[hostFile].edges.find((e) => e.id === rope.id);
+  const turned = { sourceHandle: rope.sourceHandle === "top-left" ? "left-top" : "top-left", targetHandle: rope.targetHandle === "bottom-right" ? "right" : "bottom-right" };
+  for (const [route, body] of [["move", moves[0]], ["move-many", { moves }]]) {
+    await post("set-link", { edgeId: rope.id, handlesDiagramId: hostD.diagram.id });
+    const handSet = texts();
+    r = await post(route, { diagramId: hostD.diagram.id, ...body, ends: [{ edgeId: rope.id, ...turned }, { edgeId: "e-nope", ...turned }] });
+    check(() => assert.equal(r.ok, true), `${route} with ends ok`);
+    check(() => assert.ok(!("handlesDiagramId" in ropeOf())), `${route} frees the link`);
+    check(() => assert.deepEqual([ropeOf().sourceHandle, ropeOf().targetHandle], [turned.sourceHandle, turned.targetHandle]), "and gives it its ends");
+    await post("undo", {});
+    check(() => assert.deepEqual(texts(), handSet), `${route} undone: the position and the mark, byte for byte`);
+    for (const ends of ["e-1", [1], null, [{ edgeId: rope.id, sourceHandle: "middle", targetHandle: "left" }], [{ edgeId: rope.id, sourceHandle: "left" }]]) {
+      r = await post(route, { diagramId: hostD.diagram.id, ...body, ends });
+      check(() => assert.equal(r.status, 400), `${route} refuses ends ${JSON.stringify(ends)}`);
+    }
+    check(() => assert.deepEqual(texts(), handSet), "and nothing changed");
+    await post("set-link", { edgeId: rope.id, handlesDiagramId: rope.handlesDiagramId ?? null });
+  }
+  check(() => assert.deepEqual(texts(), original), "as it was");
+
+  // ── several deleted in one write, and all back with one undo, byte for byte: two linked to each
+  //    other, the one with links, appearances and stops, and neighbouring stops of a tour.
+  const joined = files.flatMap((f) => f.edges).find((e) => ![e.source, e.target].includes(victim.id)
+    && [e.source, e.target].every((x) => waypoints.some((w) => w.id === x)));
+  const longest = files.flatMap((f) => f.tours).sort((p, q) => q.stops.length - p.stops.length)[0];
+  const batch = [...new Set([joined.target, joined.source, victim.id, ...longest.stops.slice(0, 3).map((s) => s.waypointId)])];
+  r = await post("delete-waypoints", { waypointIds: batch });
+  check(() => assert.equal(r.ok, true), "delete-waypoints ok");
+  check(() => assert.deepEqual(r.removed.waypoints.map((w) => w.id).sort(), [...batch].sort()), "one answer holds them all");
+  check(() => assert.equal(r.removed.edges.filter((e) => e.id === joined.id).length, 1), "a link between two of them is there once");
+  check(() => assert.ok(r.removed.appearances.length > 0 && r.removed.stops.length >= 3), "with their appearances and stops");
+  check(() => assert.ok(!batch.some((x) => JSON.stringify(Object.values(parsed())).includes(`"${x}"`))), "nothing names any of them");
+  wellFormed();
+  check(() => assert.deepEqual([journal().at(-1).what, journal().at(-1).waypoint, journal().at(-1).ids.slice(0, -1)],
+    ["deleted several", batch.map(titleOf).join(", "), batch]), "deleted several line");
+  r = await post("undo", {});
+  check(() => assert.equal(r.ok, true), "one undo for them all");
+  check(() => assert.deepEqual(texts(), original), "several deleted then undone: every file as it was");
+  r = await post("delete-waypoints", { waypointIds: waypoints.map((w) => w.id) });
+  check(() => assert.equal(Object.values(parsed()).flatMap((f) => [...f.waypoints, ...f.appearances, ...f.edges]).length, 0), "every waypoint in the map deleted at once");
+  await post("undo", {});
+  check(() => assert.deepEqual(texts(), original), "and every one back: every file as it was");
+  const beforeRefusals = journal().length;
+  for (const [body, status] of [
+    [{ waypointIds: [joined.source, "w-nope"] }, 404],
+    [{ waypointIds: [joined.source, 7] }, 400],
+    [{ waypointIds: [joined.source, joined.source] }, 400],
+    [{ waypointIds: [] }, 400],
+    [{ waypointIds: joined.source }, 400],
+    [{}, 400],
+  ]) {
+    r = await post("delete-waypoints", body);
+    check(() => assert.equal(r.status, status, `delete-waypoints ${JSON.stringify(body)}`), "delete-waypoints refused");
+    check(() => assert.deepEqual(texts(), original), "a refused delete-waypoints deletes none of them");
+  }
+  check(() => assert.equal(journal().length, beforeRefusals), "nor is it journalled");
 
   // ── an existing link deleted and restored.
   const edge = all["d-map.json"].edges[0];
   r = await post("delete-link", { edgeId: edge.id });
-  await post("restore", { removed: r.removed });
+  await post("undo", {});
   check(() => assert.deepEqual(texts(), original), "link deleted then restored: as it was");
 
   // ── a diagram made with its door, in one write: a file of its own, and the door where it sorts.
@@ -418,10 +526,10 @@ try {
   check(() => assert.equal(r.removed.edges.length, 1), "removed carries cross-diagram edge");
   check(() => assert.equal(journal().at(-1).what, "deleted a diagram"), "deleted-a-diagram journal line");
   wellFormed();
-  r = await post("restore", { removed: r.removed });
+  r = await post("undo", {});
   check(() => assert.equal(r.ok, true), "restore diagram ok");
   check(() => assert.deepEqual(texts(), beforeDeleteDiagram), "diagram deleted then restored: byte for byte");
-  check(() => assert.equal(journal().at(-1).what, "restored"), "restored diagram journal line");
+  check(() => assert.equal(journal().at(-1).what, "undid"), "restored diagram journal line");
 
   // ── the opening diagram: a mark on one diagram's record, d-map by no mark. Refusals change
   // nothing; the diagram the map opens on can't be deleted, whichever it is; set back, no trace.
@@ -513,19 +621,18 @@ try {
   }
   check(() => assert.deepEqual(texts(), walkedTexts), "set-tour refusals: as it was");
 
-  // ── deleted, answering what restore needs; restored, byte for byte; deleted for good.
+  // ── deleted, answering what it took; undone, byte for byte; deleted for good.
   r = await post("delete-tour", { tourId: tid });
   check(() => assert.equal(r.ok, true), "delete-tour ok");
   check(() => assert.deepEqual(r.removed, { waypoints: [], appearances: [], edges: [], stops: [], tours: [walked] }), "delete-tour answers the tour as removed");
   check(() => assert.ok(!parsed()["d-podcast.json"].tours.some((t) => t.id === tid)), "the tour is gone");
   check(() => assert.deepEqual(texts()["d-podcast.json"], original["d-podcast.json"]), "and its file is as it was before the tour");
   check(() => assert.deepEqual(journal().at(-1).what, "deleted a tour"), "deleted-a-tour line");
-  const tourGone = r.removed;
-  r = await post("restore", { removed: tourGone });
+  r = await post("undo", {});
   check(() => assert.equal(r.ok, true), "restore a tour ok");
   check(() => assert.deepEqual(texts(), walkedTexts), "deleted then restored: byte for byte");
   j = journal();
-  check(() => assert.deepEqual([j.at(-1).what, j.at(-1).tour, j.at(-1).ids], ["restored", "A longer walk", [tid, podcast.diagram.id]]), "restored-a-tour line");
+  check(() => assert.deepEqual([j.at(-1).what, j.at(-1).tour, j.at(-1).ids], ["undid", "A longer walk", [tid, podcast.diagram.id]]), "restored-a-tour line");
   r = await post("delete-tour", { tourId: tid });
   check(() => assert.deepEqual(texts(), original), "deleted for good: as it was");
   r = await post("delete-tour", { tourId: tid });
@@ -534,11 +641,12 @@ try {
   const studioTour = all["d-map.json"].tours[0];
   r = await post("delete-tour", { tourId: studioTour.id });
   check(() => assert.equal(r.removed.tours[0].stops.length, studioTour.stops.length), "the removed tour keeps its stops");
-  await post("restore", { removed: r.removed });
+  await post("undo", {});
   check(() => assert.deepEqual(texts(), original), "the map's tour deleted then restored: as it was");
-  // A restore of a tour already there changes nothing.
-  await post("restore", { removed: r.removed });
-  check(() => assert.deepEqual(texts(), original), "a tour restored twice is there once");
+  await post("redo", {});
+  check(() => assert.ok(!parsed()["d-map.json"].tours.some((t) => t.id === studioTour.id)), "redo deletes it again");
+  await post("undo", {});
+  check(() => assert.deepEqual(texts(), original), "and undo brings it back");
 
   // ── a link's label, end symbols and line (set-link): a field set where it is, a new field at the
   //    record's end, an empty one taken off; set and taken off, as it was.
@@ -593,7 +701,7 @@ try {
   check(() => assert.deepEqual(texts(), original), "a null label takes it off too");
   j = journal();
   check(() => assert.deepEqual(j.slice(-3).map((l) => [l.what, l.ids[0]]),
-    [["restored", j.at(-3).ids[0]], ["changed a link", bare.id], ["changed a link", unlabelled.id]]), "set-links within a minute on one link are one line");
+    [["undid", j.at(-3).ids[0]], ["changed a link", bare.id], ["changed a link", unlabelled.id]]), "set-links within a minute on one link are one line");
   // ── its sides, set by hand on a diagram (handlesDiagramId); unpinned and set back, as it was.
   const loose = allEdges.find((e) => !("handlesDiagramId" in e) && "label" in e);
   const pin = { sourceHandle: loose.sourceHandle === "left" ? "right-top" : "left", targetHandle: "bottom-right", handlesDiagramId: "d-map" };
@@ -624,8 +732,53 @@ try {
   }
   check(() => assert.deepEqual(texts(), original), "set-link refusals: as it was");
 
+  // ── an end moved to another waypoint (set-link source, target): the record keeps every other
+  //    field and its place in the key order; the link goes to its new starting waypoint's file when
+  //    that differs; each move and its way back leave the files as they were, byte for byte.
+  {
+    const mover = allEdges.find((e) => "label" in e && e.source !== e.target);
+    const here = edgeFile(mover.id);
+    const target2 = waypoints.find((w) => w.id !== mover.source && w.id !== mover.target && homeName(w.id) === here);
+    const away = waypoints.find((w) => w.id !== mover.source && w.id !== mover.target && homeName(w.id) !== here);
+    check(() => assert.ok(target2 && away, "waypoints to move an end to, in this file and in another"), "waypoints to move ends to");
+    const faced = { sourceHandle: "top", targetHandle: "bottom", handlesDiagramId: null };
+    r = await post("set-link", { edgeId: mover.id, target: target2.id, ...faced });
+    check(() => assert.equal(r.ok, true), "target moved");
+    check(() => assert.deepEqual(changed(original), [here]), "a target moved in the same file touches that file only");
+    check(() => assert.deepEqual(Object.keys(edgeNow(mover.id)), Object.keys(mover).filter((k) => k !== "handlesDiagramId")), "the keys stay in order");
+    check(() => assert.deepEqual(edgeNow(mover.id), { ...Object.fromEntries(Object.entries(mover).filter(([k]) => k !== "handlesDiagramId")),
+      target: target2.id, sourceHandle: "top", targetHandle: "bottom" }), "the target moved, the rest kept");
+    wellFormed();
+    r = await post("set-link", { edgeId: mover.id, target: mover.target, sourceHandle: mover.sourceHandle, targetHandle: mover.targetHandle,
+      ...("handlesDiagramId" in mover ? { handlesDiagramId: mover.handlesDiagramId } : {}) });
+    check(() => assert.deepEqual(texts(), original), "the target moved back: as it was");
+    r = await post("set-link", { edgeId: mover.id, source: away.id, ...faced });
+    check(() => assert.equal(r.ok, true), "source moved to another file");
+    check(() => assert.deepEqual(changed(original).sort(), [here, homeName(away.id)].sort()), "a source moved to another home touches both files");
+    check(() => assert.ok(parsed()[homeName(away.id)].edges.some((e) => e.id === mover.id)), "the link is in its new starting waypoint's file");
+    const nowThere = parsed()[homeName(away.id)].edges.find((e) => e.id === mover.id);
+    check(() => assert.equal(nowThere.source, away.id), "the source moved");
+    check(() => assert.equal(nowThere.label, mover.label), "the label kept");
+    wellFormed();
+    r = await post("set-link", { edgeId: mover.id, source: mover.source, sourceHandle: mover.sourceHandle, targetHandle: mover.targetHandle,
+      ...("handlesDiagramId" in mover ? { handlesDiagramId: mover.handlesDiagramId } : {}) });
+    check(() => assert.deepEqual(texts(), original), "the source moved back: as it was");
+    for (const [body, status] of [
+      [{ edgeId: mover.id, source: "w-nope" }, 404],
+      [{ edgeId: mover.id, target: "w-nope" }, 404],
+      [{ edgeId: mover.id, source: mover.target }, 400],
+      [{ edgeId: mover.id, target: mover.source }, 400],
+      [{ edgeId: mover.id, source: 3 }, 400],
+      [{ edgeId: mover.id, label: "x", source: "w-nope" }, 404],
+    ]) {
+      r = await post("set-link", body);
+      check(() => assert.equal(r.status, status, `set-link ${JSON.stringify(body)}`), "an end move refused");
+    }
+    check(() => assert.deepEqual(texts(), original), "refused end moves: as it was");
+  }
+
   // ── a waypoint shown on another diagram (add-appearance), where it sorts in that diagram's
-  //    file; removed (remove-appearance), answering what restore needs; restored byte for byte.
+  //    file; removed (remove-appearance), answering what it took; undone byte for byte.
   const onPodcast = (id) => podcast.appearances.some((a) => a.waypointId === id);
   const guest = all["d-map.json"].waypoints.find((w) => !w.opensDiagramId && !onPodcast(w.id));
   const pod = podcast.diagram.id;
@@ -664,14 +817,15 @@ try {
   check(() => assert.deepEqual(r.removed, { waypoints: [], appearances: [shownThere], edges: [], stops: [] }), "remove-appearance answers it as removed");
   check(() => assert.deepEqual(texts(), original), "shown and removed: as it was");
   check(() => assert.deepEqual([journal().at(-1).what, journal().at(-1).ids], ["unshowed", [guest.id, pod]]), "unshowed line");
-  const guestGone = r.removed;
-  r = await post("restore", { removed: guestGone });
+  r = await post("undo", {});
   check(() => assert.equal(r.ok, true), "restore an appearance ok");
   check(() => assert.deepEqual(texts(), withGuest), "removed then restored: byte for byte");
   check(() => assert.deepEqual([journal().at(-1).what, journal().at(-1).waypoint, journal().at(-1).ids],
-    ["restored", guest.label, [guest.id, pod]]), "restored-an-appearance line");
-  await post("restore", { removed: guestGone });
-  check(() => assert.deepEqual(texts(), withGuest), "an appearance restored twice is there once");
+    ["undid", guest.label, [guest.id, pod]]), "restored-an-appearance line");
+  await post("redo", {});
+  check(() => assert.deepEqual(texts(), original), "redone: gone again");
+  await post("undo", {});
+  check(() => assert.deepEqual(texts(), withGuest), "and undone again");
   await post("remove-appearance", { waypointId: guest.id, diagramId: pod });
   check(() => assert.deepEqual(texts(), original), "removed for good: as it was");
   // An appearance the map had, removed: only its record goes (its links and tour stops stay),
@@ -684,7 +838,7 @@ try {
   const kept = Object.values(parsed());
   check(() => assert.equal(JSON.stringify(kept.flatMap((f) => f.edges)), JSON.stringify(files.flatMap((f) => f.edges))), "links are left as they were");
   check(() => assert.equal(JSON.stringify(kept.flatMap((f) => f.tours)), JSON.stringify(files.flatMap((f) => f.tours))), "tour stops are left as they were");
-  await post("restore", { removed: r.removed });
+  await post("undo", {});
   check(() => assert.deepEqual(texts(), original), "the map's appearance removed then restored: as it was");
   for (const [body, status] of [
     [{ waypointId: guest.id, diagramId: pod }, 404],
@@ -720,13 +874,15 @@ try {
 
   j = journal();
   check(() => assert.deepEqual(j.map((l) => l.what),
-    ["retitled", "described", "retyped", "crossed out", "deleted", "restored", "removed the X", "replaced", "deleted", "removed the X", "set a door", "set a door", "showed elsewhere", "added", "deleted", "linked", "unlinked", "deleted", "restored", "unlinked", "restored",
-      "made a diagram", "renamed a diagram", "added", "showed elsewhere", "linked", "deleted a diagram", "restored",
+    ["retitled", "described", "retyped", "crossed out", "deleted", "undid", "removed the X", "replaced", "deleted", "removed the X", "set a door", "set a door", "showed elsewhere", "added", "deleted", "linked", "unlinked", "deleted", "undid",
+      "moved several", "changed a link", "moved", "undid", "changed a link", "moved several", "undid", "changed a link",
+      "deleted several", "undid", "deleted several", "undid", "unlinked", "undid",
+      "made a diagram", "renamed a diagram", "added", "showed elsewhere", "linked", "deleted a diagram", "undid",
       "set the opening diagram", "set the opening diagram", "set the opening diagram", "deleted a diagram", "deleted",
-      "made a tour", "changed a tour", "deleted a tour", "restored", "deleted a tour", "deleted a tour", "restored",
-      "changed a link", "changed a link", "changed a link",
-      "showed elsewhere", "unshowed", "restored", "unshowed", "unshowed", "restored"]), "the journal");
-  check(() => assert.ok(j.every((l) => l.ids.length === 2 && typeof l.diagram === "string")), "every line has ids and a diagram");
+      "made a tour", "changed a tour", "deleted a tour", "undid", "deleted a tour", "deleted a tour", "undid", "redid", "undid",
+      "changed a link", "changed a link", "changed a link", "changed a link", "changed a link",
+      "showed elsewhere", "unshowed", "undid", "redid", "undid", "unshowed", "unshowed", "undid"]), "the journal");
+  check(() => assert.ok(j.every((l) => (/several/.test(l.edit ?? l.what) ? l.ids.length > 2 : l.ids.length === 2) && typeof l.diagram === "string")), "every line has ids and a diagram");
 
   // ── the log: one line per event, `<ISO> [<category>] op=<name> key=value …` (README "Log vocabulary").
   const logFile = join(dir, ".server.log");
@@ -748,9 +904,9 @@ try {
 
   // .gitignore: the copied one had only the journal's line; the log's is added, once.
   const gitignore = readFileSync(join(dir, ".gitignore"), "utf-8").split("\n");
-  check(() => assert.ok(gitignore.includes(".journal.jsonl") && gitignore.includes(".server.log*"), `${gitignore}`), "log line added to an existing .gitignore");
+  check(() => assert.ok(gitignore.includes(".journal.jsonl") && gitignore.includes(".server.log*") && gitignore.includes(".history.db*"), `${gitignore}`), "the log's and the history's lines added to an existing .gitignore");
   check(() => assert.equal(gitignore.filter((l) => l === ".server.log*").length, 1), "the log's line is there once");
-  check(() => assert.deepEqual(of("server").filter((l) => l.op === "gitignore").map((l) => l.fields.added), [".server.log*"]),
+  check(() => assert.deepEqual(of("server").filter((l) => l.op === "gitignore").map((l) => l.fields.added), [".server.log*,.history.db*"]),
     "[server] op=gitignore says what it added");
 
   // [server] op=start: the port, the map, the folder, the process.
@@ -878,8 +1034,8 @@ try {
     const readBack = await (await at2("/maps/newmap/d-map.json")).json();
     check(() => assert.deepEqual(readBack.waypoints.map((x) => x.label), ["First"]), "read back through the server from the folder written");
     await checkAsync(async () => assert.equal((await (await at2("/declare/api/ping")).json()).map, "newmap"), "ping names it");
-    // A folder with no .gitignore gets one ignoring the journal and the log.
-    check(() => assert.equal(readFileSync(join(fresh, ".gitignore"), "utf-8"), ".journal.jsonl\n.server.log*\n"), "a new .gitignore names both");
+    // A folder with no .gitignore gets one ignoring the journal, the log and the history.
+    check(() => assert.equal(readFileSync(join(fresh, ".gitignore"), "utf-8"), ".journal.jsonl\n.server.log*\n.history.db*\n"), "a new .gitignore names all three");
     const freshLog = readFileSync(join(fresh, ".server.log"), "utf-8").split("\n").filter(Boolean).map(parseLine);
     check(() => assert.deepEqual(freshLog.filter((l) => l.category === "write").map((l) => [l.op, l.fields.files]), [["add-waypoint", "d-map.json"]]),
       "the fresh map's log has its write");
@@ -888,7 +1044,7 @@ try {
     const review = async () => (await at2("/declare/api/commit-review")).json();
     const outside = await review();
     check(() => assert.match(outside.warning, /Git/), "review identifies an unavailable Git comparison");
-    check(() => assert.match(outside.summary, /added First/), "outside Git the journal gives recent activity");
+    check(() => assert.match(outside.summary, /^• added: First \(Overview\)$/m), "outside Git the journal gives recent activity");
     const git = (...args) => execFileSync("git", ["-c", "user.name=Test", "-c", "user.email=test@example.org",
       "-c", "commit.gpgSign=false", "-c", "core.hooksPath=/dev/null", ...args], { cwd: spare });
     git("init", "-q");
@@ -904,7 +1060,7 @@ try {
     await move(10);
     await move(20);
     const moved = await review();
-    check(() => assert.match(moved.summary, /“First” — moved/), "review names the moved waypoint, as moved");
+    check(() => assert.match(moved.summary, /^• moved: First$/m), "review names the moved waypoint, as moved");
     check(() => assert.equal(moved.summary.match(/First/g).length, 1), "two moves count once");
     await move(0);
     await checkAsync(async () => assert.equal((await review()).clean, true), "a move undone leaves no change");
@@ -923,13 +1079,13 @@ try {
     await post("set-crossed-out", { waypointId: first, crossedOut: true });
     const detailed = (await review()).summary;
     for (const [what, re] of [
-      ["a retype as before → after", /“First, retitled” — .*type Product → Goal/],
-      ["a description as edited, with its size", /description edited \(0 → 4 words\)/],
-      ["a retitle as the old title", /title was “First”/],
-      ["an X as crossed out", /“First, retitled” — .*crossed out/],
-      ["an added waypoint with its type", /Added waypoint “Third” \(Risk\)/],
-      ["an added link by its ends", /Added link “First, retitled → Third”/],
-      ["an added tour with its stops", /Added tour “A look” \(2 stops\)/],
+      ["a retype as before → after", /^• retyped: First, retitled \(Product → Goal\)$/m],
+      ["a description as edited, with its size", /^• described: First, retitled \(0 → 4 words\)$/m],
+      ["a retitle as the old title", /^• retitled: First, retitled \(was “First”\)$/m],
+      ["an X as crossed out", /^• crossed out: First, retitled$/m],
+      ["an added waypoint with its type", /^• added: Third \(Risk\)$/m],
+      ["an added link by its ends", /^• added: link First, retitled → Third$/m],
+      ["an added tour with its stops", /^• added: tour A look \(2 stops\)$/m],
     ]) check(() => assert.match(detailed, re, detailed), "review says " + what);
     git("add", "--", file);
     git("commit", "-qm", "Map with a link and a tour");
@@ -937,9 +1093,39 @@ try {
     await post("set-link", { edgeId: "e-1797000000000-link01", label: "drives", endMarker: "arrow", lineStyle: "solid" });
     await post("set-tour", { tourId: "t-1797000000000-tour01", stops: [{ waypointId: first }] });
     const relinked = (await review()).summary;
-    check(() => assert.match(relinked, /link “First, retitled → Third” — label “feeds” → “drives”; end Diamond → Arrow; line Dashed → Solid/, relinked), "review says a link's label, symbol and line");
-    check(() => assert.match(relinked, /“First, retitled” — X removed/, relinked), "review says an X removed");
-    check(() => assert.match(relinked, /tour “A look” — stops 2 → 1 \(− “Third”\)/, relinked), "review says a tour's stops by name");
+    const says = (text, ...lines) => { for (const line of lines) check(() => assert.ok(text.split("\n").includes("• " + line), `${line}\n—\n${text}`), "review says " + line); };
+    says(relinked, "relabelled: link First, retitled → Third (“feeds” → “drives”)", "changed the end symbol: link First, retitled → Third (Diamond → Arrow)",
+      "changed the line: link First, retitled → Third (Dashed → Solid)", "removed the X: First, retitled", "changed the stops: tour A look (2 → 1: − “Third”)");
+    check(() => assert.equal(relinked.split("\n").length, 6, relinked), "a line for each change, under the diagram's name");
+    check(() => assert.ok(!relinked.includes("—"), relinked), "the verb first, never after a dash");
+    await post("add-waypoint", { id: "w-1797000000000-fourth", label: "Fourth", type: "Risk", position: { x: 600, y: 0 }, diagramId: "d-map" });
+    await post("set-link", { edgeId: "e-1797000000000-link01", target: "w-1797000000000-fourth", targetHandle: "top" });
+    const moved2 = (await review()).summary;
+    says(moved2, "moved the end: link First, retitled → Fourth (“Third” → “Fourth”)", "re-attached: link First, retitled → Fourth");
+    // The other kinds, each from a map just committed.
+    const look = "t-1797000000000-tour01", rope = "e-1797000000000-link01", third = "w-1797000000000-third1";
+    const settle = () => { git("add", "--", join(fresh, "*.json")); git("commit", "-qm", "So far"); };
+    await post("set-tour", { tourId: look, stops: [{ waypointId: first }, { waypointId: third }] });
+    settle();
+    await post("set-link", { edgeId: rope, label: "", startMarker: "circle", handlesDiagramId: "d-map" });
+    await post("set-tour", { tourId: look, name: "Another look", stops: [{ waypointId: third }, { waypointId: first }] });
+    await post("set-door", { waypointId: third, opensDiagramId: "d-old" });
+    says((await review()).summary, "removed the label: link First, retitled → Fourth (was “drives”)", "changed the start symbol: link First, retitled → Fourth (None → Circle)",
+      "attached by hand: link First, retitled → Fourth", "renamed: tour Another look (was “A look”)", "reordered the stops: tour Another look", "set a door: Third (opens “Old”)");
+    settle();
+    await post("set-link", { edgeId: rope, label: "leads to" });
+    await post("move", { diagramId: "d-map", waypointId: first, x: 5, y: 5 });
+    await post("set-link", { edgeId: rope, handlesDiagramId: null });
+    await post("set-door", { waypointId: third, opensDiagramId: null });
+    await post("delete-tour", { tourId: look });
+    await post("add-appearance", { waypointId: third, diagramId: "d-old", position: { x: 0, y: 0 } });
+    await post("rename-diagram", { diagramId: "d-old", name: "Older" });
+    await post("set-opening", { diagramId: "d-old" });
+    const rest = (await review()).summary;
+    says(rest, "labelled: link First, retitled → Fourth (“leads to”)", "freed: link First, retitled → Fourth (no longer attached by hand)", "moved: First, retitled",
+      "removed the door: Third (opened “Older”)", "removed: tour Another look", "added: appearance Third", "set the opening diagram: Older");
+    check(() => assert.ok(rest.split("\n").includes("renamed: diagram Older (was “Old”)"), rest), "review says a diagram renamed");
+    git("reset", "-q", "--hard", "HEAD~2");
     git("checkout", "-q", "--", file);
     git("reset", "-q", "--hard", "HEAD~1");
     await checkAsync(async () => assert.equal((await review()).clean, true), "back to the map before editing");
@@ -955,7 +1141,7 @@ try {
     const logBeforeReview = readFileSync(jf, "utf8");
     const summary = await review();
     check(() => assert.ok(!summary.clean && summary.journaled && !summary.warning), "review sees external changes with a journal");
-    for (const name of ["Overview", "Removed diagram “Old”", "Added diagram “New”", "First → Second", "Walkthrough"]) {
+    for (const name of ["Overview", "removed: diagram Old", "added: diagram New", "First → Second", "Walkthrough"]) {
       check(() => assert.ok(summary.summary.includes(name), summary.summary), "review includes " + name);
     }
     check(() => assert.equal(readFileSync(jf, "utf8"), logBeforeReview), "review preserves the journal");
@@ -1003,7 +1189,7 @@ try {
     check(() => assert.match(status(), /^\?\? loose\.txt$/m), "an untracked file is still untracked");
     const message = () => String(git("log", "-1", "--format=%B"));
     check(() => assert.match(message(), /^Map: 3 diagrams \(\d+ changes\)\n\n/, message()), "the subject counts the diagrams and changes");
-    check(() => assert.ok(message().includes("Added diagram “Newer”") && message().includes("Removed diagram “Old”")), "the body is the review's list");
+    check(() => assert.ok(message().includes("added: diagram Newer") && message().includes("removed: diagram Old")), "the body is the review's list");
     check(() => assert.equal(readFileSync(jf, "utf8"), ""), "the journal is emptied after a commit");
     check(() => assert.ok(readFileSync(join(fresh, ".server.log"), "utf-8").split("\n").some((l) => l.includes("[write] op=commit") && l.includes("sha=" + made.sha))), "and logged");
     await checkAsync(async () => assert.equal((await (await at2("/declare/api/ping")).json()).dirty, false), "the ping says clean");
@@ -1013,7 +1199,7 @@ try {
     await post("retitle", { waypointId: first, label: "fixes #4" });
     ready = await review();
     await commit(ready.digest);
-    check(() => assert.match(message(), /^Map: Overview \(1 change\)\n\n[^]*“fixes issue #4”/, message()), "one diagram named; a closing keyword defused");
+    check(() => assert.match(message(), /^Map: Overview \(1 change\)\n\n[^]*retitled: fixes issue #4 \(was /, message()), "one diagram named; a closing keyword defused");
     // No branch checked out: listed, with a warning and no digest, and not committed.
     git("checkout", "-q", "--detach");
     await post("retitle", { waypointId: first, label: "On no branch" });
@@ -1032,6 +1218,274 @@ try {
   await new Promise((ok) => third.stdout.once("data", ok));
   third.kill();
   check(() => assert.equal(readFileSync(join(fresh, "d-map.json"), "utf-8"), before2), "an existing d-map is left as it is");
+
+  // ── the history: every edit undone and redone.
+  {
+    const home = mkdtempSync(join(tmpdir(), "ct-undo-")), map = join(home, "maps", "undone"), db = join(map, ".history.db");
+    const running = new Set();
+    const start = async (...nodeArgs) => {
+      const p = await freePort();
+      const child = spawn(process.execPath, [...nodeArgs, join(repo, "server.mjs"), "--map", map, "--port", String(p)], { stdio: ["ignore", "pipe", "pipe"] });
+      const s = { child, err: "", at: (path) => fetch(`http://127.0.0.1:${p}${path}`) };
+      running.add(child);
+      child.stderr.on("data", (d) => { s.err += d; });
+      await new Promise((ok) => child.stdout.once("data", ok));
+      s.post = async (route, body = {}) => { const r = await fetch(`http://127.0.0.1:${p}/declare/api/${route}`, { method: "POST", body: JSON.stringify(body) }); return { status: r.status, ...(await r.json()) }; };
+      s.history = async () => (await s.at("/declare/api/history")).json();
+      s.steps = async () => (await s.history()).steps;
+      s.stop = () => new Promise((ok) => { running.delete(child); child.once("exit", ok); child.kill(); });
+      return s;
+    };
+    const now = () => Object.fromEntries(readdirSync(map).filter((n) => n.endsWith(".json")).sort().map((n) => [n, readFileSync(join(map, n), "utf-8")]));
+    const put = (name, change) => { const f = JSON.parse(readFileSync(join(map, name), "utf-8")); change(f); writeFileSync(join(map, name), render(f)); };
+    const same = (want, what) => check(() => assert.deepEqual(now(), want, what), what);
+    const ok = async (promise, what) => { const r = await promise; check(() => assert.equal(r.ok, true, `${what}: ${JSON.stringify(r)}`), what); return r; };
+    const refused = async (promise, re, what) => { const r = await promise; check(() => assert.ok(r.status === 409 && re.test(r.error), `${what}: ${JSON.stringify(r)}`), what); };
+    cpSync(join(repo, "maps", "fixture"), map, { recursive: true, filter: (p) => !p.endsWith(".journal.jsonl") });
+    try {
+      let s = await start();
+      const pristine = now();
+      check(() => assert.ok(!existsSync(db)), "no history until there is an edit");
+      await checkAsync(async () => assert.deepEqual(await s.history(), { ok: true, available: true, steps: [] }), "an empty history");
+      check(() => assert.ok(!existsSync(db)), "and asking makes none");
+      await refused(s.post("undo"), /nothing to undo/, "nothing to undo");
+      await refused(s.post("redo"), /nothing to redo/, "nothing to redo");
+
+      // Every route server.mjs has, so one added later has to be tried here too.
+      const source = readFileSync(join(repo, "server.mjs"), "utf-8");
+      const listed = source.slice(source.indexOf("const ROUTES = {") + 16);
+      const routes = listed.slice(0, listed.indexOf("\n};")).split(",").map((r) => r.split(":")[0].replace(/['\s]/g, "")).filter(Boolean);
+      check(() => assert.ok(routes.includes("move") && routes.includes("set-link") && routes.length >= 20, `${routes}`), "the routes read from server.mjs");
+      const at = { x: 5, y: 6 }, sides = { sourceHandle: "right", targetHandle: "left" };
+      const [one, two] = [a.id, b.id], three = all["d-map.json"].waypoints.find((w) => w.id !== one && w.id !== two && w.id !== plain.id).id, N = (k) => `1797000000000-hist0${k}`;
+      const edits = [
+        ["move", { diagramId: "d-map", waypointId: one, ...at }],
+        ["move", { diagramId: visit.diagramId, waypointId: visit.waypointId, ...at }],
+        ["move-many", { diagramId: "d-map", moves: [{ waypointId: one, x: 1, y: 1 }, { waypointId: two, x: 2, y: 2 }] }],
+        ["retitle", { waypointId: one, label: "Retitled" }],
+        ["describe", { waypointId: one, description: "Other words" }],
+        ["set-type", { waypointId: one, type: "Risk" }],
+        ["set-crossed-out", { waypointId: one, crossedOut: true }],
+        ["set-crossed-out", { waypointId: one, crossedOut: false }],
+        ["set-door", { waypointId: plain.id, opensDiagramId: "d-screencast" }],
+        ["set-door", { waypointId: visit.waypointId, opensDiagramId: visit.diagramId }],       // its appearance goes
+        ["add-waypoint", { id: `w-${N(1)}`, label: "New", type: "Feature", position: at, diagramId: "d-podcast" }],
+        ["replace-waypoint", { waypointId: two, id: `w-${N(2)}`, edgeId: `e-${N(2)}`, label: "Next", position: at, ...sides }],
+        ["add-link", { id: `e-${N(3)}`, source: one, target: two, ...sides }],
+        ["set-link", { edgeId: `e-${N(3)}`, label: "leads to", lineStyle: "dotted" }],
+        ["set-link", { edgeId: `e-${N(3)}`, source: `w-${N(1)}`, target: two }],                 // to another file, where a server can
+        ["delete-link", { edgeId: edge.id }],
+        ["add-appearance", { waypointId: `w-${N(1)}`, diagramId: "d-map", position: at }],
+        ["remove-appearance", { waypointId: `w-${N(1)}`, diagramId: "d-map" }],
+        ["add-diagram", { diagram: { id: `d-${N(4)}`, name: "Made" }, door: { id: `w-${N(4)}`, label: "Made", type: "Group", position: at, diagramId: "d-map" } }],
+        ["rename-diagram", { diagramId: `d-${N(4)}`, name: "Renamed" }],
+        ["add-waypoint", { id: `w-${N(5)}`, label: "Inside", type: "Feature", position: at, diagramId: `d-${N(4)}` }],
+        ["set-opening", { diagramId: "d-podcast" }],
+        ["set-opening", { diagramId: `d-${N(4)}` }],
+        ["set-opening", { diagramId: "d-podcast" }],
+        ["add-tour", { id: `t-${N(6)}`, name: "A walk", diagramId: "d-map" }],
+        ["set-tour", { tourId: `t-${N(6)}`, stops: [{ waypointId: one }, { waypointId: `w-${N(5)}` }, { waypointId: two }] }],
+        ["delete-diagram", { diagramId: `d-${N(4)}` }],
+        ["delete-tour", { tourId: `t-${N(6)}` }],
+        ["delete-waypoints", { waypointIds: [one, two] }],
+        ["delete-waypoint", { waypointId: victim.id }],
+        ["delete-diagram", { diagramId: "d-map" }],
+      ].filter(([route]) => routes.includes(route));
+      check(() => assert.deepEqual(routes.filter((r) => !edits.some(([e]) => e === r)), []), "every route is tried");
+      const snaps = [pristine], did = [];
+      for (const [route, body] of edits) {
+        const r = await s.post(route, body);
+        if (route === "delete-waypoint" && r.status === 404) continue;    // the one before took it
+        check(() => assert.ok(r.ok && !("undoable" in r), `${route}: ${JSON.stringify(r)}`), `${route} made`);
+        if (JSON.stringify(now()) === JSON.stringify(snaps.at(-1))) continue;
+        snaps.push(now());
+        did.push(route);
+      }
+      let list = await s.steps();
+      check(() => assert.equal(list.length, did.length), "one step for each edit");
+      check(() => assert.ok(list.every((x) => !x.undone && x.label && x.place && !Number.isNaN(Date.parse(x.at)) && x.touched)), "each with its words, place, time and what it touched");
+      check(() => assert.equal(list.at(-1).label, `Moved “${a.label.slice(0, 59)}…”`), "a step says what it was, a long title cut");
+      check(() => assert.ok(!list.some((x) => /undefined|null|NaN/.test(JSON.stringify([x.label, x.place, x.touched])))), "no step names nothing");
+      for (let i = did.length - 1; i >= 0; i--) {
+        const r = await ok(s.post("undo"), `undo ${did[i]}`);
+        same(snaps[i], `undo ${did[i]}: byte for byte`);
+        check(() => assert.deepEqual(r.steps, [{ id: list[did.length - 1 - i].id, label: list[did.length - 1 - i].label }]), "and says which");
+        check(() => assert.ok(r.diagramId === null || `${r.diagramId}.json` in now(), r.diagramId), "and a diagram that is there");
+      }
+      await refused(s.post("undo"), /nothing to undo/, "the end of it");
+      for (let i = 1; i <= did.length; i++) {
+        await ok(s.post("redo"), `redo ${did[i - 1]}`);
+        same(snaps[i], `redo ${did[i - 1]}: byte for byte`);
+      }
+      const lastLine = JSON.parse(readFileSync(join(map, ".journal.jsonl"), "utf-8").trim().split("\n").at(-1));
+      check(() => assert.deepEqual([lastLine.what, lastLine.edit, Object.keys(lastLine).slice(0, 4)], ["redid", "deleted a diagram", ["at", "diagram", "what", "edit"]]), "the journal says redid, and what");
+
+      // Back, or forward, to any step, in one go.
+      const mid = list[4], oldest = list.at(-1);
+      await ok(s.post("undo", { id: mid.id, count: 5 }), "undo back to a step");
+      same(snaps[did.length - 5], "five undone at once");
+      await refused(s.post("undo", { id: oldest.id, count: 3 }), /has changed/, "a list that is out of date does nothing");
+      await refused(s.post("undo", { id: mid.id }), /has changed/, "nor one already undone");
+      same(snaps[did.length - 5], "and changes nothing");
+      await ok(s.post("undo", { id: oldest.id }), "all the way back");
+      same(pristine, "every file as it began");
+      await ok(s.post("redo", { id: list[0].id, count: did.length }), "all the way forward");
+      same(snaps.at(-1), "every file as it ended");
+      await ok(s.post("undo", { id: oldest.id }), "and back");
+
+      // A new edit discards the undone ones; one that changes nothing doesn't.
+      await ok(s.post("retitle", { waypointId: one, label: a.label }), "the same title again");
+      await checkAsync(async () => assert.equal((await s.steps()).filter((x) => x.undone).length, did.length), "no change, no step");
+      await ok(s.post("retitle", { waypointId: one, label: "First" }), "a new edit");
+      await checkAsync(async () => assert.deepEqual((await s.steps()).map((x) => [x.label, x.undone]), [["Retitled “First”", false]]), "the undone ones are gone");
+      check(() => assert.ok(!list.some((x) => x.label === "Retitled “First”")), "and it is new");
+      await refused(s.post("redo"), /nothing to redo/, "nothing left to redo");
+
+      // Changed by hand since: refused by name, and nothing changes; another record may have.
+      await ok(s.post("retitle", { waypointId: two, label: "Second" }), "a second edit");
+      put("d-map.json", (f) => { f.waypoints.find((w) => w.id === one).description = "By hand"; });
+      put("d-map.json", (f) => { f.waypoints.find((w) => w.id === three).label = "By hand too"; });
+      const byHand = now();
+      const held = await s.steps();
+      await refused(s.post("undo", { id: held[1].id, count: 2 }), /“First” has changed since.*Nothing was changed/, "a changed record is refused by name, part way through");
+      same(byHand, "and nothing changes, the steps before it neither");
+      await checkAsync(async () => assert.deepEqual(await s.steps(), held), "nor the history");
+      await ok(s.post("undo"), "the newest alone, its file changed elsewhere");
+      check(() => assert.deepEqual(JSON.parse(now()["d-map.json"]).waypoints.find((w) => w.id === two), b), "goes back");
+      check(() => assert.ok(now()["d-map.json"].includes("By hand too")), "and the hand edit beside it stays");
+      await refused(s.post("undo"), /“First” has changed since/, "the changed one is refused");
+      put("d-map.json", (f) => { f.waypoints = f.waypoints.filter((w) => w.id !== one); });
+      await refused(s.post("undo"), /“First” has been deleted since/, "a deleted one too");
+      for (const [n, t] of Object.entries(pristine)) writeFileSync(join(map, n), t);
+      // The records already as undo would have them (a crash after the files, before the mark): marked.
+      await ok(s.post("undo"), "already undone in the files");
+      same(pristine, "the files stay");
+      await checkAsync(async () => assert.ok((await s.steps()).every((x) => x.undone)), "and the step is marked");
+      await ok(s.post("add-diagram", edits.find(([r]) => r === "add-diagram")[1]), "a diagram");
+      put(`d-${N(4)}.json`, (f) => { f.waypoints.push({ id: "w-9-hand", label: "Drawn by hand", type: "Goal", position: at, diagramId: `d-${N(4)}`, opensDiagramId: null }); });
+      const drawnOn = now();
+      await refused(s.post("undo"), /“Drawn by hand”/, "a new diagram with something added by hand isn't taken away");
+      same(drawnOn, "and stays");
+      put(`d-${N(4)}.json`, (f) => { f.waypoints = []; });
+      await ok(s.post("undo"), "without it, it is");
+      same(pristine, "byte for byte");
+
+      // A file in another order and layout, with a field the server doesn't know.
+      const odd = JSON.parse(pristine["d-podcast.json"]);
+      odd.waypoints.reverse();
+      odd.waypoints[0].notes = { "2": "b", "1": "a" };
+      writeFileSync(join(map, "d-podcast.json"), JSON.stringify(odd, null, 2));
+      const oddly = now(), oddOne = odd.waypoints[1].id;
+      await ok(s.post("retitle", { waypointId: oddOne, label: "Odd" }), "an edit of a file laid out by hand");
+      const tidied = now();
+      await ok(s.post("delete-waypoint", { waypointId: oddOne }), "and another, of a list out of order");
+      await ok(s.post("retitle", { waypointId: one, label: "Elsewhere" }), "and one of another file");
+      await ok(s.post("undo"), "undo"); await ok(s.post("undo"), "undo");
+      same(tidied, "the record back in its place, out of order");
+      await ok(s.post("undo"), "undo");
+      same(oddly, "and the file as it was laid out");
+      writeFileSync(join(map, "d-podcast.json"), pristine["d-podcast.json"]);
+
+      // A write that fails part way: no file half edited, no step.
+      const stepsWere = await s.steps();
+      const both = { waypointId: visit.waypointId, opensDiagramId: visit.diagramId };
+      const files2 = [homeName(visit.waypointId), shownFile].sort();
+      const block = join(map, `${files2[1]}.${s.child.pid}.tmp`);
+      mkdirSync(block);
+      const broken = await s.post("set-door", both);
+      check(() => assert.equal(broken.status, 500), "a file that can't be written fails the edit");
+      same(pristine, "in every file it touches");
+      await checkAsync(async () => assert.deepEqual(await s.steps(), stepsWere), "and it is no step");
+      rmSync(block, { recursive: true });
+      await ok(s.post("set-door", both), "an edit of two files");
+      const doored = now();
+      mkdirSync(block);
+      check(() => assert.notDeepEqual(doored, pristine), "both changed");
+      const brokenUndo = await s.post("undo");
+      check(() => assert.equal(brokenUndo.status, 500), "so too an undo");
+      same(doored, "which leaves both files");
+      rmSync(block, { recursive: true });
+      await ok(s.post("undo"), "and can be tried again");
+      same(pristine, "undone");
+
+      // Two servers on one map, and a restart: one history.
+      await ok(s.post("retitle", { waypointId: one, label: "Kept" }), "an edit");
+      const t = await start();
+      const kept = await s.steps();
+      await checkAsync(async () => assert.deepEqual(await t.steps(), kept), "a second server shows the same history");
+      await ok(t.post("retitle", { waypointId: two, label: "From the other" }), "an edit through it");
+      await checkAsync(async () => assert.equal((await s.steps())[0].label, "Retitled “From the other”"), "shows in the first");
+      await Promise.all([s.post("retitle", { waypointId: one, label: "At once" }), t.post("retitle", { waypointId: three, label: "Also" })]);
+      await checkAsync(async () => assert.equal((await s.steps()).length, kept.length + 3), "edits made at once are both kept");
+      await t.stop();
+      await s.stop();
+      s = await start();
+      await ok(s.post("undo", { id: kept[0].id, count: 4 }), "undone after a restart");
+      same(pristine, "byte for byte");
+
+      // Git: ignored, not reviewed, not committed; the history outlives the commit. Nor served.
+      const git = (...args) => String(execFileSync("git", args, { cwd: home }));
+      git("init", "-q");
+      for (const [k, v] of [["user.name", "Test"], ["user.email", "test@example.org"], ["commit.gpgSign", "false"], ["core.hooksPath", "/dev/null"]]) git("config", k, v);
+      git("add", "."); git("commit", "-qm", "The map");
+      check(() => assert.ok(existsSync(db) && !/history/.test(git("ls-files"))), "git add . leaves the history out");
+      writeFileSync(`${db}-journal`, "");
+      await ok(s.post("retitle", { waypointId: one, label: "Committed" }), "an edit");
+      const ready = await (await s.at("/declare/api/commit-review")).json();
+      check(() => assert.ok(!/history/i.test(JSON.stringify(ready)) && ready.summary.includes("Committed"), ready.summary), "the review doesn't list it");
+      await ok(s.post("commit", { digest: ready.digest }), "committed");
+      check(() => assert.equal(git("show", "--name-only", "--format=", "HEAD").trim(), "maps/undone/d-map.json"), "the commit is the map's file alone");
+      check(() => assert.equal(git("status", "--porcelain", "--untracked-files=all"), ""), "and git sees nothing else");
+      await ok(s.post("undo"), "undone after the commit");
+      same(pristine, "byte for byte");
+      await checkAsync(async () => assert.equal((await (await s.at("/declare/api/ping")).json()).dirty, true), "which is a change to commit");
+      const changedAt = async () => (await (await s.at("/declare/api/ping")).json()).changed;
+      const still = await changedAt(), soon = new Date(Date.now() + 9000);
+      utimesSync(db, soon, soon);
+      writeFileSync(`${db}-journal`, "");
+      for (const name of [".history.db", ".history.db-journal", ".HISTORY.DB", "%2ehistory.db", "x/../.history.db", ".hi%C5%BFtory.db"]) {
+        const status = (await s.at(`/maps/undone/${name}`)).status;
+        check(() => assert.ok(status === 403 || (status === 404 && /HIS|BF/.test(name)), `${name}: ${status}`), `${name} isn't served`);
+      }
+      rmSync(`${db}-journal`);
+      await checkAsync(async () => assert.equal(await changedAt(), still), "a history write isn't a change to the map");
+      const listing = await (await s.at("/declare/api/diagrams")).json();
+      check(() => assert.ok(!listing.diagrams.some((d) => /history/.test(d))), "nor a diagram");
+
+      // A history that can't be read: edits are saved, and say so; with the file gone, it starts again.
+      writeFileSync(db, "not a database, and longer than a header would be ".repeat(40));
+      const unkept = await ok(s.post("retitle", { waypointId: one, label: "Saved anyway" }), "an edit with a broken history");
+      check(() => assert.equal(unkept.undoable, false), "says it can't be undone");
+      check(() => assert.ok(now()["d-map.json"].includes("Saved anyway")), "and is saved");
+      check(() => assert.match(s.err, /edits are saved, but can't be undone: .+/), "the server says why");
+      check(() => assert.match(readFileSync(join(map, ".server.log"), "utf-8"), /\[server\] op=history-failed why=/), "in its log too");
+      await refused(s.post("undo"), /history isn't available/, "undo is refused");
+      await checkAsync(async () => { const h = await s.history(); assert.ok(h.available === false && h.why && h.steps.length === 0); }, "the list says why");
+      rmSync(db);
+      await ok(s.post("retitle", { waypointId: one, label: a.label }), "the file deleted, editing goes on");
+      await checkAsync(async () => assert.equal((await s.steps()).length, 1), "with a new history");
+
+      // The last 500.
+      for (let i = 0; i < 505; i++) await s.post("move", { diagramId: "d-map", waypointId: one, x: i, y: 0 });
+      list = await s.steps();
+      check(() => assert.equal(list.length, 500), "the last 500 are kept");
+      await ok(s.post("undo", { id: list.at(-1).id, count: 500 }), "all 500 undone at once");
+      check(() => assert.equal(JSON.parse(now()["d-map.json"]).waypoints.find((w) => w.id === one).position.x, 4), "back to before the oldest kept");
+      check(() => assert.equal(s.err.trim().split("\n").length, 1, s.err), "nothing else on the console");
+      await s.stop();
+
+      // A Node without node:sqlite: editing as it was, no undo.
+      s = await start("--no-experimental-sqlite");
+      const bare = await ok(s.post("retitle", { waypointId: one, label: "No SQLite" }), "an edit without node:sqlite");
+      check(() => assert.equal(bare.undoable, false), "says it can't be undone");
+      await checkAsync(async () => assert.match((await s.history()).why, /no node:sqlite/), "the list says why");
+      await refused(s.post("undo"), /no node:sqlite/, "undo is refused");
+      await s.stop();
+    } finally {
+      for (const child of running) child.kill();
+      rmSync(home, { recursive: true, force: true });
+    }
+  }
 
   // The engine. A scratch folder stands in for the Declare checkout.
   const checkout = mkdtempSync(join(tmpdir(), "ct-engine-"));

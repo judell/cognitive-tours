@@ -99,7 +99,8 @@ export default async ({ drive, expect, page }) => {
   let sent = await writes();
   expect(sent.length).toBe(n0 + 1);
   expect(sent[n0].path.endsWith("/declare/api/move")).toBe(true);
-  expect(sent[n0].body).toEqual({ diagramId: "d-map", waypointId: PODCAST, x: moved.x, y: moved.y });
+  const { ends: _, ...move } = sent[n0].body;   // and the ends it gives the box's links (links.mjs, link-curves.mjs)
+  expect(move).toEqual({ diagramId: "d-map", waypointId: PODCAST, x: moved.x, y: moved.y });
   // A double-click adds a box under the point: centred there, 30 px up, at the stored place of
   // that. (The box's drawn place is checked no further: a box added at the edge can change the
   // reshaping picked for the window, which moves the whole drawn layout.)

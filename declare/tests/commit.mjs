@@ -18,7 +18,7 @@ export default async ({ drive, expect, page }) => {
   await expect.visible("app.tools.commit");
   expect(await drive.read("app.tools.commit.accessibilityLabel")).toBe("Commit the map");
 
-  let report = { ok: true, clean: false, summary: "Overview\nMoved Make a podcast", journaled: true, repo: "some-repo", branch: "work", digest: "d1" };
+  let report = { ok: true, clean: false, summary: "Overview\nmoved: Make a podcast", journaled: true, repo: "some-repo", branch: "work", digest: "d1" };
   let answer = [200, { ok: true, sha: "abc1234", repo: "some-repo", branch: "work", before: 1, changed: 2 }];
   let reviews = 0;
   const commits = [];
@@ -47,17 +47,17 @@ export default async ({ drive, expect, page }) => {
   // ── 1. The list, where it goes, and Keep editing, which sends nothing.
   await openReview();
   expect(await drive.read("app.review.title")).toBe("Review map changes");
-  await expect(page.getByText("Moved Make a podcast")).toBeVisible();
+  await expect(page.getByText("moved: Make a podcast")).toBeVisible();
   await expect(page.getByText("Commits to work in some-repo. Nothing is pushed.")).toBeVisible();
   await choose("Keep editing");
   expect(await drive.read("app.review.shown")).toBe(false);
   expect(commits).toEqual([]);
 
   // ── 2. No digest (no git, or no branch): the warning and the list, and nothing to press.
-  report = { ok: true, clean: false, summary: "Overview\nMoved Make a podcast", journaled: true, warning: "No branch is checked out." };
+  report = { ok: true, clean: false, summary: "Overview\nmoved: Make a podcast", journaled: true, warning: "No branch is checked out." };
   await openReview();
   await expect(page.getByText("No branch is checked out.")).toBeVisible();
-  await expect(page.getByText("Moved Make a podcast")).toBeVisible();
+  await expect(page.getByText("moved: Make a podcast")).toBeVisible();
   expect(await commitButtons()).toBe(0);
   await drive.key("Escape");
   await drive.settleMotion();
@@ -74,7 +74,7 @@ export default async ({ drive, expect, page }) => {
   await choose("Keep editing");
 
   // ── 3. git refuses: the dialog again, git's words in it, the list read afresh.
-  report = { ok: true, clean: false, summary: "Overview\nMoved Make a podcast", journaled: true, repo: "some-repo", branch: "work", digest: "d1" };
+  report = { ok: true, clean: false, summary: "Overview\nmoved: Make a podcast", journaled: true, repo: "some-repo", branch: "work", digest: "d1" };
   answer = [409, { ok: false, error: "pre-commit: no tabs allowed" }];
   await openReview();
   let read = reviews;
@@ -87,11 +87,11 @@ export default async ({ drive, expect, page }) => {
 
   // ── 4. The map changed meanwhile: the new list, and Commit sends the new digest.
   answer = [409, { ok: false, error: "The map changed after the review.", stale: true }];
-  report = { ...report, summary: "Overview\nMoved Make a screencast", digest: "d2" };
+  report = { ...report, summary: "Overview\nmoved: Make a screencast", digest: "d2" };
   await choose("Commit");
   expect(await drive.read("app.review.shown")).toBe(true);
   await expect(page.getByText("The map changed after this list was made")).toBeVisible();
-  await expect(page.getByText("Moved Make a screencast")).toBeVisible();
+  await expect(page.getByText("moved: Make a screencast")).toBeVisible();
 
   // ── 5. Committed: the dialog goes, a toast names the commit, the button dims, the map isn't re-read.
   answer = [200, { ok: true, sha: "abc1234", repo: "some-repo", branch: "work", before: 1, changed: 2 }];

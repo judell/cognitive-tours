@@ -4,8 +4,9 @@
 // (solid, dashed, dotted) and Delete. Each change is one set-link, the screen follows at once, and
 // a choice it already has sends nothing. Escape, Close or a waypoint's card closes it. A link made
 // from a grip opens its card with the label field ready, as a label prompt does. An end dragged to
-// another point of its box is saved and stays there as boxes move and the window changes.
-// Requests go to stubs (stub/api/<route>), so the map files in maps/fixture/ are left as they were.
+// another point of its box is saved and stays there as boxes move and the window changes. A box
+// dropped past its neighbour turns its links at the drop; an end dragged onto another box moves it.
+// Requests go to a server.mjs on a scratch copy (undo.mjs's serveMap), so the map files in maps/fixture/ are left as they were.
 //   node ~/declarelang/tools/verify.mjs ~/cognitive-tours/declare/app.declare --assert ~/cognitive-tours/declare/tests/links.mjs --fixtures ~/cognitive-tours/declare/tests/stub
 //   Run through a link inside ~/declarelang (ln -s ~/cognitive-tours ~/declarelang/my-apps/ct-repo; see declare/README.md).
 // What server.mjs does with each request is checked on its own: tests/routes.mjs.
@@ -23,9 +24,11 @@ const GOVERNS = "e-1796978874472-3owffk";          // Provider → Studio, "gove
 const PODCAST = "w-1796923299565-zggpbh";
 
 import { loadFixture } from "./fixture.mjs";
+import { serveMap } from "./undo.mjs";
 
 export default async ({ drive, expect, page }) => {
   await loadFixture({ drive, page });   // every script runs on maps/fixture/
+  await serveMap({ drive, page });      // …and this one on a scratch copy, saved by a server.mjs of its own
   const before = maps();
   await drive.settleData();
   await drive.settleMotion();
@@ -228,7 +231,7 @@ export default async ({ drive, expect, page }) => {
   await expect.hidden("app.linkCard");
   await drive.call("app", "undo");
   await drive.settleData();
-  expect(route(await lastWrite())).toBe("restore");
+  expect(route(await lastWrite())).toBe("undo");
   expect(await edge(made)).toEqual(kept);
 
   // ── 8. An end dragged to the far side of its box, which doesn't face the other: one set-link,
@@ -257,7 +260,7 @@ export default async ({ drive, expect, page }) => {
     const a = window.__declare.find("app"), k = a.canvas.surface.childViews.find((v) => v.edgeId && v.visible && v.edgeId != pinned
       && !a.files.flatMap((f) => f.edges).find((e) => e.id == v.edgeId).handlesDiagramId);
     const s = k.from.pos, t = k.to.pos;
-    return { id: k.edgeId, box: k.from.nodeId, x: Math.round(2 * t.x - s.x), y: Math.round(2 * t.y - s.y) };
+    return { id: k.edgeId, box: k.from.nodeId, x: Math.round(2 * t.x - s.x), y: Math.round(2 * t.y - s.y), was: { x: s.x, y: s.y } };
   }, GOVERNS);
   await drive.call("app", "moved", turned.box, turned.x, turned.y);
   await drive.settleData();
@@ -268,6 +271,193 @@ export default async ({ drive, expect, page }) => {
   const record = await edge(turned.id);
   expect(await sides(turned.id)).not.toEqual([record.sourceHandle, record.targetHandle]);
   expect(await sides(GOVERNS)).toEqual([from, far]);
+
+  // ── 9. A box dropped past its neighbour: its links turn to face at the drop (faceLinks()), not
+  // at the next window change. A hand-attached link stays, no other box moves, and the drop sends
+  // only the move. Real pointer events: the box is pressed, dragged and let go.
+  await page.setViewport({ width: 1280, height: 900 });
+  await drive.settleMotion();
+  await drive.key("Escape");
+  await drive.settleMotion();
+  const toScreen = (x, y) => page.evaluate(([x, y]) => {
+    const c = window.__declare.find("app").canvas;
+    return [c.x + c.panX + x * c.zoom, c.y + c.panY + y * c.zoom];
+  }, [x, y]);
+  const drag = async (from, to, probe) => {
+    await page.mouse.move(...from);
+    await page.mouse.down();
+    await page.mouse.move(from[0] + 4, from[1] + 4, { steps: 2 });
+    await page.mouse.move(...to, { steps: 12 });
+    const seen = probe ? await probe() : null;
+    await page.mouse.up();
+    await drive.settleData();
+    await drive.settleMotion();
+    return seen;
+  };
+  const faces = (id) => page.evaluate((id) => {
+    const k = window.__declare.find("app").canvas.edgeById(id), a = k.from, b = k.to;
+    const side = (p, q, port) => {
+      const s = port.split("-")[0], cx = q.x + q.width / 2, cy = q.y + q.height / 2;
+      return s == "right" ? cx > p.x + p.width : s == "left" ? cx < p.x : s == "bottom" ? cy > p.y + p.height : s == "top" ? cy < p.y : false;
+    };
+    return side(a, b, k.fromPort) && side(b, a, k.toPort);
+  }, id);
+  const boxes = () => page.evaluate(() => Object.fromEntries(window.__declare.find("app").canvas.surface.childViews
+    .filter((v) => v.nodeId && v.visible).map((v) => [v.nodeId, [v.x, v.y]])));
+  const flip = await page.evaluate((pinned) => {
+    const a = window.__declare.find("app"), recs = a.files.flatMap((f) => f.edges);
+    const k = a.canvas.surface.childViews.find((v) => v.edgeId && v.visible && v.edgeId != pinned
+      && !recs.find((e) => e.id == v.edgeId).handlesDiagramId && ![a.canvas.edgeById(pinned).from, a.canvas.edgeById(pinned).to].includes(v.from)
+      && Math.hypot(v.from.x - v.to.x, v.from.y - v.to.y) > 120);
+    const mid = (b) => ({ x: b.x + b.width / 2, y: b.y + b.height / 2 }), s = mid(k.from), t = mid(k.to);
+    return { id: k.edgeId, box: k.from.nodeId, x: s.x, y: s.y, nx: 2 * t.x - s.x, ny: 2 * t.y - s.y };
+  }, GOVERNS);
+  const side0 = await sides(flip.id), rec0 = await edge(flip.id);
+  expect(await faces(flip.id)).toBe(true);
+  const pinned0 = await sides(GOVERNS), places0 = await boxes();
+  const count9 = (await writes()).length;
+  await drag(await toScreen(flip.x, flip.y), await toScreen(flip.nx, flip.ny));
+  const places1 = await boxes();
+  expect(places1[flip.box]).not.toEqual(places0[flip.box]);
+  expect(await sides(flip.id)).not.toEqual(side0);
+  expect(await faces(flip.id)).toBe(true);
+  const given = (await lastWrite()).body.ends.find((x) => x.edgeId == flip.id);   // its ends go with the move, and are saved
+  expect([given.sourceHandle, given.targetHandle]).toEqual(await sides(flip.id));
+  expect(await edge(flip.id)).toEqual({ ...rec0, sourceHandle: given.sourceHandle, targetHandle: given.targetHandle });
+  expect(await sides(GOVERNS)).toEqual(pinned0);                  // a link attached by hand stays
+  const others = (p) => Object.fromEntries(Object.entries(p).filter(([id]) => id != flip.box));
+  expect(others(places1)).toEqual(others(places0));               // no other box moves
+  sent = await writes();
+  expect(sent.length).toBe(count9 + 1);                           // the drop sends only the move
+  expect(route(sent.at(-1))).toBe("move");
+
+  // ── 9b. A link attached by hand stays through a nudge of its box, though it points away, and is
+  // set free by a drop on the other side of its neighbour: it turns, in the same write as the move,
+  // and one ⌘Z puts back the box, the sides and that they were set by hand.
+  const middles = () => page.evaluate((id) => {
+    const k = window.__declare.find("app").canvas.edgeById(id), mid = (b) => ({ x: b.x + b.width / 2, y: b.y + b.height / 2 });
+    return { s: mid(k.from), t: mid(k.to) };
+  }, GOVERNS);
+  const rec9 = await edge(GOVERNS);
+  expect([rec9.handlesDiagramId, await faces(GOVERNS)]).toEqual(["d-map", false]);
+  let m9 = await middles();
+  await drag(await toScreen(m9.s.x, m9.s.y), await toScreen(m9.s.x + 12, m9.s.y + 8));
+  expect(((await lastWrite()).body.ends ?? []).some((x) => x.edgeId == GOVERNS)).toBe(false);
+  expect(await edge(GOVERNS)).toEqual(rec9);
+  expect(await sides(GOVERNS)).toEqual(pinned0);
+  m9 = await middles();
+  await drag(await toScreen(m9.s.x, m9.s.y), await toScreen(2 * m9.t.x - m9.s.x, 2 * m9.t.y - m9.s.y));
+  expect([route(await lastWrite()), (await lastWrite()).body.ends.some((x) => x.edgeId == GOVERNS)]).toEqual(["move", true]);
+  const { handlesDiagramId: _, ...free9 } = rec9;
+  const [source9, target9] = await sides(GOVERNS);
+  expect(await edge(GOVERNS)).toEqual({ ...free9, sourceHandle: source9, targetHandle: target9 });
+  expect(await faces(GOVERNS)).toBe(true);
+  await drive.key("Mod+Z");
+  await drive.settleData();
+  await drive.settleMotion();
+  await drive.settleData();
+  expect(await edge(GOVERNS)).toEqual(rec9);
+  expect(await sides(GOVERNS)).toEqual(pinned0);
+  for (let i = 0; i < 2; i++) {                                   // the nudge and the drop before it too: no box over another
+    await drive.key("Mod+Z");
+    await drive.settleData();
+    await drive.settleMotion();
+    await drive.settleData();
+  }
+  expect(await boxes()).toEqual(places0);
+  // The box section 8 moved goes back, clear of the ends dragged next.
+  await drive.call("app", "moved", turned.box, turned.was.x, turned.was.y);
+  await drive.settleData();
+  await drive.settleMotion();
+
+  // ── 10. An end dragged onto another box: the link keeps its label, symbols and line, attaches on
+  // the sides that face at both ends and is unpinned; the box under the pointer is outlined while
+  // the end is held. Empty canvas, and the box at the link's other end, put the end back.
+  await drive.click((await onCanvas(GOVERNS)) + ".tag");
+  await drive.settleMotion();
+  expect(await drive.read("app.selected.edgeId")).toBe(GOVERNS);
+  const kept10 = await edge(GOVERNS);
+  const ends = () => page.evaluate((id) => {
+    const a = window.__declare.find("app"), k = a.canvas.edgeById(id), boxes = a.canvas.surface.childViews.filter((v) => v.nodeId && v.visible);
+    const mid = (b) => ({ x: b.x + b.width / 2, y: b.y + b.height / 2 });
+    const free = boxes.filter((b) => b != k.from && b != k.to);
+    const home = free.filter((b) => a.isHome(b.nodeId));
+    const s = k.from.port(k.fromPort), t = k.to.port(k.toPort);
+    return { src: k.from.nodeId, tgt: k.to.nodeId, s, t, srcMid: mid(k.from), tgtMid: mid(k.to),
+      third: { id: free[0].nodeId, ...mid(free[0]) }, home: { id: home[1].nodeId, ...mid(home[1]) },
+      empty: { x: Math.min(...boxes.map((b) => b.x)) - 120, y: Math.min(...boxes.map((b) => b.y)) - 120 } };
+  }, GOVERNS);
+  let g = await ends();
+  const landing = () => drive.read("app.landing");
+  // Over empty canvas, nothing lands; the end goes back.
+  let n10 = (await writes()).length;
+  await drag(await toScreen(g.t.x, g.t.y), await toScreen(g.empty.x, g.empty.y));
+  expect((await writes()).length).toBe(n10);
+  expect(await edge(GOVERNS)).toEqual(kept10);
+  // Over the box at the other end, nothing lands either.
+  await drag(await toScreen(g.t.x, g.t.y), await toScreen(g.srcMid.x, g.srcMid.y));
+  expect((await writes()).length).toBe(n10);
+  expect(await edge(GOVERNS)).toEqual(kept10);
+  // The target end onto a third box: outlined while held, one set-link, everything else kept.
+  const held = await drag(await toScreen(g.t.x, g.t.y), await toScreen(g.third.x, g.third.y), landing);
+  const third = g.third.id;
+  expect(held).toBe(third);
+  expect(await landing()).toBe("");
+  sent = await writes();
+  expect(sent.length).toBe(n10 + 1);
+  expect(route(sent.at(-1))).toBe("set-link");
+  const body = sent.at(-1).body;
+  expect(body).toMatchObject({ edgeId: GOVERNS, source: g.src, target: third, handlesDiagramId: null });
+  expect(Object.keys(body).sort()).toEqual(["edgeId", "handlesDiagramId", "source", "sourceHandle", "target", "targetHandle"]);
+  const moved10 = await edge(GOVERNS);
+  expect(moved10).toMatchObject({ source: g.src, target: third, sourceHandle: body.sourceHandle, targetHandle: body.targetHandle,
+    label: kept10.label, startMarker: kept10.startMarker, endMarker: kept10.endMarker });
+  expect("handlesDiagramId" in moved10).toBe(false);
+  expect(await sides(GOVERNS)).toEqual([body.sourceHandle, body.targetHandle]);
+  expect(await faces(GOVERNS)).toBe(true);
+  expect((await view(GOVERNS)).label).toBe(kept10.label);
+  // The starting end onto another box of this diagram: the link's record goes to this diagram's file, as for a new link.
+  g = await ends();
+  expect(g.tgt).toBe(third);
+  n10 = (await writes()).length;
+  await drag(await toScreen(g.s.x, g.s.y), await toScreen(g.home.x, g.home.y));
+  sent = await writes();
+  expect(sent.length).toBe(n10 + 1);
+  expect(sent.at(-1).body).toMatchObject({ edgeId: GOVERNS, source: g.home.id, target: third, handlesDiagramId: null });
+  expect(await edge(GOVERNS)).toMatchObject({ source: g.home.id, target: third, label: kept10.label, endMarker: kept10.endMarker });
+  expect(await faces(GOVERNS)).toBe(true);
+  expect(await drive.read("app.save.failed")).toBe(false);
+  // A starting end can't go to a box shown here from another diagram: it goes back, with a message.
+  const hosted = await page.evaluate(() => {
+    const a = window.__declare.find("app");
+    return a.files.map((f) => ({ id: f.diagram.id, guests: f.appearances.length, links: f.edges.length })).filter((d) => d.guests > 0 && d.links > 0);
+  });
+  expect(hosted.length > 0).toBe(true);
+  let refused = null;
+  for (const d of hosted) {
+    await page.evaluate((id) => { window.__declare.find("app").location = id; }, d.id);
+    await drive.settleData();
+    await drive.settleMotion();
+    refused = await page.evaluate(() => {
+      const a = window.__declare.find("app"), boxes = a.canvas.surface.childViews.filter((v) => v.nodeId && v.visible);
+      const mid = (b) => ({ x: b.x + b.width / 2, y: b.y + b.height / 2 });
+      for (const k of a.canvas.surface.childViews.filter((v) => v.edgeId && v.visible)) {
+        const guestBox = boxes.find((b) => !a.isHome(b.nodeId) && b != k.to && b != k.from);
+        if (a.isHome(k.from.nodeId) && guestBox) return { id: k.edgeId, s: k.from.port(k.fromPort), to: mid(guestBox) };
+      }
+      return null;
+    });
+    if (refused) break;
+  }
+  expect(refused).not.toBe(null);
+  {
+    await page.evaluate((id) => { const a = window.__declare.find("app"); a.selectLink(a.canvas.edgeById(id)); }, refused.id);
+    await drive.settleMotion();
+    const before10 = await edge(refused.id), n11 = (await writes()).length;
+    await drag(await toScreen(refused.s.x, refused.s.y), await toScreen(refused.to.x, refused.to.y));
+    expect((await writes()).length).toBe(n11);
+    expect(await edge(refused.id)).toEqual(before10);
+  }
 
   sent = await writes();
   expect(sent.every((r) => r.status == 200)).toBe(true);

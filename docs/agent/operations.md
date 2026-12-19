@@ -20,6 +20,7 @@ A map is JSON in git at `maps/<name>/` in the repo it maps: one file per diagram
 - **To commit:** the toolbar's **Commit**, then **Commit** in the dialog (Dec 18). It makes one commit of the map in its home repo, on the branch checked out there, and nothing else; read the branch in the dialog first. Push from the home repo. For several commits by meaning, use the `commit-map` skill. Nothing commits by itself.
 - **To pick up:** pull in the home repo. The viewer notices the change and re-reads the map.
 - **A merge conflict** is resolved by hand, record by record: each line is one waypoint, link, appearance or tour.
+- **The undo history** is `<map folder>/.history.db` (SQLite, through Node's own `node:sqlite`): the last 500 edits, on this machine only. The server adds `.history.db*` to the map folder's `.gitignore` on the first start or edit after Dec 18, a one-line change that goes in with the map's next commit. It needs no backup: delete it (the server can be running) and only the history goes. After a `git pull` or a hand edit, an undo that would overwrite the change is refused.
 - **A new map** is a new folder: `--map` on a folder that doesn't exist starts an empty map (just the root diagram, `d-map`).
 - **`maps/local/`** is a gitignored scratch map here, for `node server.mjs --map maps/local`.
 - **`maps/fixture/`** is test data, a frozen copy of the Studio map. Don't edit it as a map.

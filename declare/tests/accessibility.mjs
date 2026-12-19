@@ -38,7 +38,11 @@ try {
       if (path === "/maps/fixture/d-detail.json") return json(detail);
       if (req.method() === "POST") {
         if (!path.endsWith("/log")) writes.push([path.split("/").at(-1), req.postDataJSON()]);
-        return json({ ok: true });
+        return json({ ok: true, diagramId: "d-map", steps: [] });
+      }
+      if (path === "/declare/api/history") {
+        const back = writes.at(-1)?.[0] === "undo";
+        return json({ ok: true, available: true, steps: writes.length ? [{ id: 1, at: "2026-12-18T10:00:00.000Z", label: "Moved “An idea”", place: "Overview", undone: back }] : [] });
       }
       if (path === "/declare/") return route.fulfill({ path: new URL("index.html", dist).pathname });
       if (/^\/declare\/(app\.[a-f0-9]+|accessibility)\.js$/.test(path)) {
@@ -115,6 +119,16 @@ try {
         assert.deepEqual(writes.slice(-2).map(([route]) => route), ["add-link", "set-link"]);
         await press("Add waypoint");
         await heading("New waypoint");
+        // Undo and Redo, with the edit each would take.
+        await text.getByText("Undo takes back: Moved “An idea”, on Overview.").waitFor();
+        assert.ok(await text.getByRole("button", { name: "Redo", exact: true }).isDisabled());
+        await press("Undo");
+        await text.getByText("Redo makes again: Moved “An idea”, on Overview.").waitFor();
+        assert.deepEqual(writes.at(-1), ["undo", {}]);
+        assert.ok(await text.getByRole("button", { name: "Undo", exact: true }).isDisabled());
+        await press("Redo");
+        await text.getByText("Undo takes back: Moved “An idea”, on Overview.").waitFor();
+        assert.deepEqual(writes.at(-1), ["redo", {}]);
       } else {
         assert.deepEqual(writes, []);
       }

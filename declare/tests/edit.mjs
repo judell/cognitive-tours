@@ -2,8 +2,8 @@
 // a waypoint made by double-clicking the diagram, then linked by dragging its grip onto another
 // box, whose card then opens with its label field ready; that link deleted and the delete undone; a waypoint with links and tour stops deleted and
 // that undone. Each edit sends one request, to its own route, with what the server needs; the
-// screen follows at once; an undo puts the atlas back exactly as it was. Requests go to stubs
-// (stub/api/<route>), so the map files in maps/fixture/ are left as they were.
+// screen follows at once; an undo puts the atlas back exactly as it was. Requests go to a server.mjs
+// on a scratch copy (undo.mjs's serveMap), so the map files in maps/fixture/ are left as they were.
 //   node ~/declarelang/tools/verify.mjs ~/cognitive-tours/declare/app.declare --assert ~/cognitive-tours/declare/tests/edit.mjs --fixtures ~/cognitive-tours/declare/tests/stub
 //   verify serves a program outside ~/declarelang at /__app__/, where "../maps/fixture/" resolves to nothing. Give it a
 //   path inside its tree: ln -s ~/cognitive-tours ~/declarelang/my-apps/ct-repo, run from ~/declarelang with
@@ -24,9 +24,11 @@ const podcast = 'app.canvas.surface."Make a podcast: Edit/annotate an audio or v
 const title = "app.card.body.content.title";
 
 import { loadFixture } from "./fixture.mjs";
+import { serveMap } from "./undo.mjs";
 
 export default async ({ drive, expect, page }) => {
   await loadFixture({ drive, page });   // every script runs on maps/fixture/
+  const server = await serveMap({ drive, page });   // …and this one on a scratch copy, saved by a server.mjs of its own
   const before = maps();
   await drive.settleData();
   // Writes: every request that isn't a read, less the lines the viewer sends server.mjs's log (api/log).
@@ -183,8 +185,9 @@ export default async ({ drive, expect, page }) => {
   expect(await drive.read("app.selected")).toBe(null);
   await drive.key("Mod+Z");
   await drive.settleData();
-  expect(route(await lastWrite())).toBe("restore");
-  expect((await lastWrite()).body.removed.edges.map((e) => e.id)).toEqual([link.id]);
+  await drive.settleData();
+  expect(route(await lastWrite())).toBe("undo");
+  expect((await lastWrite()).body).toEqual({});
   expect(await atlas()).toEqual(withLink);
   expect((await writes()).length).toBe(7);
 
@@ -202,22 +205,19 @@ export default async ({ drive, expect, page }) => {
   expect(await mentions(PODCAST)).toBe(false);
   expect(await drive.read("app.cardId")).toBe("");
   expect(await drive.read("app.tour.steps.length")).toBeLessThan(stopsBefore);
-  expect(await drive.read("app.undoStack.length")).toBe(1);
+  expect((await drive.read("app.edits"))[0]).toMatchObject({ label: "Deleted “Make a podcast”", undone: false });
+  expect((await drive.read("app.edits"))[0].touched).toMatch(/^1 waypoint, .*links? and 1 tour$/);
   await drive.call("app", "undo");
   await drive.settleData();
   await drive.settleMotion();
-  const undone = await lastWrite();
-  expect(route(undone)).toBe("restore");
-  expect(undone.body.removed.waypoints.map((w) => w.id)).toEqual([PODCAST]);
-  expect(undone.body.removed.edges.length).toBeGreaterThan(0);
-  expect(undone.body.removed.stops.length).toBeGreaterThan(0);
+  expect(route(await lastWrite())).toBe("undo");
   expect(await atlas()).toEqual(whole);
   expect(await drive.read("app.tour.steps.length")).toBe(stopsBefore);
-  expect(await drive.read("app.undoStack.length")).toBe(0);
+  expect((await drive.read("app.edits"))[0]).toMatchObject({ label: "Deleted “Make a podcast”", undone: true });
 
   // Every write was answered, in order, and none failed.
   sent = await writes();
-  expect(sent.map(route)).toEqual(["retitle", "describe", "add-waypoint", "retitle", "add-link", "delete-link", "restore", "delete-waypoint", "restore"]);
+  expect(sent.map(route)).toEqual(["retitle", "describe", "add-waypoint", "retitle", "add-link", "delete-link", "undo", "delete-waypoint", "undo"]);
   expect(sent.every((r) => r.status == 200)).toBe(true);
   expect(await drive.read("app.save.failed")).toBe(false);
 
@@ -276,22 +276,25 @@ export default async ({ drive, expect, page }) => {
   expect(await drive.read("app.save.failed")).toBe(false);
 
   // ── 7. Undo outlives a reload (Bram reloads the pane after a save): delete, reload, and
-  //       Undo still restores it (the toolbar's stack isn't opened here: app.undo is ⌘Z's command).
+  //       Undo still brings it back (the toolbar's list isn't opened here: app.undo is ⌘Z's command).
+  const present = await atlas();
   await drive.click(await onCanvas(PODCAST));
   await drive.settleMotion();
   await drive.click('app.card.header."Delete"');
   await drive.settleData();
-  expect(await drive.read("app.undoStack.length")).toBe(1);
+  const steps = await drive.read("app.edits.length");
   await page.reload();
   await drive.settleData();
   await drive.settleMotion();
-  expect(await drive.read("app.undoStack.length")).toBe(1);
+  for (let i = 0; i < 50 && !(await drive.read("app.edits.length")); i++) { await drive.waitReal(100); await drive.settleData(); }
+  expect(await drive.read("app.edits.length")).toBe(steps);
+  expect(await mentions(PODCAST)).toBe(false);
   await drive.call("app", "undo");
   await drive.settleData();
-  const again = (await writes()).filter((r) => route(r) == "restore").at(-1);
-  expect(again.body.removed.waypoints.map((w) => w.id)).toEqual([PODCAST]);
-  expect(await drive.read("app.undoStack.length")).toBe(0);
-  expect(await page.evaluate(() => sessionStorage.getItem("ct-undo ../maps/fixture/"))).toBe("[]");
+  expect(route(await lastWrite())).toBe("undo");
+  const byName = (fs) => [...fs].sort((p, q) => (p.diagram.id < q.diagram.id ? -1 : 1));   // a reload reads them in another order
+  expect(byName(await atlas())).toEqual(byName(present));
+  expect(Object.keys(server.texts()).length).toBe(8);
 
   // The map files are untouched.
   expect(maps()).toEqual(before);

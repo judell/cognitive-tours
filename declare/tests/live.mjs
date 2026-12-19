@@ -1,7 +1,7 @@
 // Proof 7: the viewer sees writes it didn't make. While editable, it asks api/ping every two
 // seconds when the map last changed (`changed`); when that moves for a write it didn't send, it
-// reads every file again and puts them in the atlas in place. The diagram shown, the open card
-// and the undo list stay; a box whose record moved moves; a waypoint made elsewhere appears.
+// reads every file again and puts them in the atlas in place. The diagram shown and the open
+// card stay, and the history is asked for again; a box whose record moved moves; a waypoint made elsewhere appears.
 // Nothing is read while a field of the card is being edited; it is once the edit ends. The
 // viewer's own writes don't make it read (their replies say when the map changed), unless the
 // reply shows another write came first.
@@ -39,6 +39,7 @@ export default async ({ drive, expect, page }) => {
   let dmap = structuredClone(original);
   let retitleReply = { ok: true };
   let dmapReads = 0;
+  let steps = [];                        // the history's
   const logs = [];                       // what the page sent to api/log, in order
   const label = (id, to) => { dmap.waypoints.find((w) => w.id == id).label = to; };
 
@@ -50,6 +51,7 @@ export default async ({ drive, expect, page }) => {
     const url = ev.request.url;
     if (url.endsWith("/declare/api/ping")) return json(ev.requestId, { ok: true, map: "fixture", changed });
     if (url.endsWith("/declare/api/diagrams")) return json(ev.requestId, { ok: true, map: "fixture", diagrams: ids });
+    if (url.endsWith("/declare/api/history")) return json(ev.requestId, { ok: true, available: true, steps });
     if (url.endsWith("/declare/api/retitle")) return json(ev.requestId, retitleReply);
     if (url.endsWith("/declare/api/log")) { logs.push(JSON.parse(ev.request.postData ?? "null")); return json(ev.requestId, { ok: true }); }
     if (url.endsWith("/maps/fixture/d-map.json")) { dmapReads++; return json(ev.requestId, render(dmap)); }
@@ -87,12 +89,10 @@ export default async ({ drive, expect, page }) => {
   expect(dmapReads).toBe(reads0);
   expect(await drive.read("app.stale")).toBe(false);
 
-  // A link deleted here (the stub takes it, and the fake server's d-map loses it too), so the
-  // undo list has something to keep; and a card open.
+  // A link deleted here (the stub takes it, and the fake server's d-map loses it too), and a card open.
   await drive.call("app", "deleteLink", GOVERNS);
   dmap.edges = dmap.edges.filter((e) => e.id != GOVERNS);
   await drive.settleData();
-  expect((await drive.read("app.undoStack")).length).toBe(1);
   await drive.click(podcast);
   await drive.settleMotion();
   expect(await drive.read("app.cardId")).toBe(PODCAST);
@@ -100,6 +100,7 @@ export default async ({ drive, expect, page }) => {
 
   // ── 2. Changed elsewhere: a title, a position, a new waypoint. The screen follows, in place.
   label(PODCAST, "Renamed elsewhere");
+  steps = [{ id: 7, at: "2026-12-18T10:00:00.000Z", label: "Retitled “Renamed elsewhere”", place: "Overview", undone: false }];
   dmap.waypoints.find((w) => w.id == PROVIDER).position = { x: 200, y: -1000 };
   dmap.waypoints = [...dmap.waypoints, ELSEWHERE].sort((a, b) => (a.id < b.id ? -1 : 1));
   changed = 200;
@@ -112,13 +113,13 @@ export default async ({ drive, expect, page }) => {
   expect(await box(PROVIDER)).toEqual({ x: 200, y: -1000 });
   expect(await box(ELSEWHERE.id)).toEqual({ x: 300, y: -900 });
   await expect.text(await onCanvas(ELSEWHERE.id), "Made elsewhere");
-  // …and nothing else moved: the diagram, the view, the card, the undo list.
+  // …and nothing else moved: the diagram, the view, the card. The history has the edit made elsewhere.
   expect(await drive.read("app.diagramId")).toBe("d-map");
   expect(await page.evaluate(() => { const c = window.__declare.find("app").canvas; return [c.zoom, c.panX, c.panY]; })).toEqual(view);
   expect(await drive.read("app.cardId")).toBe(PODCAST);
   expect(await drive.read("app.card.visible")).toBe(true);
   expect(await drive.read(`${title}.value`)).toBe("Renamed elsewhere");
-  expect((await drive.read("app.undoStack")).map((u) => u.id)).toEqual([GOVERNS]);
+  expect((await drive.read("app.edits")).map((u) => u.id)).toEqual([7]);             // asked for again with it
   expect(await page.evaluate((id) => window.__declare.find("app").files.flatMap((f) => f.edges).some((e) => e.id == id), GOVERNS)).toBe(false);
 
   // ── 3. A title being typed is not overwritten: the read waits until the edit ends.

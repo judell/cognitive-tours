@@ -21,9 +21,11 @@ const PROVIDER = "w-1796978839957-ka0m84", PODCAST = "w-1796923299565-zggpbh";
 const content = "app.card.body.content";
 
 import { loadFixture } from "./fixture.mjs";
+import { serveMap } from "./undo.mjs";
 
 export default async ({ drive, expect, page }) => {
   await loadFixture({ drive, page });   // every script runs on maps/fixture/
+  const server = await serveMap({ drive, page });   // …and this one on a scratch copy, saved by a server.mjs of its own
   const before = maps();
   await drive.settleData();
   await drive.settleMotion();
@@ -106,15 +108,15 @@ export default async ({ drive, expect, page }) => {
   expect((await fileOf("d-map")).waypoints.some((w) => w.id == PROVIDER)).toBe(true);
   expect(await onScreen(PROVIDER)).toBe(false);
   expect(await drive.read("app.cardId")).toBe("");
-  expect((await drive.read("app.undoStack")).map((u) => u.id)).toEqual([PROVIDER + "@d-podcast"]);
+  expect((await drive.read("app.edits"))[0].label).toMatch(/^Removed “.*” from “Podcast”$/);
   await drive.call("app", "undo");
   await drive.settleData();
   await drive.settleMotion();
-  expect(route(await lastWrite())).toBe("restore");
-  expect((await lastWrite()).body.removed).toEqual({ waypoints: [], appearances: [{ waypointId: PROVIDER, diagramId: "d-podcast", position: at }], edges: [], stops: [] });
+  expect(route(await lastWrite())).toBe("undo");
+  expect(JSON.parse(server.texts()["d-podcast.json"]).appearances).toEqual([{ waypointId: PROVIDER, diagramId: "d-podcast", position: at }]);
   expect(await atlas()).toEqual(withIt);
   expect(await onScreen(PROVIDER)).toBe(true);
-  expect(await drive.read("app.undoStack.length")).toBe(0);
+  expect(await drive.read("app.diagramId")).toBe("d-podcast");
 
   // ── 5. Removed for good; back on Overview, Show on… lists Podcast again.
   await open(PROVIDER);
@@ -135,7 +137,7 @@ export default async ({ drive, expect, page }) => {
   await drive.key("Escape");   // ends the tour: a stop's card has no End tour (Dec 14)
   await drive.settleMotion();
   sent = await writes();
-  expect(sent.map(route)).toEqual(["add-appearance", "remove-appearance", "restore", "remove-appearance"]);
+  expect(sent.map(route)).toEqual(["add-appearance", "remove-appearance", "undo", "remove-appearance"]);
   expect(sent.every((r) => r.status == 200)).toBe(true);
   expect(await drive.read("app.save.failed")).toBe(false);
   // The map files are untouched.

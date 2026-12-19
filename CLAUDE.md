@@ -254,17 +254,20 @@ The viewer's features, one line each. The detail is in `declare/README.md` (what
 - **A tour at any width; the diagram adapts to the window** (Dec 14, `tour-layout-at-any-width`): under 720 px the card docks under the map; a tour fits between 0.75 and full size and brings each stop into view as it comes; the drawn layout is derived from the stored one for the window (reshaped, pushed apart, link ends re-attached), never written; `tests/tour-width.mjs`
 - **Cards: quieter, smaller, with a − / + for the text** (Dec 14, `card-typography-and-text-size`): title 16, description 14, muted lines 12; five sizes stepped from the card's header, kept in local storage for every card
 - **Persona, and a lucide icon for every type** (Dec 17, `persona-type-and-icons`): before the type's name on boxes and cards; the path data is in the `kinds` dataset in `app.declare`
-- **Delete diagram** (Dec 17, `delete-diagram`): **Diagrams → Delete diagram** (and Text view), deleting non-empty non-Overview diagrams with full **Undo** (`delete-diagram` + `restore` in `server.mjs`)
+- **Delete diagram** (Dec 17, `delete-diagram`): **Diagrams → Delete diagram** (and Text view), deleting non-empty non-Overview diagrams with full **Undo** (`delete-diagram` in `server.mjs`)
 - **Open the map here** (Dec 18, `opening-diagram`): **Diagrams → Open the map here** (and Text view) makes the diagram shown the one the map opens on, the root of the tree and trail; marked `"opensMap":true` on its record (`set-opening` in `server.mjs`), `d-map` when nothing is marked; the old overview becomes deletable
-- **Undo is a toolbar icon that opens the stack; no Saved notice** (Dec 18, `undo-stack-menu`): steps briefly named, a tooltip saying what comes back, a pick undoes back to that point; deletes only, the last 20; the top bar says only “Not saved (…)”
+- **Undo is a toolbar icon that opens the stack; no Saved notice** (Dec 18, `undo-stack-menu`): the top bar says only “Not saved: <why>”
+- **Undo and redo every edit** (Dec 18, `full-undo`): ⌘Z, ⇧⌘Z, or a pick in the list, back or forward; changes of selection too, kept by the tab; the last 500 edits, kept by `server.mjs` in `<map folder>/.history.db` (git-ignored; the map is still its JSON files), the same in every tab, through restarts and commits; refused where a record has changed since; `tests/undo.mjs`
 - **The engine is our fork's, for editing and viewing** (Dec 18, `engine-from-local-checkout`, `pages-engine-from-fork`): `server.mjs` serves the local Declare checkout under `/declare-engine/` and points the page at it; Pages builds with `judell/declarelang` at a pinned commit
 - **Repo, Issue, Branch, Worktree and Pull Request types** (Dec 18, `git-work-types`): each with a colour and a lucide icon, after Test in the type menus
 - **A link's curve fits the room between its boxes** (Dec 18, `link-curves-fit-the-gap`): at most half the gap ahead, so a curve doesn't swing across its neighbours; `tests/link-curves.mjs`
 - **The toolkit is included, not pasted** (Dec 18, `include-the-toolkit`): `declare/toolkit/` holds unedited copies of Declare's two files; the local build's stale check covers every file of ours it read
-- **A reattached link stays put** (Dec 18, `link-reattach-saves`): an end dragged to another point of its box is saved, and kept on that diagram (`handlesDiagramId`); other links still choose sides that face
+- **A reattached link stays put** (Dec 18, `link-reattach-saves`): an end dragged to another point of its box is saved, and kept on that diagram (`handlesDiagramId`), until a drop of one of its boxes turns it away; other links still choose sides that face
 - **Commit commits** (Dec 18, `commit-map-directly`): the review's **Commit** makes one git commit of the map (`POST api/commit`), exactly as listed, with a message made from the list; no agent, no Worklist, no push
+- **Links turn when a box is dropped; an end can be dragged to another box** (Dec 18, `editing-batch`): `faceLinks()` at the drop; `set-link` takes `source` and `target`, keeping label, symbols and line
 - **Cross out and Replace** (Dec 18, `cross-out-and-replace`): a red X on a waypoint that was true and has changed (`crossedOut`), and a new box beside it linked "replaced by"; for mistakes, Delete
-- **Not ported from the React app** (bring back on demand): batch selection, Reverse and Unpin on a link, setting "Opens" on an existing waypoint from elsewhere, make-room, Arrange around frame
+- **Select several waypoints** (Dec 18, `editing-batch`): Shift-click and Shift-drag, a ring and a small bar; move them or delete them as one write (`move-many`, `delete-waypoints`), one Undo
+- **Not ported from the React app** (bring back on demand): Reverse and Unpin on a link, setting "Opens" on an existing waypoint from elsewhere, make-room, Arrange around frame
 
 ---
 

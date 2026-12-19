@@ -59,6 +59,8 @@ Jon, with a screenshot of the tour card at stop 5 of "Then · Deploy a team site
 
 Jon, of a review reading "Edited waypoints — “Enable a team to publish a map”, “Publish map files”" (two retypes): "I don't have enough information here to know what I would be committing." `describeDiagram` in `server.mjs` compared each record with `HEAD` and sorted it into Added, Removed, Moved, Renamed or Edited; now `describeChange` names the fields that differ, record by record, newest first by the journal: short values as before → after, a description as edited with its word count, a move as "moved", a tour's stops by name. `tests/routes.mjs` reads a retype, a description, a retitle, an added waypoint, link and tour, a link's label, symbol and line, and a tour's stops back as their own lines.
 
+**The verb first** (Dec 18, `editing-batch`). Jon: "put the verb first, then the thing: moved: Included toolkit files, not “Included toolkit files” — moved." Every line is now `verb: thing (detail)`: "retyped: First (Product → Goal)", "relabelled: link First → Third (“feeds” → “drives”)", "added: diagram New". A record changed in several ways has a line for each, so the subject's count is of changes, not records. The list from the journal, when there is no Git to compare with, reads the same way. These lines are also the commit's message.
+
 ## Persona, and an icon for every type (Dec 17, `persona-type-and-icons`)
 
 Jon, starting the Studio map again from its home page: "This starts with personas, like I have a screen recording and I want to edit / annotate, or I have an mp3 or mp4 of a podcast and I want to edit, annotate and publish. or i want to add a new genre, say slideshow. we need a Persona type so let's add one. and i would like the cards to have icons from lucide". Persona is the first of the 16 types in `WAYPOINT_TYPES` (`server.mjs`) and the `kinds` dataset (`app.declare`), tan. The icons are the React app's (`app/lib/waypoint-icons.tsx` at 0ec24b6), except that User now means Persona and User Need has HandHelping. Declare's canvas takes no SVG path string, so `tracePaths` reads lucide's path data, kept in `kinds`, and `TypeIcon` draws it; a box is 16 px wider where its type's name sets its width.
@@ -189,7 +191,61 @@ The workspace map still showed "Pasted copy of the toolkit" after `b2783ab` made
 
 - **A mark, not a type.** The **Deprecated** type was the nearest thing, but it takes the place of the waypoint's own type. `crossedOut: true` sits beside the type, so a crossed-out Code Component still says it is one. Deprecated stays for now; no map here uses it.
 - **The replacement is an ordinary waypoint and an ordinary link** labelled "replaced by", with no field naming it. So one thing can be replaced by two, or two by one, and a box that already exists can be linked by hand.
-- **`server.mjs`**: `set-crossed-out` and `replace-waypoint`, which does its three parts in one write or none. The Commit review says "crossed out" and "X removed".
+- **`server.mjs`**: `set-crossed-out` and `replace-waypoint`, which does its three parts in one write or none. The Commit review says "crossed out: …" and "removed the X: …".
 - **`app.declare`**: the X is drawn in `WaypointBox.draw`, under the words, so a title stays readable and nothing new takes a press. The fill is the type's at 40%, over white, in dark words whatever the type's.
 
 Checked: `routes.mjs`, `cross-out.mjs`, and the rest of the viewer's checks.
+
+## Not saved says why (Dec 18, `not-saved-says-why`)
+
+Jon used **Cross out** on the Studio map while its server ran older code and the top bar said only "Not saved (rejected)": "what happened here?" The answer, `no route "set-crossed-out"`, was in the log.
+
+- **The words.** `Writer` makes the message (`message`): the server's own reason ("Not saved: <reason>"); for a 404 whose reason begins `no route`, "Not saved. The server is older than this page: restart it, then reload."; for no answer, "Not saved. The server didn't answer."; else "Not saved (…)" as before. Any refusal the server words later, such as the undo's, shows through the same path.
+- **The older-server message stays** (`older`) until the page is reloaded, even after a write that works; the others clear at the next write that works. The bar's text wraps in a narrow window; Text view says the same words.
+- **`server.mjs` is unchanged**, so it works with servers already running; the log lines are unchanged.
+
+Checked: `log.mjs` (each message; the older one stays, the others clear) and the viewer's checks.
+
+## Links turn when a box is dropped; an end can go to another box (Dec 18, `editing-batch`)
+
+A box dragged to the far side of its neighbour left its link on the old sides, looping back; the link put itself right only on a resize or reload. And to move one end of a link to another box (after a Replace, say) you deleted the link and drew it again, losing its label, symbols and line.
+
+- **`faceLinks()`** is the part of `arrange()` that chooses each link's sides, now a method of its own: arrange() calls it, and so does a drop (`WaypointBox.onDragEnd`, after the move settles). It moves no box and saves nothing. It reads only the boxes' positions, so a drop that moves several boxes can call it once. The comment on `shownWatch` is corrected: a move changes only a position and no longer re-arranges.
+- **`moveLinkEnds(edgeId, source, target)`** (`app.declare`, also called by Text view's From and To): one `set-link` carrying `source` and `target`, both sides chosen to face (as `addLink` does) and `handlesDiagramId: null`. A hand-attached link's handles are therefore dropped when an end moves: its pins described the old boxes. Pin again by dragging an end to a point. `LinkHandle`'s drop finds the box under the pointer as the link grip does; `app.landing` outlines it while held. Empty canvas, the other end's box, or (for the start) a box not at home on this diagram, put the end back, the last with a message.
+- **`server.mjs`**: `set-link` takes `source` and `target`: unknown waypoint 404, a link to itself 400. When the new starting waypoint's home differs, the record moves to that file, fields and key order unchanged, in the same write. The Commit review says "moved the start: link … (“A” → “B”)" (a move between files reads as removed in one and added in the other).
+
+- **A link set by hand turns too, when a drop turns it away** (`endsAfter()`). At first it stayed wherever it was put. Jon, trying it: "not happening". Four of the seven links on the Studio map's Overview had been set by hand, so the boxes he dragged had links that never turned. It now lets go when its points suited and no longer do, or when they didn't and the other box is on another side than before; a side chosen to point away survives a nudge. The `move` or `move-many` carries the new ends in `ends`, so the move and the links are one write and one undo. Two boxes moved together keep their links as they were.
+- **Both ends are chosen together** (`endCost()`, `bestEnds()`, `fits()`). At first each end took the side toward the other box on its own, so two boxes 9 units apart were joined right to left by an S squeezed into the gap. Jon, with two screenshots: "suboptimal reattach bottom right was available and is better". Each of the 144 pairs of points now has a cost: length, turning, room ahead of each end, and large ones for pointing away, lying under the other box or crossing its own. The saved points stay unless the best pair is better by 195, a margin set by measuring: with it no link on this repo's map, Studio's or the fixture changed, and both of Jon's cases did.
+- **A drop saves the ends it chooses** (`endsAfter()`). The margin also hid better points as a box was dragged round another, and Jon saw it: "it skips product top left in both directions". So a drop takes the best outright for its boxes' links. They have to be saved with the move, or a reload would put the old ones back; the spec's "nothing new is saved" no longer holds, and the Commit review lists such a link as re-attached.
+
+Checked: `routes.mjs` (each end moved and moved back byte for byte, a move between files, refusals, the review's words), `links.mjs` (real pointer drags of a box and of each end, outline, put-back cases, the refusal).
+
+## Select several waypoints (Dec 18, `editing-batch`, part D)
+
+The viewer selected one thing at a time, so moving a group meant dragging its boxes one by one. The React version (`c202fbda3`) had a batch delete, and a bug that came with it (`3da748f4b`): the box whose card was open counted as selected, so stepping a tour showed "2 waypoints selected".
+
+- **A card and a selection are never both there.** Selecting closes the card; whatever opens a card, a link or a tour ends the selection (`chosenWatch` in `app.declare`). A box merely looked at is never one of the selected, so that bug has nowhere to start.
+- **A group drag** moves the other boxes by the dragged one's travel. On the drop, `movedMany` maps each back to its stored position as a single drag does, from that one travel, so a re-read of the map part way through can't leave a box out.
+- **`server.mjs`**: `move-many` calls `move` for each, so positions at home and in an appearance are handled alike, and a refusal of any writes nothing. `delete-waypoints` takes everything in one pass: a link between two deleted boxes is removed once, and each stop keeps the index it had before any went, and one undo puts every file back byte for byte. The journal lists every waypoint's id, then the diagram's.
+- **Not here:** copy and paste. **Open the map here** covers the case that raised it.
+
+Checked: `routes.mjs`, `select.mjs` (a real pointer and held keys), and a real `server.mjs` on a scratch map: move, delete and undo, with the files compared.
+
+## Full undo (Dec 18, `full-undo`)
+
+Undo took back deletes only, the last 20, from a list in one browser tab. Jon: "full undo. see Bram-studio for a comprehensive approach that works will. it uses bram's sqlite and we can too". Studio's own server writes its `studio.db` (Bram's database route only reads), one row per edit with an `undone` mark, so `server.mjs` does the same with Node's built-in SQLite.
+
+- **One mechanism, where the server writes.** `apply()` compares the files' records before and after a write and saves the difference as a row (`recordEdit`, `changesOf`). No route has undo code, and one added later is covered. `routes.mjs` reads the list of routes from `server.mjs` and fails if one isn't tried there.
+- **Exact by checking.** As it records, the server puts the records back in memory and compares the text. Where that wouldn't give the same bytes (a file laid out or ordered by hand), or a file is made or deleted, the row keeps the file's whole text instead.
+- **The order of the writes.** The row is added inside a transaction, the files are written, then it is committed. A failed file write puts back the files already written and leaves no row. A crash just before the commit leaves an edit with no row, or an undo not marked; that undo, asked for again, finds its records already back and marks them. The lock also makes two servers on one map take turns.
+- **Refused by the record, not the file.** A hand edit beside the one being undone is kept. Going back several steps is all or nothing.
+- **The viewer sends and re-reads.** An undo is a job in the writer's queue, behind the edits it follows; the map is then read again, as for a change made elsewhere. That replaced the tab's list, the `restore` route and the viewer's copy of its logic. A pick says how many steps its list showed, so one made from an old list is refused.
+- **After Return the field still has the focus**, and a text field keeps ⌘Z for itself, so ⌘Z just after a new title undid letters, not the title. `MapField` gives the keys to the map once nothing typed is waiting.
+
+- **A box's place in a reshaped window.** A position that changed in the record was drawn at its raw stored place, so in a reshaped window a dropped box jumped, and a move made elsewhere or undone scattered them all and left links turned. Now a dropped box stays where it is dropped, and any other change of position goes through `arrange()` (`WaypointBox.onChange`).
+
+- **Selecting is undone too** (`picks`). Jon, trying it: "make undo cover all changes: move, select, everything". A selection isn't in the map's files, so the server's history isn't the place for it: the tab keeps its own list, each entry placed after the id of the edit it followed, and ⌘Z takes whichever is newer. While there are any, a step asked for during a save waits (`later`) until the edit has its id, so fast presses keep their order. After an edit is undone the selection is what it was then. `[viewer] op=undo-asked` logs each request: Jon's first trial left no undo in the log, and nothing to say whether the key had arrived.
+
+Not done: a separate Redo button (⇧⌘Z or a dimmed row does it), and grouping of edits made close together.
+
+Checked: `routes.mjs`, `undo.mjs`, the rest of the viewer's checks, the Pages build with its accessibility check, and a walk in Chromium against a server on a scratch map.

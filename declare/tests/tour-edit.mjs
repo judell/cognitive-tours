@@ -2,7 +2,7 @@
 // shown (add-tour) and picks it; a waypoint's card then offers Add to tour, which appends it
 // (set-tour, stops); the card edits the tour's name and description (set-tour); read from the
 // menu, a stop can be taken out (Remove from tour) and its card stays, off the tour; Tours →
-// Delete tour deletes the tour picked (delete-tour), and Undo puts it back (restore) exactly.
+// Delete tour deletes the tour picked (delete-tour), and Undo puts it back exactly.
 // Requests go to stubs (stub/api/<route>), so the map files in maps/fixture/ are left as they were.
 //   node ~/declarelang/tools/verify.mjs ~/cognitive-tours/declare/app.declare --assert ~/cognitive-tours/declare/tests/tour-edit.mjs --fixtures ~/cognitive-tours/declare/tests/stub
 //   Run through a link inside ~/declarelang (ln -s ~/cognitive-tours ~/declarelang/my-apps/ct-repo; see declare/README.md).
@@ -21,9 +21,11 @@ const PODCAST = "w-1796923299565-zggpbh", PROVIDER = "w-1796978839957-ka0m84", S
 const part = "app.card.tourPart";
 
 import { loadFixture } from "./fixture.mjs";
+import { serveMap } from "./undo.mjs";
 
 export default async ({ drive, expect, page }) => {
   await loadFixture({ drive, page });   // every script runs on maps/fixture/
+  const server = await serveMap({ drive, page });   // …and this one on a scratch copy, saved by a server.mjs of its own
   const before = maps();
   await drive.settleData();
   await drive.settleMotion();
@@ -153,16 +155,16 @@ export default async ({ drive, expect, page }) => {
   expect(await tourIn(tid)).toBe(null);
   expect(await drive.read("app.pickedTour")).toBe(null);
   expect(await drive.read("app.card.tourPart")).toBe(null);
-  expect((await drive.read("app.undoStack")).map((u) => u.id)).toEqual([tid]);
+  expect((await drive.read("app.edits"))[0]).toMatchObject({ label: "Deleted the tour “A quick look”", undone: false });
   await drive.call("app", "undo");
   await drive.settleData();
   await drive.settleMotion();
-  const undone = await lastWrite();
-  expect(route(undone)).toBe("restore");
-  expect(undone.body.removed.tours.map((t) => t.id)).toEqual([tid]);
-  expect(undone.body.removed.tours[0]).toMatchObject({ name: "A quick look", description: "Three stops, *quickly*.", diagramId: "d-map" });
-  expect(await atlas()).toEqual(withTour);
-  expect(await drive.read("app.undoStack.length")).toBe(0);
+  expect(route(await lastWrite())).toBe("undo");
+  expect(JSON.parse(server.texts()["d-map.json"]).tours.find((t) => t.id == tid)).toMatchObject({ name: "A quick look", description: "Three stops, *quickly*.", diagramId: "d-map" });
+  // All as it was, but for the times the server stamps on a tour, which a re-read brings in.
+  const unstamped = (fs) => fs.map((f) => ({ ...f, tours: f.tours.map(({ createdAt, updatedAt, ...t }) => t) }));
+  expect(unstamped(await atlas())).toEqual(unstamped(withTour));
+  expect((await drive.read("app.edits"))[0].undone).toBe(true);
 
   // ── 7. Done with tour lets the pick go; the map's own tour, read and ended, leaves none picked.
   await menu();
@@ -196,7 +198,7 @@ export default async ({ drive, expect, page }) => {
   expect(await badge(PODCAST)).toBe(0);
 
   sent = await writes();
-  expect(sent.map(route)).toEqual(["add-tour", "set-tour", "set-tour", "set-tour", "set-tour", "set-tour", "set-tour", "delete-tour", "restore"]);
+  expect(sent.map(route)).toEqual(["add-tour", "set-tour", "set-tour", "set-tour", "set-tour", "set-tour", "set-tour", "delete-tour", "undo"]);
   expect(sent.every((r) => r.status == 200)).toBe(true);
   expect(await drive.read("app.save.failed")).toBe(false);
   // The map files are untouched.

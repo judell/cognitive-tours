@@ -1,4 +1,4 @@
-// A reflowable text view of the same live diagram. Declare owns the map, URL, saves and undo.
+// A reflowable text view of the same live diagram. Declare owns the map, URL, saves and history.
 // Native HTML gives the reader browser zoom, text selection, find, and familiar form controls.
 (() => {
   const style = document.createElement("style");
@@ -211,9 +211,24 @@
       const next = [app.ready, app.editable, app.location, app.loader.failed].join("|");
       if (state !== next) refresh();
       const status = app.save.busy ? "Saving…" : app.save.loaded && !app.save.failed ? "Saved" : "";
-      const failure = app.save.failed ? "Not saved. " + app.save.failure : "";
+      const failure = app.undoNote || (app.save.busy ? "" : app.save.message);
       if (message.textContent !== status) message.textContent = status;
       if (error.textContent !== failure) error.textContent = failure;
+      showHistory();
+    }
+    // Undo and Redo under Edit map, with the edit each would take. Kept in step in place, so an
+    // edit saved elsewhere on the page doesn't rebuild a form being filled in.
+    const undo = button("Undo", () => act(() => app.undo()));
+    const redo = button("Redo", () => act(() => app.redo()));
+    const nextUndo = el("p");
+    function showHistory() {
+      const done = app.edits.find(s => !s.undone), undone = app.edits.filter(s => s.undone).at(-1);
+      undo.disabled = !done;
+      redo.disabled = !undone;
+      const where = s => s.label + (s.place ? ", on " + s.place : "");
+      const says = app.historyOff || [done && "Undo takes back: " + where(done) + ".", undone && "Redo makes again: " + where(undone) + "."].filter(Boolean).join(" ")
+        || "Nothing to undo yet.";
+      if (nextUndo.textContent !== says) nextUndo.textContent = says;
     }
     window.addEventListener("ct:text-update", update);
     window.addEventListener("ct:text-reload", refresh);
@@ -393,6 +408,7 @@
       const styles = ["solid", "dashed", "dotted"].map(m => [m, m]);
       if (e.lineStyle === "double") styles.push(["double", "double"]);
       const edge = app.selected;
+      const shownWaypoints = app.shown.value.waypoints;
       content.append(el("h2", app.titleOfId(e.source) + " to " + app.titleOfId(e.target)),
         form("Save connection", [field("Label", e.label), pick("Start symbol", markers, e.startMarker),
           pick("End symbol", markers, e.endMarker), pick("Line style", styles, e.lineStyle)],
@@ -402,6 +418,10 @@
             app.setLinkStyle("endMarker", end);
             app.setLinkStyle("lineStyle", line);
           })),
+        details("Change connection ends",
+          form("Move ends to other waypoints", [pick("From", shownWaypoints.filter(v => app.isHome(v.id) || v.id === e.source).map(v => [v.id, v.label]), e.source),
+            pick("To", shownWaypoints.map(v => [v.id, v.label]), e.target)],
+            (from, to) => act(() => app.moveLinkEnds(e.id, from, to)))),
         details("Adjust attachment points",
           el("p", "These positions last until you reload the page."),
           form("Move ends", [pick("Start position", app.ports.map(p => [p, p]), edge.fromPort),
@@ -431,14 +451,15 @@
       const add = button("Add waypoint", () => act(() => app.addWaypoint(
         (canvas.width / 2 - canvas.panX) / canvas.zoom, (canvas.height / 2 - canvas.panY) / canvas.zoom)));
       const controls = actions(add);
-      if (app.undoStack.length) controls.append(button("Undo delete", () => act(() => app.undo())));
+      showHistory();
+      controls.append(undo, redo);
       controls.append(button("Open the map here", () => act(() => app.setOpening(id)), id === app.rootId));
       controls.append(button("Delete diagram", () => act(() => app.deleteDiagram(id)), id === app.rootId));
       controls.append(button("Review map changes", () => {
         close();
         modal.addEventListener("close", () => app.review.show(), { once: true });
       }, app.mapDirty === false));
-      content.append(controls,
+      content.append(controls, nextUndo,
         details("New tour", form("Create tour", [field("New tour name", "")], name => act(() => app.makeTour(name.trim())))),
         details("New diagram", form("Create diagram", [field("New diagram name", ""),
           pick("Door type", app.kindList.map(k => [k.name, k.name]), "Feature")],

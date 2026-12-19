@@ -20,9 +20,11 @@ const maps = () => Object.fromEntries(readdirSync(here).filter((f) => f.endsWith
   .map((f) => [f, createHash("sha256").update(readFileSync(join(here, f))).digest("hex")]));
 
 import { loadFixture } from "./fixture.mjs";
+import { serveMap } from "./undo.mjs";
 
 export default async ({ drive, expect, page }) => {
   await loadFixture({ drive, page });   // every script runs on maps/fixture/
+  const server = await serveMap({ drive, page });   // …and this one on a scratch copy, saved by a server.mjs of its own
   // A door's arrow, through its box (a path step by the label's words names the label, not the box).
   const doorOf = (label) => page.evaluate((label) => {
     const kids = window.__declare.find("app").canvas.surface.childViews;
@@ -180,7 +182,7 @@ export default async ({ drive, expect, page }) => {
   expect(await crumbs()).toEqual(["Overview", "Signals", "Deeper"]);
   expect((await drive.read("app.tree")).find((r) => r.id == deeper).depth).toBe(2);
 
-  // ── 5. Delete diagram removes the current child diagram, navigates up, clears its door, and Undo restores it.
+  // ── 5. Delete diagram removes the current child diagram, navigates up, clears its door, and Undo brings it back.
   await drive.click("app.tools.diagrams");
   await drive.settleMotion();
   expect((await drive.read("app.diagramsMenu.items")).at(-1)).toMatchObject({ id: "delete-diagram", label: "Delete diagram", enabled: true });
@@ -195,12 +197,16 @@ export default async ({ drive, expect, page }) => {
   expect(await fileOf(deeper)).toBe(null);
   expect((await fileOf(diagram.id)).waypoints.find((w) => w.id == sent[2].body.door.id).opensDiagramId).toBe(null);
   expect((await drive.read("app.tree")).some((r) => r.id == deeper)).toBe(false);
+  const gone = server.texts();
+  expect(`${deeper}.json` in gone).toBe(false);
   await drive.call("app", "undo");
   await drive.settleData();
   await drive.settleMotion();
   sent = await writes();
   expect(sent.length).toBe(5);
-  expect(route(sent[4])).toBe("restore");
+  expect(route(sent[4])).toBe("undo");
+  expect(`${deeper}.json` in server.texts()).toBe(true);
+  expect(await drive.read("app.diagramId")).toBe(diagram.id);                // the door to it shows here, so the viewer stays
   expect((await fileOf(deeper)).diagram.name).toBe("Deeper");
   expect((await fileOf(diagram.id)).waypoints.find((w) => w.id == sent[2].body.door.id).opensDiagramId).toBe(deeper);
 
