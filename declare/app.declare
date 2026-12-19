@@ -133,6 +133,11 @@ script [ host = browser ] {
         try { url = new URL(href, base || document.baseURI) } catch { return }
         if (url.protocol !== "https:" && url.protocol !== "http:") return
         const blob = url.hostname === "github.com" && url.pathname.match(/^\/([^/]+\/[^/]+)\/blob\/(.+)$/)
+        // GitHub's other pages refuse to be shown inside ours: a commit is read through its API,
+        // and the rest open in a tab.
+        const commit = url.hostname === "github.com" && url.pathname.match(/^\/([^/]+\/[^/]+)\/commit\/([0-9a-f]{7,40})\/?$/i)
+        if (commit) { readCommit(url, commit[1], commit[2], show); return }
+        if (url.hostname === "github.com" && !blob) { window.open(url.href, "_blank", "noopener,noreferrer"); return }
         const raw = blob ? new URL("https://raw.githubusercontent.com/" + blob[1] + "/" + blob[2]) : url
         const markdown = /\.(md|markdown|mdx)$/i.test(raw.pathname)
         if (!blob && !markdown && !/\.(txt|js|ts|tsx|json|py|css|declare)$/i.test(raw.pathname)) {
@@ -151,6 +156,32 @@ script [ host = browser ] {
                 if (range) text = text.split("\n").slice(Number(range[1]) - 1, Number(range[2] || range[1])).join("\n")
                 render(text)
             }).catch(() => render("Couldn’t load this document. Try opening the original."))
+    }
+
+    // A commit, in the card's reader (Jon, Dec 18: "we can use our internal viewer for the commits?"):
+    // who and when, its message, and the files it changed, each a link to the file as it was then.
+    // The changes line by line stay on GitHub, behind Open original. The API needs no sign-in and
+    // answers 60 requests an hour from one address.
+    function readCommit(url: URL, repo: string, sha: string, show: (original: string, raw: string, title: string, text: string, source: boolean) => void): void {
+        const short = sha.slice(0, 7)
+        const render = (title: string, text: string) => show(url.href, url.href, title, text, false)
+        render("Commit " + short, "Loading…")
+        fetch("https://api.github.com/repos/" + repo + "/commits/" + sha, { credentials: "omit", referrerPolicy: "no-referrer", signal: AbortSignal.timeout(15000) })
+            .then(response => {
+                if (!response.ok) throw new Error(String(response.status))
+                return response.json()
+            }).then(c => {
+                const [title, ...rest] = String(c.commit.message).trim().split("\n")
+                const files = c.files ?? [], n = files.length
+                const day = new Date(c.commit.author.date).toLocaleDateString(undefined, { dateStyle: "long" })
+                const path = (name: string) => name.split("/").map(p => encodeURIComponent(p).replace(/[()]/g, x => x === "(" ? "%28" : "%29")).join("/")
+                // GitHub lists at most 300 files here, and its counts cover them all.
+                const list = files.map((f: any) => "- " + (f.status === "removed" ? "`" + f.filename + "`"
+                    : "[" + f.filename + "](https://github.com/" + repo + "/blob/" + c.sha + "/" + path(f.filename) + ")")
+                    + " " + (f.status === "modified" ? "" : f.status + " ") + "+" + f.additions + " −" + f.deletions)
+                render(title, "`" + short + "` · " + c.commit.author.name + " · " + day + "\n\n" + rest.join("\n").trim()
+                    + "\n\n**" + (n === 300 ? "The first 300 files" : n + (n === 1 ? " file" : " files")) + "** changed, " + c.stats.additions + " lines added, " + c.stats.deletions + " removed\n\n" + list.join("\n"))
+            }).catch(() => render("Commit " + short, "Couldn’t load this commit. It may not be on GitHub yet, or GitHub may be limiting requests for now. Try opening the original."))
     }
 
     // Each diagram's view (pan and zoom), kept across reloads in this browser's local storage,

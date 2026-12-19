@@ -278,3 +278,15 @@ Entering a tour put its first card over a diagram the reader had only just reach
 **A Pages build failed on the commit before this one,** in `accessibility.mjs`, at a wait added with the Tour type. The engine's reading order for the canvas (`readsInOrder` in `runtime/src/semantics-dom.ts`) is found once and not again when a diagram's boxes are replaced, so `aria-owns` can name boxes that are gone, for good and not for an instant; timing decides. The check now sets aside that one fault, and says when it does. The fix belongs in the engine.
 
 Checked: `tour.mjs` and the scripts that start a tour, `accessibility.mjs` (also with the CPU slowed), and the rest of the viewer's checks.
+
+## Commits in the card's reader (Dec 18, `github-links-open-in-a-tab`)
+
+Jon: "features in 2 architectures should link to their commits". GitHub refuses to be framed, so a commit link in a card would have opened an empty window. The first proposal sent every GitHub page that isn't a file to a new tab; Jon: "we can use our internal viewer for the commits?"
+
+- **`readCommit()`** fetches the commit from GitHub's public API, which any page may read, and writes it as Markdown for the reader files already use. File names link to the file at that commit, which the reader already knew how to show.
+- **No line-by-line changes.** The largest commit linked has 360,000 characters of them; **Open original** goes to GitHub.
+- **Folders, issues and pull requests** open in a tab (`readCardLink()`).
+
+The Feature cards on **New in the viewer** each end with their commits (`features-link-to-commits`).
+
+Checked: `card-link-viewer.mjs` (a commit, a file from its list, one that can't be read, a folder), a real commit in Chromium and WebKit, and the rest of the viewer's checks.
