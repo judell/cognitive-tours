@@ -76,8 +76,8 @@ export default async ({ drive, expect, page }) => {
   expect((await writes()).length).toBe(n0);   // a walk writes nothing
 
   // The editor at a phone's width. The arrangement stretches or squeezes the stored layout
-  // (arrangeSx, arrangeSy); a drag of 60 × 30 px on the screen moves the stored position by that
-  // scaled back through the zoom and the arrangement, and the move request carries the stored
+  // (arrangeSx, arrangeSy); a drag of 60 × 30 px on the screen leaves the stored position where the
+  // box is drawn, scaled back through the arrangement, and the move request carries the stored
   // position.
   await page.setViewport({ width: 414, height: 896 });
   await drive.settleMotion();
@@ -90,14 +90,24 @@ export default async ({ drive, expect, page }) => {
   const scale = await page.evaluate(() => { const a = window.__declare.find("app"); return { sx: a.arrangeSx, sy: a.arrangeSy, z: a.canvas.zoom }; });
   expect(scale.sx).toBeGreaterThan(0);
   expect(scale.sy).toBeGreaterThan(0);
-  const stored = (id) => page.evaluate((id) => { const b = window.__declare.find("app").canvas.nodeById(id); return { x: b.pos.x, y: b.pos.y }; }, id);
+  const stored = (id) => page.evaluate((id) => { const b = window.__declare.find("app").canvas.nodeById(id); return { x: b.pos.x, y: b.pos.y, drawnX: b.x, drawnY: b.y }; }, id);
   const start = await stored(PODCAST);
   await drive.drag(podcast, 60, 30);
   await drive.settleData();
   await drive.settleMotion();
   const moved = await stored(PODCAST);
-  expect(Math.abs(moved.x - (start.x + 60 / scale.z / scale.sx))).toBeLessThan(1);
-  expect(Math.abs(moved.y - (start.y + 30 / scale.z / scale.sy))).toBeLessThan(1);
+  // It is saved where it is drawn: the travel, and whatever it had been pushed aside by (Dec 19).
+  expect(Math.abs(moved.drawnX - start.drawnX - 60 / scale.z)).toBeLessThan(1);
+  expect(Math.abs(moved.drawnY - start.drawnY - 30 / scale.z)).toBeLessThan(1);
+  const off = [Math.abs(moved.x - moved.drawnX / scale.sx), Math.abs(moved.y - moved.drawnY / scale.sy)];
+  // Or a few units from there, when just there it would be saved as packed against a box it is
+  // drawn clear of (clearOf(), groups.mjs).
+  const joins = await page.evaluate((id) => {
+    const a = window.__declare.find("app"), bs = a.boxesShown(), me = bs.find((b) => b.nodeId == id);
+    const at = { x: me.x / a.arrangeSx, y: me.y / a.arrangeSy, width: me.width, height: me.height };
+    return bs.some((b) => b != me && a.isTight(at, a.storedArea(b)) && !a.isTight(me, b) && !a.isTight(a.storedArea(me), a.storedArea(b)));
+  }, PODCAST);
+  expect([off, Math.max(...off) < (joins ? 19 : 1.5)]).toEqual([off, true]);
   let sent = await writes();
   expect(sent.length).toBe(n0 + 1);
   expect(sent[n0].path.endsWith("/declare/api/move")).toBe(true);

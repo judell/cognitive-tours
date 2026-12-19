@@ -83,7 +83,7 @@ export default async ({ drive, expect, page }) => {
   await drive.settleMotion();
   await drive.click(await doorOf("Transcribe the words"));
   await drive.settleMotion();
-  await drive.drag(appearance, -60, 30);
+  await drive.drag(appearance, -60, 0);   // sideways, clear of the boxes above and below: dropped against one, they are a group (groups.mjs)
   await drive.settleData();
   const there = await where(ALIGN);
   sent = await writes();

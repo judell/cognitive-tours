@@ -17,7 +17,7 @@ repo="$(cd "$(dirname "$0")/../.." && pwd)"
 home="${DECLARE_HOME:-$repo/../declarelang}"
 tests="$repo/declare/tests"
 plain="doors tour menus"
-stubbed="write edit live diagrams tour-edit links appear fit log door view commit commit-state tour-width rename link-curves cross-out select undo"
+stubbed="write edit live diagrams tour-edit links appear fit log door view commit commit-state tour-width rename link-curves cross-out select undo groups"
 [ -f "$home/tools/verify.mjs" ] || { echo "No Declare checkout at $home (set DECLARE_HOME)"; exit 2; }
 mkdir -p "$home/my-apps"
 name="ct-repo-$$"

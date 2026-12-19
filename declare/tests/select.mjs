@@ -167,10 +167,15 @@ export default async ({ drive, expect, page }) => {
     const sent = await writes();
     expect(sent.length).toBe(n + 1);
     const [route, body] = sent.at(-1);
-    expect([route, body.diagramId, body.moves.map((m) => m.waypointId).sort()]).toEqual(["move-many", on, sorted(...ids)]);
+    expect([route, body.diagramId, body.moves.map((m) => m.waypointId).filter((id) => ids.includes(id)).sort()]).toEqual(["move-many", on, sorted(...ids)]);
+    // Any other box saved with them is one they were dropped against (groups.mjs).
+    const near = (a, b) => Math.max(a.l, b.l) - Math.min(a.r, b.r) < 18 * k.z && Math.max(a.t, b.t) - Math.min(a.b, b.b) < 18 * k.z;
+    for (const m of body.moves) if (!ids.includes(m.waypointId)) expect(ids.some((id) => near(after[id], after[m.waypointId]))).toBe(true);
+    const joined = body.moves.length > ids.length;        // then places are measured from the group's corner, and round apart
     for (const m of body.moves) {
-      expect(m.x).toBe(Math.round(before[m.waypointId].pos.x + 50 / k.z / k.sx));
-      expect(m.y).toBe(Math.round(before[m.waypointId].pos.y + 30 / k.z / k.sy));
+      if (!ids.includes(m.waypointId)) continue;
+      expect(Math.abs(m.x - Math.round(before[m.waypointId].pos.x + 50 / k.z / k.sx)) <= (joined ? 1 : 0)).toBe(true);
+      expect(Math.abs(m.y - Math.round(before[m.waypointId].pos.y + 30 / k.z / k.sy)) <= (joined ? 1 : 0)).toBe(true);
     }
     // The atlas: those positions, and nothing else.
     const want = structuredClone(files0), f = want.find((g) => g.diagram.id == on);

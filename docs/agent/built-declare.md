@@ -290,3 +290,16 @@ Jon: "features in 2 architectures should link to their commits". GitHub refuses 
 The Feature cards on **New in the viewer** each end with their commits (`features-link-to-commits`).
 
 Checked: `card-link-viewer.mjs` (a commit, a file from its list, one that can't be read, a folder), a real commit in Chromium and WebKit, and the rest of the viewer's checks.
+
+## Boxes packed together stay packed (Dec 19, `tight-groups-stay-tight`)
+
+Jon packed five boxes edge to edge, saved, published, and found them spread out: "should allow me to form and preserve this tight grouping, it gets lost when i save and publish". Two faults fed each other. `arrange()` pushed any two boxes 20 apart at every load. And a drop saved the old saved place plus the drag's travel, so a push was never counted: the file drifted from the screen with every tidying, until three of the five were saved on top of each other.
+
+- **A group is inferred, not stored:** under 18 units apart in the file (`isTight()`), joined in a chain (`groupsOf()`). 18 and not 20, so two boxes that were pushed to 20 aren't taken for one. The arrangement reshapes a group's corner and carries its boxes along.
+- **A drop saves the drawn places** (`placesAfter()`), and those of the other boxes the screen was showing elsewhere, when they are in the group, were, or lie under it both in the file and in the window. Nothing else is written, so a drop in a narrow window doesn't rewrite the layout.
+- **Why `clearOf()`:** the reshaping scales corners, not gaps, so at a stretch of 1.2 two boxes drawn 40 apart can be 10 apart in the file, and would come back as a group. Such a drop is saved a few units off.
+- **Boxes over each other** by more than 12 units are still pushed apart, and never joined in one group.
+
+Compared before and after at five window sizes on this repo's map, the fixture, Studio's and the Declare workspace's: only **New in the viewer**, the diagram being packed, is drawn differently. No other diagram had boxes that near.
+
+Checked: `groups.mjs`, `select.mjs`, `tour-width.mjs` and `write.mjs` (which had expected the travel alone, of one box), the five boxes packed in Chromium and WebKit on a scratch copy, reloaded and read view-only, and the rest of the viewer's checks.

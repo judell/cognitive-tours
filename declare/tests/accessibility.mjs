@@ -188,7 +188,9 @@ try {
       await press("Back to map");
       await text.waitFor({ state: "detached" });
       await role("region", "An idea").waitFor();
-      await role("button", "Next").press("Enter");
+      // A click, not a key: focus goes back to the Text view button twice as the dialog goes (the
+      // browser's doing, then the viewer's), and a key sent between the two would press that.
+      await role("button", "Next").click();
       await role("region", "A result").waitFor();
       assert.equal(new URL(page.url()).hash, "#d-map/walk/2");
       assert.deepEqual(errors, []);

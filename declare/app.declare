@@ -34,6 +34,7 @@ schema History [ ok: boolean, available?: boolean, why?: string, steps[]?: EditS
 // A change of which boxes are selected, to be undone in its place among the edits: `after` is the
 // edit it came after (-1 until that edit has its id), `sent` the writes sent by then.
 schema Area [ x: number, y: number, width: number, height: number ]
+schema Place [ waypointId: string, x: number, y: number ]    // a box's place in the file
 schema Ends [ source: string, target: string, cost: number ]    // a link's two points, and how badly its curve runs
 schema LinkEnds [ edgeId: string, sourceHandle: string, targetHandle: string ]    // the points a drop gave a link
 schema Pick [ key: number, at: string, after: number, sent: number, was: string[], now: string[], undone: boolean ]
@@ -699,14 +700,10 @@ class WaypointBox extends FlowNode [ width = { app.waypointWidth(:label, :type, 
         const others = app.chosenWith(this)
         if (others.length > 0) {
             if (e.canceled) { for (const b of others) { b.x = b._x0; b.y = b._y0 } }
-            else if (x != _x0 || y != _y0) app.movedMany([this, ...others], x - _x0, y - _y0)
+            else if (x != _x0 || y != _y0) app.dropBoxes([this, ...others], x - _x0, y - _y0)
             return
             }
-        if (!e.canceled && (x != _x0 || y != _y0)) {
-            dropped = ({ x: Math.round(pos.x + (x - _x0) / app.arrangeSx), y: Math.round(pos.y + (y - _y0) / app.arrangeSy) })
-            app.moved(:id, dropped.x, dropped.y, app.endsAfter([:id], x - _x0, y - _y0))
-            afterSettle(() => app.faceLinks())
-            }
+        if (!e.canceled && (x != _x0 || y != _y0)) app.dropBoxes([this], x - _x0, y - _y0)
         },
     draw(d: DrawContext) {
         if (crossed) {
@@ -1452,13 +1449,14 @@ App [ appName = "Cognitive Tours · Overview", theme = SanFrancisco,
     // The map's positions and handles stay the author's; what is drawn derives from them, for
     // the window: the stored layout's corners reshaped to the frame's proportions (the same
     // area in the window's shape, so the fit zoom is as large as it can be; neither side
-    // compressed below 0.6), its ordering and its winding kept; boxes pushed apart to keep a
+    // compressed below 0.6), its ordering and its winding kept; boxes packed together by hand
+    // moved as one piece (groupsOf()); the rest pushed apart to keep a
     // buffer, along the axis with the more room; a link's end re-attached only where the
     // author's side no longer faces the other box, and never where its sides were set by hand. A layout that fits the frame whole at full
     // size stands as drawn. The reshaping is about the stored origin, so a box dragged to a new
     // place moves no other box. The frame is the canvas without the docked card, so opening a
-    // card reshapes nothing; the window's size does. A drag moves the stored position by the
-    // drag's travel scaled back (WaypointBox.onDragEnd); a double-click adds a box under the
+    // card reshapes nothing; the window's size does. A drop saves the place the box is drawn at,
+    // scaled back (placesAfter()); a double-click adds a box under the
     // point, at the stored point of that place (addWaypoint, toStored).
     frameW: number = { app.canvas.width },
     frameH: number = { app.canvas.height + app.dockHeight },
@@ -1466,8 +1464,109 @@ App [ appName = "Cognitive Tours · Overview", theme = SanFrancisco,
     arrangeSy: number = 1,
     arrangeNote: string = "",
     toStored(x: number, y: number) -> Pt { return ({ x: x / arrangeSx, y: y / arrangeSy }) },
+    boxesShown() -> WaypointBox[] {
+        return (canvas.surface.childViews as View[]).filter((v) => v.visible && !!(v as WaypointBox).nodeId).map((v) => v as WaypointBox)
+        },
+
+    // Boxes packed together (Jon, Dec 19, of five set edge to edge: "should allow me to form and
+    // preserve this tight grouping, it gets lost when i save and publish"). Two boxes less than
+    // `tight` apart, touching included, or overlapping by no more than the margin round a box's
+    // words, are in one group. A group is one piece to the arrangement, so its gaps are the same in
+    // every window. Nothing in the file says so but the positions. `tight` is a little less than
+    // the buffer boxes are pushed apart to, so two that were pushed aren't taken for a group.
+    tight: number = 18,
+    lap: number = 12,
+    // The room between two boxes on each axis; below 0, how far they overlap on it.
+    roomOf(a: Area, b: Area) -> Pt {
+        return ({ x: Math.max(a.x, b.x) - Math.min(a.x + a.width, b.x + b.width), y: Math.max(a.y, b.y) - Math.min(a.y + a.height, b.y + b.height) })
+        },
+    isTight(a: Area, b: Area) -> boolean {
+        const r = roomOf(a, b)
+        return r.x < tight && r.y < tight && Math.max(r.x, r.y) >= -lap
+        },
+    covers(a: Area, b: Area) -> boolean { const r = roomOf(a, b); return Math.max(r.x, r.y) < -lap },
+    storedArea(b: WaypointBox) -> Area { return ({ x: b.pos.x, y: b.pos.y, width: b.width, height: b.height }) },
+    // The group each box is in, as a number two boxes of one group share. Two groups in which a
+    // box would cover another's words aren't joined: those boxes are pushed apart, as ever.
+    groupsOf(at: Area[], joined: (i: number, j: number) => boolean) -> number[] {
+        const g: number[] = at.map((a, i) => i)
+        for (let i = 0; i < at.length; i++) for (let j = i + 1; j < at.length; j++) {
+            const a = g[i], b = g[j]
+            if (a == b || !joined(i, j)) continue
+            if (at.some((p, m) => g[m] == a && at.some((q, n) => g[n] == b && covers(p, q)))) continue
+            for (let k = 0; k < g.length; k++) if (g[k] == b) g[k] = a
+            }
+        return g
+        },
+    cornerOf(at: Area[]) -> Pt { return ({ x: Math.min(...at.map((a) => a.x)), y: Math.min(...at.map((a) => a.y)) }) },
+    // Where a drop of these boxes leaves them in the file, so that the next load draws what is on
+    // the screen: each dropped box, and any other box the screen shows somewhere its saved place
+    // wouldn't put it, if it is in a group with one of them, was, or lies under one in the file.
+    // Those others were being pushed aside; counting only the drag's travel, the file drifted from
+    // the screen with every drop until boxes were saved on top of each other.
+    // The file's layout is the one before the reshaping, where a gap is smaller than the one drawn
+    // if the window stretches the layout. Two boxes drawn apart that would come out as a group are
+    // moved the few units that keep them from being one (clearOf()).
+    placesAfter(ids: string[]) -> Place[] {
+        const boxes = boxesShown(), sx = arrangeSx, sy = arrangeSy
+        const hit = (i: number) => ids.includes(boxes[i].nodeId)
+        const drawn: Area[] = boxes.map((b) => ({ x: b.x, y: b.y, width: b.width, height: b.height }))
+        const stored: Area[] = boxes.map((b) => storedArea(b))
+        const before = groupsOf(stored, (i, j) => isTight(stored[i], stored[j]))
+        const after = groupsOf(drawn, (i, j) => hit(i) || hit(j) ? isTight(drawn[i], drawn[j]) : before[i] == before[j] && isTight(stored[i], stored[j]))
+        const members = (g: number) => after.map((v, i) => i).filter((i) => after[i] == g)
+        // Where the arrangement would draw a box if nothing pushed it.
+        const corner = before.map((g) => cornerOf(stored.filter((a, i) => before[i] == g)))
+        const loose: Area[] = stored.map((a, i) => ({ ...a, x: corner[i].x * sx + a.x - corner[i].x, y: corner[i].y * sy + a.y - corner[i].y }))
+        const aside = (i: number) => Math.abs(drawn[i].x - loose[i].x) > 1 || Math.abs(drawn[i].y - loose[i].y) > 1
+        const meet = (a: Area, b: Area) => isTight(a, b) || covers(a, b)
+        const next: Area[] = stored.map((a) => a)
+        const done: number[] = []
+        const take = (g: number) => {
+            if (done.includes(g)) return
+            done.push(g)
+            const m = members(g), at = cornerOf(m.map((i) => drawn[i]))
+            // The corner scaled back; from its own box's record where it can be, so that a box
+            // nothing pushed moves by exactly the drag's travel.
+            const l = m.find((i) => drawn[i].x == at.x) ?? m[0], t = m.find((i) => drawn[i].y == at.y) ?? m[0]
+            const x = stored[l].x + (at.x - Math.round(stored[l].x * sx)) / sx, y = stored[t].y + (at.y - Math.round(stored[t].y * sy)) / sy
+            for (const i of m) next[i] = ({ ...drawn[i], x: x + drawn[i].x - at.x, y: y + drawn[i].y - at.y })
+            }
+        boxes.forEach((b, i) => { if (hit(i)) take(after[i]) })
+        boxes.forEach((b, i) => { if (boxes.some((o, j) => hit(j) && before[j] == before[i])) take(after[i]) })
+        for (let more = true; more;) {
+            more = false
+            for (let i = 0; i < boxes.length; i++) {
+                if (done.includes(after[i]) || !aside(i)) continue
+                // Under it in the file, and here too: in a narrow window boxes are pushed aside by the
+                // squeeze alone, and that is no reason to save them.
+                if (!boxes.some((o, j) => done.includes(after[j]) && meet(next[i], next[j]) && meet(loose[i], drawn[j]))) continue
+                take(after[i])
+                more = true
+                }
+            }
+        for (const g of done) {
+            const m = members(g), by = clearOf(m.map((i) => next[i]), next.filter((a, i) => after[i] != g))
+            for (const i of m) next[i] = ({ ...next[i], x: next[i].x + by.x, y: next[i].y + by.y })
+            }
+        return boxes.map((b, i) => ({ waypointId: b.nodeId, x: Math.round(next[i].x), y: Math.round(next[i].y) }))
+            .filter((p, i) => hit(i) || done.includes(after[i]) && (Math.abs(next[i].x - stored[i].x) >= 1 || Math.abs(next[i].y - stored[i].y) >= 1))
+        },
+    // The least move, along one axis, that leaves none of `mine` in a group with any of `others`.
+    clearOf(mine: Area[], others: Area[]) -> Pt {
+        const free = (p: Pt) => !mine.some((a) => others.some((b) => isTight(({ ...a, x: a.x + p.x, y: a.y + p.y }), b)))
+        if (free(({ x: 0, y: 0 }))) return ({ x: 0, y: 0 })
+        const tries: Pt[] = []
+        for (const a of mine) for (const b of others) {
+            if (!isTight(a, b)) continue
+            const r = roomOf(a, b), h = a.x + a.width / 2 < b.x + b.width / 2 ? -1 : 1, v = a.y + a.height / 2 < b.y + b.height / 2 ? -1 : 1
+            tries.push(({ x: h * (tight + 1 - r.x), y: 0 }), ({ x: -h * (r.x + lap + 1), y: 0 }), ({ x: 0, y: v * (tight + 1 - r.y) }), ({ x: 0, y: -v * (r.y + lap + 1) }))
+            }
+        const good = tries.filter((p) => free(p)).sort((p, q) => Math.abs(p.x) + Math.abs(p.y) - Math.abs(q.x) - Math.abs(q.y))
+        return good[0] ?? ({ x: 0, y: 0 })
+        },
     arrange() {
-        const boxes = (canvas.surface.childViews as View[]).filter((v) => v.visible && !!(v as WaypointBox).nodeId).map((v) => v as WaypointBox)
+        const boxes = boxesShown()
         if (boxes.length == 0) return
         const fw = Math.max(1, frameW - 64), fh = Math.max(1, frameH - 64)
         let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity
@@ -1480,16 +1579,22 @@ App [ appName = "Cognitive Tours · Overview", theme = SanFrancisco,
         // The reshaping that gives the layout the frame's shape with its area kept.
         const fullX = Math.max(0.6, Math.sqrt(area * aspect) / w0), fullY = Math.max(0.6, Math.sqrt(area / aspect) / h0)
         const W: number[] = boxes.map((b) => b.width), H: number[] = boxes.map((b) => b.height)
-        // A candidate: the corners reshaped by (sx, sy), boxes pushed apart to keep the buffer,
-        // and the zoom the result fits the frame at (1 at most: whole at full size is enough).
+        const at = boxes.map((b) => storedArea(b))
+        const group = groupsOf(at, (i, j) => isTight(at[i], at[j]))
+        const corner = group.map((g) => cornerOf(at.filter((a, i) => group[i] == g)))
+        // A candidate: the corners (a group's, for the boxes in it) reshaped by (sx, sy), boxes
+        // and groups pushed apart to keep the buffer, and the zoom the result fits the frame at
+        // (1 at most: whole at full size is enough).
         const lay = (sx: number, sy: number) => {
-            const L: number[] = boxes.map((b) => b.pos.x * sx)
-            const T: number[] = boxes.map((b) => b.pos.y * sy)
+            const L: number[] = at.map((a, i) => corner[i].x * sx + a.x - corner[i].x)
+            const T: number[] = at.map((a, i) => corner[i].y * sy + a.y - corner[i].y)
+            const shift = (A: number[], g: number, d: number) => { for (let k = 0; k < A.length; k++) if (group[k] == g) A[k] = A[k] + d }
             const gap = 20
             for (let n = 0; n < 200; n++) {
                 let pushed = false
                 for (let i = 0; i < boxes.length; i++) {
                     for (let j = i + 1; j < boxes.length; j++) {
+                        if (group[i] == group[j]) continue
                         const ox = Math.min(L[i] + W[i], L[j] + W[j]) - Math.max(L[i], L[j]) + gap
                         const oy = Math.min(T[i] + H[i], T[j] + H[j]) - Math.max(T[i], T[j]) + gap
                         if (ox <= 0 || oy <= 0) continue
@@ -1497,11 +1602,11 @@ App [ appName = "Cognitive Tours · Overview", theme = SanFrancisco,
                         // Apart along the axis that costs less, the stretched one being cheaper.
                         if (ox * sy < oy * sx) {
                             const d = (L[i] + W[i] / 2 <= L[j] + W[j] / 2 ? 1 : -1) * ox / 2
-                            L[i] = L[i] - d; L[j] = L[j] + d
+                            shift(L, group[i], -d); shift(L, group[j], d)
                             }
                         else {
                             const d = (T[i] + H[i] / 2 <= T[j] + H[j] / 2 ? 1 : -1) * oy / 2
-                            T[i] = T[i] - d; T[j] = T[j] + d
+                            shift(T, group[i], -d); shift(T, group[j], d)
                             }
                         }
                     }
@@ -1960,17 +2065,25 @@ App [ appName = "Cognitive Tours · Overview", theme = SanFrancisco,
             && v.x <= r && v.x + v.width >= l && v.y <= b && v.y + v.height >= t).map((v) => v.nodeId)
         if (hit.length > 0) choose([...chosen, ...hit.filter((id) => !chosen.includes(id))])
         },
-    // The selected boxes dropped, each moved by (dx, dy) as drawn: one write, each stored position
-    // moved by the travel scaled back, as a single drag's is.
-    movedMany(boxes: WaypointBox[], dx: number, dy: number) {
+    // Boxes dropped, each moved by (dx, dy) as drawn: one write, of the places they are drawn at
+    // and of any box that has to be saved with them (placesAfter()).
+    dropBoxes(boxes: WaypointBox[], dx: number, dy: number) {
         const i = files.findIndex((f) => f.diagram.id == diagramId)
         if (i < 0) return
-        const moves = boxes.map((b) => ({ waypointId: b.nodeId, x: Math.round(b.pos.x + dx / arrangeSx), y: Math.round(b.pos.y + dy / arrangeSy) }))
-        boxes.forEach((b, k) => { b.dropped = ({ x: moves[k].x, y: moves[k].y }) })
+        const moves = placesAfter(boxes.map((b) => b.nodeId))
+        for (const b of boxesShown()) {
+            const m = moves.find((v) => v.waypointId == b.nodeId)
+            if (m != null) b.dropped = ({ x: m.x, y: m.y })
+            }
+        if (boxes.length == 1 && moves.length == 1) {
+            moved(moves[0].waypointId, moves[0].x, moves[0].y, endsAfter([moves[0].waypointId], dx, dy))
+            afterSettle(() => faceLinks())
+            return
+            }
         const to = (id: string, was: Pt) => { const m = moves.find((v) => v.waypointId == id); return m == null ? was : ({ x: m.x, y: m.y }) }
         atlas.set(["files", i], ({ ...files[i], waypoints: files[i].waypoints.map((w) => ({ ...w, position: to(w.id, w.position) })),
             appearances: files[i].appearances.map((a) => ({ ...a, position: to(a.waypointId, a.position) })) }))
-        const ends = endsAfter(moves.map((m) => m.waypointId), dx, dy)
+        const ends = endsAfter(boxes.map((b) => b.nodeId), dx, dy)
         giveEnds(i, ends)
         save.send("move-many", ({ diagramId: diagramId, moves: moves, ...(ends.length > 0 ? { ends: ends } : {}) }))
         afterSettle(() => faceLinks())
@@ -2107,9 +2220,9 @@ App [ appName = "Cognitive Tours · Overview", theme = SanFrancisco,
         if (old == null || old.crossedOut == true || files[i].diagram.id != diagramId) return
         const label = "New waypoint"
         // Beside it as drawn, with room between for the link's words.
-        const gap = waypointWidth(old.label, old.type, !!old.opensDiagramId) + 130
+        const wide = waypointWidth(old.label, old.type, !!old.opensDiagramId), gap = wide + 130
         const w: Waypoint = ({ id: newId("w"), label: label, type: old.type,
-            position: ({ x: Math.round(old.position.x + gap / arrangeSx), y: old.position.y }), diagramId: diagramId, opensDiagramId: null })
+            position: ({ x: Math.round(old.position.x + Math.max(wide + 20, gap / arrangeSx)), y: old.position.y }), diagramId: diagramId, opensDiagramId: null })
         const e: Link = ({ id: newId("e"), source: id, target: w.id, sourceHandle: "right", targetHandle: "left",
             label: "replaced by", endMarker: "arrow" })
         atlas.set(["files", i], ({ ...files[i], waypoints: insertSorted(files[i].waypoints.map((v) => (v.id == id ? marked(v, true) : v)), w, byId),
@@ -2128,9 +2241,11 @@ App [ appName = "Cognitive Tours · Overview", theme = SanFrancisco,
         if (i < 0) return
         const label = "New waypoint", kind = "Feature"
         // Centred under the point (its title's width, 30 px up), then the stored point of that.
-        const p = toStored(x - waypointWidth(label, kind, false) / 2, y - 30)
+        const wide = waypointWidth(label, kind, false), p = toStored(x - wide / 2, y - 30)
+        // In a window that stretches the layout, not so near a box in the file as to join it.
+        const by = arrangeSx > 1 || arrangeSy > 1 ? clearOf([({ x: p.x, y: p.y, width: wide, height: 50 })], boxesShown().map((b) => storedArea(b))) : ({ x: 0, y: 0 })
         const w: Waypoint = ({ id: newId("w"), label: label, type: kind,
-            position: ({ x: Math.round(p.x), y: Math.round(p.y) }), diagramId: diagramId, opensDiagramId: null })
+            position: ({ x: Math.round(p.x + by.x), y: Math.round(p.y + by.y) }), diagramId: diagramId, opensDiagramId: null })
         atlas.set(["files", i, "waypoints"], insertSorted(files[i].waypoints, w, byId))
         save.send("add-waypoint", ({ id: w.id, label: w.label, type: w.type, position: w.position, diagramId: diagramId }))
         touring = false

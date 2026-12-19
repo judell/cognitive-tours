@@ -268,6 +268,7 @@ The viewer's features, one line each. The detail is in `declare/README.md` (what
 - **"Try it:" paragraphs show only where the map can be edited** (Dec 18, `whats-new-tour`): `app.readable()`, for the card, Text view and tour descriptions
 - **A tour waits at its first stop** (Dec 18, `tour-quiet-start`): no card on entry; Next pulses, and its first press shows stop 1 (`app.waiting`)
 - **Select several waypoints** (Dec 18, `editing-batch`): Shift-click and Shift-drag, a ring and a small bar; move them or delete them as one write (`move-many`, `delete-waypoints`), one Undo
+- **Boxes packed together stay packed** (Dec 19, `tight-groups-stay-tight`): under 18 apart is a group, one piece to `arrange()` in any window (`groupsOf()`); a drop saves the places drawn (`placesAfter()`); `tests/groups.mjs`
 - **Not ported from the React app** (bring back on demand): Reverse and Unpin on a link, setting "Opens" on an existing waypoint from elsewhere, make-room, Arrange around frame
 
 ---
