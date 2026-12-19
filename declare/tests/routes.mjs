@@ -179,6 +179,53 @@ try {
   check(() => assert.deepEqual(texts(), original), "retyped back: as it was");
   check(() => assert.equal(journal().at(-1).type, w0.type), "two retypes within a minute are one line, the last type");
 
+  // ── crossed out, and back: one field at the end of one line, then none.
+  r = await post("set-crossed-out", { waypointId: w0.id, crossedOut: true });
+  check(() => assert.equal(r.ok, true), "set-crossed-out ok");
+  const xed = texts()["d-map.json"].split("\n").filter((l, i) => l !== original["d-map.json"].split("\n")[i]);
+  check(() => assert.deepEqual(xed.map((l) => l.replace(/,$/, "")), [JSON.stringify({ ...w0, crossedOut: true })]), "the X is one field at the record's end");
+  check(() => assert.deepEqual([journal().at(-1).what, journal().at(-1).waypoint], ["crossed out", w0.label]), "crossed out line");
+  const withX = texts();
+  r = await post("delete-waypoint", { waypointId: w0.id });
+  await post("restore", { removed: r.removed });
+  check(() => assert.deepEqual(texts(), withX), "deleted and restored: the X is kept");
+  await post("set-crossed-out", { waypointId: w0.id, crossedOut: false });
+  check(() => assert.deepEqual(texts(), original), "the X removed: as it was");
+  check(() => assert.equal(journal().at(-1).what, "removed the X"), "removed the X line");
+
+  // ── replaced: the X, a new waypoint of the same type and the link to it, in one write.
+  const swap = { waypointId: w0.id, id: "w-1797000000000-swap01", edgeId: "e-1797000000000-swap01", label: "New waypoint",
+    position: { x: 5, y: 6 }, sourceHandle: "right", targetHandle: "left" };
+  for (const [body, status] of [
+    [{ ...swap, waypointId: "w-nope" }, 404],
+    [{ ...swap, id: w0.id }, 409],
+    [{ ...swap, edgeId: "e-bad" }, 400],
+    [{ ...swap, targetHandle: "middle" }, 400],
+    [{ ...swap, position: { x: 5 } }, 400],
+  ]) {
+    r = await post("replace-waypoint", body);
+    check(() => assert.equal(r.status, status, JSON.stringify(body)), "replace-waypoint refused");
+    check(() => assert.deepEqual(texts(), original), "a refused replace changes nothing");
+  }
+  r = await post("replace-waypoint", swap);
+  check(() => assert.equal(r.ok, true), "replace-waypoint ok");
+  check(() => assert.deepEqual(changed(original), ["d-map.json"]), "a replace touches the home file only");
+  wellFormed();
+  const swapped = parsed()["d-map.json"];
+  check(() => assert.equal(swapped.waypoints.find((w) => w.id === w0.id).crossedOut, true), "the old one is crossed out");
+  check(() => assert.deepEqual(swapped.waypoints.find((w) => w.id === swap.id),
+    { id: swap.id, label: "New waypoint", type: w0.type, position: { x: 5, y: 6 }, diagramId: "d-map", opensDiagramId: null }), "the new one has its type");
+  check(() => assert.deepEqual(swapped.edges.find((e) => e.id === swap.edgeId),
+    { id: swap.edgeId, source: w0.id, target: swap.id, sourceHandle: "right", targetHandle: "left", label: "replaced by", endMarker: "arrow" }), "linked, replaced by");
+  check(() => assert.deepEqual([journal().at(-1).what, journal().at(-1).waypoint], ["replaced", w0.label]), "replaced line");
+  const replaced = texts();
+  r = await post("replace-waypoint", { ...swap, id: "w-1797000000000-swap02", edgeId: "e-1797000000000-swap02" });
+  check(() => assert.equal(r.status, 409), "a crossed-out waypoint isn't replaced again");
+  check(() => assert.deepEqual(texts(), replaced), "that refusal changes nothing");
+  await post("delete-waypoint", { waypointId: swap.id });
+  await post("set-crossed-out", { waypointId: w0.id, crossedOut: false });
+  check(() => assert.deepEqual(texts(), original), "a replace taken back: as it was");
+
   // ── a door set and cleared (opensDiagramId): one field of one line.
   const plain = all["d-map.json"].waypoints.find((w) => !w.opensDiagramId);
   check(() => assert.equal(plain.opensDiagramId, null), "a waypoint on Overview that opens nothing");
@@ -657,6 +704,9 @@ try {
     ["set-type", { waypointId: w0.id, type: "feature" }, 400],
     ["set-type", { waypointId: w0.id }, 400],
     ["set-type", { waypointId: "w-nope", type: "Feature" }, 404],
+    ["set-crossed-out", { waypointId: w0.id }, 400],
+    ["set-crossed-out", { waypointId: w0.id, crossedOut: "yes" }, 400],
+    ["set-crossed-out", { waypointId: "w-nope", crossedOut: true }, 404],
     ["add-link", { id: "e-1-a", source: a.id, target: b.id, sourceHandle: "middle", targetHandle: "left" }, 400],
     ["add-link", { id: "e-1-a", source: a.id, target: a.id, sourceHandle: "right", targetHandle: "left" }, 400],
     ["add-waypoint", { id: "w-1-a", label: "x", type: "Feature", position: { x: 0, y: 0 }, diagramId: "d-nope" }, 404],
@@ -670,7 +720,7 @@ try {
 
   j = journal();
   check(() => assert.deepEqual(j.map((l) => l.what),
-    ["retitled", "described", "retyped", "set a door", "set a door", "showed elsewhere", "added", "deleted", "linked", "unlinked", "deleted", "restored", "unlinked", "restored",
+    ["retitled", "described", "retyped", "crossed out", "deleted", "restored", "removed the X", "replaced", "deleted", "removed the X", "set a door", "set a door", "showed elsewhere", "added", "deleted", "linked", "unlinked", "deleted", "restored", "unlinked", "restored",
       "made a diagram", "renamed a diagram", "added", "showed elsewhere", "linked", "deleted a diagram", "restored",
       "set the opening diagram", "set the opening diagram", "set the opening diagram", "deleted a diagram", "deleted",
       "made a tour", "changed a tour", "deleted a tour", "restored", "deleted a tour", "deleted a tour", "restored",
@@ -870,21 +920,25 @@ try {
     await post("set-link", { edgeId: "e-1797000000000-link01", label: "feeds", endMarker: "diamond", lineStyle: "dashed" });
     await post("add-tour", { id: "t-1797000000000-tour01", name: "A look", diagramId: "d-map" });
     await post("set-tour", { tourId: "t-1797000000000-tour01", stops: [{ waypointId: first }, { waypointId: "w-1797000000000-third1" }] });
+    await post("set-crossed-out", { waypointId: first, crossedOut: true });
     const detailed = (await review()).summary;
     for (const [what, re] of [
       ["a retype as before → after", /“First, retitled” — .*type Product → Goal/],
       ["a description as edited, with its size", /description edited \(0 → 4 words\)/],
       ["a retitle as the old title", /title was “First”/],
+      ["an X as crossed out", /“First, retitled” — .*crossed out/],
       ["an added waypoint with its type", /Added waypoint “Third” \(Risk\)/],
       ["an added link by its ends", /Added link “First, retitled → Third”/],
       ["an added tour with its stops", /Added tour “A look” \(2 stops\)/],
     ]) check(() => assert.match(detailed, re, detailed), "review says " + what);
     git("add", "--", file);
     git("commit", "-qm", "Map with a link and a tour");
+    await post("set-crossed-out", { waypointId: first, crossedOut: false });
     await post("set-link", { edgeId: "e-1797000000000-link01", label: "drives", endMarker: "arrow", lineStyle: "solid" });
     await post("set-tour", { tourId: "t-1797000000000-tour01", stops: [{ waypointId: first }] });
     const relinked = (await review()).summary;
     check(() => assert.match(relinked, /link “First, retitled → Third” — label “feeds” → “drives”; end Diamond → Arrow; line Dashed → Solid/, relinked), "review says a link's label, symbol and line");
+    check(() => assert.match(relinked, /“First, retitled” — X removed/, relinked), "review says an X removed");
     check(() => assert.match(relinked, /tour “A look” — stops 2 → 1 \(− “Third”\)/, relinked), "review says a tour's stops by name");
     git("checkout", "-q", "--", file);
     git("reset", "-q", "--hard", "HEAD~1");

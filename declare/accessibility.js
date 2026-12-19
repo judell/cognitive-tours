@@ -280,7 +280,7 @@
       if (current) {
         if (!app.touring) title.textContent = current.label;
         if (app.previewing) content.append(el("h2", current.label));
-        content.append(el("p", current.type + " · " + app.diagramName(here)),
+        content.append(el("p", current.type + " · " + app.diagramName(here) + (current.crossedOut ? " · Crossed out" : "")),
           description(current.description || "No description yet."));
         const links = actions();
         if (current.opensDiagramId) links.append(button("Open " + app.diagramName(current.opensDiagramId), () => go(current.opensDiagramId)));
@@ -320,6 +320,7 @@
         const b = button(w.label, () => choose(w.id));
         if (w.id === current?.id) b.setAttribute("aria-current", "true");
         const item = el("li", b, " · " + w.type);
+        if (w.crossedOut) item.append(" · Crossed out");
         if (w.opensDiagramId) item.append(" · Opens " + app.diagramName(w.opensDiagramId));
         nodes.append(item);
       }
@@ -376,6 +377,8 @@
         edit.append(form("Add connection", [pick("Connect to", waypoints.filter(v => v.id !== w.id).map(v => [v.id, v.label]))],
           id => act(() => app.addLink(w.id, id))));
       }
+      if (!app.touring) edit.append(button(w.crossedOut ? "Remove the X" : "Cross out", () => act(() => app.setCrossedOut(w.id, !w.crossedOut))));
+      if (app.replaceable) edit.append(button("Replace", () => act(() => app.replaceWaypoint(w.id))));
       if (!app.touring) edit.append(button("Delete waypoint", () => {
         if (confirm("Delete “" + w.label + "” and its connections and tour stops?")) act(() => app.deleteWaypoint(w.id));
       }));

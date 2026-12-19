@@ -263,6 +263,7 @@ The viewer's features, one line each. The detail is in `declare/README.md` (what
 - **The toolkit is included, not pasted** (Dec 18, `include-the-toolkit`): `declare/toolkit/` holds unedited copies of Declare's two files; the local build's stale check covers every file of ours it read
 - **A reattached link stays put** (Dec 18, `link-reattach-saves`): an end dragged to another point of its box is saved, and kept on that diagram (`handlesDiagramId`); other links still choose sides that face
 - **Commit commits** (Dec 18, `commit-map-directly`): the review's **Commit** makes one git commit of the map (`POST api/commit`), exactly as listed, with a message made from the list; no agent, no Worklist, no push
+- **Cross out and Replace** (Dec 18, `cross-out-and-replace`): a red X on a waypoint that was true and has changed (`crossedOut`), and a new box beside it linked "replaced by"; for mistakes, Delete
 - **Not ported from the React app** (bring back on demand): batch selection, Reverse and Unpin on a link, setting "Opens" on an existing waypoint from elsewhere, make-room, Arrange around frame
 
 ---

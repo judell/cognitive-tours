@@ -47,7 +47,7 @@ None yet. A natural first tour follows one fix from the app that found it, throu
 
 ## Still open
 
-- Once the work lands, is the map updated, kept as a record, or deleted?
+- Once the work lands, is the map updated, kept as a record, or deleted? A working answer (Dec 18): update it, and leave the change visible. **Cross out** what was true and has changed, with **Replace** when something took its place; delete what was a mistake. When crossed-out boxes get in the way, delete them: git keeps the history.
 - Which parts are worth keeping up by hand, when git and GitHub already know them?
 
 ## Live examples

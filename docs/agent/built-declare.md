@@ -182,3 +182,14 @@ Jon: "we need to streamline the commit for a changed map. let's skip the worklis
 A server started before this has no `api/commit` and sends no digest, so the dialog shows the list with no Commit and says to restart it (Jon met it without those words: "nothing here says 'already committed' but i guess it was? how?").
 
 Checked: `routes.mjs` (real commits in a scratch repo, refusals, a failing hook, other staged files untouched), `commit.mjs`, `commit-state.mjs`, and the real page committing through a real server in a scratch repo.
+
+## Cross out and Replace (Dec 18, `cross-out-and-replace`)
+
+The workspace map still showed "Pasted copy of the toolkit" after `b2783ab` made it included files, and the Work in Flight pattern had left open whether such a map is updated or kept as a record. Jon: "it would be cool to cover it with a big red X and put its replacement next to it. how can we enable that for waypoints in general?"
+
+- **A mark, not a type.** The **Deprecated** type was the nearest thing, but it takes the place of the waypoint's own type. `crossedOut: true` sits beside the type, so a crossed-out Code Component still says it is one. Deprecated stays for now; no map here uses it.
+- **The replacement is an ordinary waypoint and an ordinary link** labelled "replaced by", with no field naming it. So one thing can be replaced by two, or two by one, and a box that already exists can be linked by hand.
+- **`server.mjs`**: `set-crossed-out` and `replace-waypoint`, which does its three parts in one write or none. The Commit review says "crossed out" and "X removed".
+- **`app.declare`**: the X is drawn in `WaypointBox.draw`, under the words, so a title stays readable and nothing new takes a press. The fill is the type's at 40%, over white, in dark words whatever the type's.
+
+Checked: `routes.mjs`, `cross-out.mjs`, and the rest of the viewer's checks.

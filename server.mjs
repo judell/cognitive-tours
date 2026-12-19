@@ -8,6 +8,10 @@
 //   POST /declare/api/set-type         { waypointId, type }   (type: one of WAYPOINT_TYPES, below)
 //   POST /declare/api/set-door         { waypointId, opensDiagramId }   (null or "" clears it; the
 //                                      waypoint's appearance on that diagram, if any, goes)
+//   POST /declare/api/set-crossed-out  { waypointId, crossedOut }   (true or false: the red X)
+//   POST /declare/api/replace-waypoint { waypointId, id, edgeId, label, position: { x, y }, sourceHandle, targetHandle }
+//                                      (crosses the waypoint out, adds `id` on its home diagram with its
+//                                      type, and links the two, "replaced by"; all three, or none)
 //   POST /declare/api/add-waypoint     { id, label, type, position: { x, y }, diagramId }
 //   POST /declare/api/delete-waypoint  { waypointId }   → { ok, removed }
 //   POST /declare/api/add-link         { id, source, target, sourceHandle, targetHandle }
@@ -96,6 +100,8 @@
 // Records are made like this (the shapes the viewer and the maps use):
 //   waypoint  { id, label, type, position, diagramId, opensDiagramId: null }
 //   door      { id, label, type, position, diagramId, opensDiagramId: <the new diagram> }
+//             a crossed-out waypoint has `"crossedOut":true`, added at its record's end and
+//             taken away again with the X, never false
 //   diagram   { id, name, createdAt }, in a file of its own, <id>.json, with nothing on it
 //   link      { id, source, target, sourceHandle, targetHandle }; set-link adds a field it sets
 //             at the record's end (label, then startMarker,
@@ -148,7 +154,8 @@
 //             "changed a tour", "deleted a tour", "changed a link",
 //             "showed elsewhere" or "unshowed" (an appearance added, removed;
 //             `diagram` is the diagram it is shown on), "set a door" (what a
-//             waypoint opens, set or cleared; `diagram` is its home)
+//             waypoint opens, set or cleared; `diagram` is its home), "crossed out",
+//             "removed the X", "replaced" (by a new waypoint; `waypoint` is the old one)
 //   waypoint  for an edit to a waypoint, its title (the new one, for "retitled")
 //   type      for "retyped", the waypoint's new type
 //   opens     for "set a door", the name of the diagram it now opens, or null
@@ -509,6 +516,27 @@ function addWaypoint(files, { id, label, type, position, diagramId }) {
   return { journal: { diagram: home.file.diagram.name, what: 'added', waypoint: label, ids: [id, diagramId] } };
 }
 
+// The red X: what was true and has changed. The waypoint keeps everything else it has.
+function setCrossedOut(files, { waypointId, crossedOut }) {
+  need(typeof crossedOut === 'boolean', 'crossedOut must be true or false');
+  const { home, w } = mustWaypoint(files, waypointId);
+  if (crossedOut) w.crossedOut = true; else delete w.crossedOut;
+  return { journal: { diagram: home.file.diagram.name, what: crossedOut ? 'crossed out' : 'removed the X', waypoint: w.label,
+    ids: [waypointId, home.file.diagram.id] } };
+}
+
+// The X, the replacement and the link to it, in one write. A refusal from any of the three
+// throws before anything is written. The old waypoint's own links stay on it.
+function replaceWaypoint(files, { waypointId, id, edgeId, label, position, sourceHandle, targetHandle }) {
+  const { home, w } = mustWaypoint(files, waypointId);
+  if (w.crossedOut) throw new HttpError(409, `waypoint "${waypointId}" is already crossed out`);
+  w.crossedOut = true;
+  addWaypoint(files, { id, label, type: w.type, position, diagramId: home.file.diagram.id });
+  addLink(files, { id: edgeId, source: waypointId, target: id, sourceHandle, targetHandle });
+  Object.assign(home.file.edges.find(e => e.id === edgeId), { label: 'replaced by', endMarker: 'arrow' });
+  return { journal: { diagram: home.file.diagram.name, what: 'replaced', waypoint: w.label, ids: [waypointId, home.file.diagram.id] } };
+}
+
 // A new diagram and the door that opens it, in one write (not two calls with a
 // rollback): the diagram's own file, and the door on the diagram it is placed on, or neither.
 // The diagram is { id, name (trimmed), createdAt }; the door is a waypoint
@@ -831,6 +859,7 @@ function restore(files, { removed }) {
 
 const ROUTES = {
   move, retitle, describe, restore, 'set-type': setType, 'set-door': setDoor,
+  'set-crossed-out': setCrossedOut, 'replace-waypoint': replaceWaypoint,
   'add-waypoint': addWaypoint, 'delete-waypoint': deleteWaypoint,
   'add-link': addLink, 'delete-link': deleteLink, 'set-link': setLink,
   'add-appearance': addAppearance, 'remove-appearance': removeAppearance,
@@ -877,6 +906,7 @@ function describeChange(key, a, b, files) {
     else if (k === 'label') parts.push(key === 'edges' ? (a[k] ? `label ${quote(a[k])} → ${quote(b[k])}` : `label ${quote(b[k])}`) : `title was ${quote(a[k])}`);
     else if (k === 'name') parts.push(`name was ${quote(a[k])}`);
     else if (k === 'type') parts.push(`type ${a[k]} → ${b[k]}`);
+    else if (k === 'crossedOut') parts.push(b[k] ? 'crossed out' : 'X removed');
     else if (k === 'opensDiagramId') parts.push(b[k] ? `opens ${quote(diagramNameOf(files, b[k]))}` : `opens nothing (was ${quote(diagramNameOf(files, a[k]))})`);
     else if (k === 'startMarker' || k === 'endMarker') parts.push(`${k === 'startMarker' ? 'start' : 'end'} ${cap(a[k])} → ${cap(b[k])}`);
     else if (k === 'lineStyle') parts.push(`line ${cap(a[k] ?? 'solid')} → ${cap(b[k] ?? 'solid')}`);

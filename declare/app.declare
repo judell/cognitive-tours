@@ -9,7 +9,8 @@ include [ "./toolkit/flow.declare", "./toolkit/steps.declare" ]
 
 
 schema Waypoint [ id: string, label: string, type: string, position: Pt, description?: string,
-    diagramId?: string, opensDiagramId?: string, key?: string ]
+    diagramId?: string, opensDiagramId?: string, key?: string,
+    crossedOut?: boolean ]    // what was true and has changed: drawn faded, with a red X
 schema Link [ id: string, source: string, target: string, label?: string,
     sourceHandle: string, targetHandle: string, startMarker?: string, endMarker?: string, lineStyle?: string,
     handlesDiagramId?: string ]    // the diagram its sides were set on by hand, and stay put on
@@ -590,8 +591,11 @@ class WaypointBox extends FlowNode [ width = { app.waypointWidth(:label, :type, 
     nodeId = :id,
     draggable = { app.editable },
     kind: string = { :type },
-    fill = { Color.from(app.kindOf(kind)?.fill ?? "#e2e8f0") },
-    ink: Color = { Color.from(app.kindOf(kind)?.ink ?? "#201c27") },
+    // Crossed out (Jon, Dec 18: "cover it with a big red X and put its replacement next to it"):
+    // the type's fill faded, in dark words whatever the type's, and the X drawn under them.
+    crossed: boolean = { :crossedOut == true },
+    fill = { Color.from(crossed ? app.faded(app.kindOf(kind)?.fill ?? "#e2e8f0") : app.kindOf(kind)?.fill ?? "#e2e8f0") },
+    ink: Color = { Color.from(crossed ? "#201c27" : app.kindOf(kind)?.ink ?? "#201c27") },
     textColor = { ink },
     onInit() { x = :position.x; y = :position.y },
     // A box is placed from its record once, then by the drag. A position that changes in the
@@ -617,6 +621,15 @@ class WaypointBox extends FlowNode [ width = { app.waypointWidth(:label, :type, 
         if (!e.canceled && (x != _x0 || y != _y0)) app.moved(:id, Math.round(pos.x + (x - _x0) / app.arrangeSx), Math.round(pos.y + (y - _y0) / app.arrangeSy))
         },
     draw(d: DrawContext) {
+        if (crossed) {
+            d.strokeStyle = "#dc2626"
+            d.lineWidth = 4
+            d.lineCap = "round"
+            d.beginPath()
+            d.moveTo(6, 6); d.lineTo(width - 6, height - 6)
+            d.moveTo(width - 6, 6); d.lineTo(6, height - 6)
+            d.stroke()
+            }
         const link = app.selected
         if (!link || (link.from != this && link.to != this)) return
         d.fillStyle = "#3156aa"
@@ -643,6 +656,9 @@ class WaypointBox extends FlowNode [ width = { app.waypointWidth(:label, :type, 
         accessibilityRole = image, accessibilityLabel = { (classroot.current ? "Current stop " : "Stop ") + classroot.stopNumber },
         TextLabel [ x = center, y = center, fontSize = 12, fontWeight = bold, textColor = white, text = { "" + classroot.stopNumber } ]
         ],
+    // The X in words, for a screen reader; the X itself is drawn (draw, above).
+    crossMark: View [ ignoreLayout = true, visible = { classroot.crossed }, width = 100%, height = 100%, pointerEvents = "none",
+        accessibilityRole = image, accessibilityLabel = "Crossed out" ],
 
     // A link starts here: with its card open, a waypoint whose home is this diagram shows a
     // grip on its right side. Drag the grip onto another box and the link is made; it
@@ -983,6 +999,15 @@ App [ appName = "Cognitive Tours · Overview", theme = SanFrancisco,
                     showOn: Quiet [ weight = "normal", visible = { app.showOnRows.length > 0 }, label = "Show on…", menu = { app.showOnMenu } ],
                     removeHere: Quiet [ weight = "normal", visible = { app.appearsHere }, label = "Remove from this diagram",
                         onClick() { app.removeAppearance() } ]
+                    ],
+                // What was true and has changed: an X on it, with or without what took its place.
+                marks: View [ visible = { app.editable && !app.touring },
+                    layout: SimpleLayout [ axis = x, spacing = 8, align = center ],
+                    cross: Quiet [ weight = "normal", label = { app.cardShown?.crossedOut == true ? "Remove the X" : "Cross out" },
+                        onClick() { const c = app.cardShown; if (c) app.setCrossedOut(c.id, c.crossedOut != true) } ],
+                    swap: Quiet [ weight = "normal", visible = { app.replaceable }, label = "Replace",
+                        tooltipLabel = "Cross it out and add what replaced it",
+                        onClick() { app.replaceWaypoint(app.cardId) } ]
                     ]
                 ]
             ],
@@ -1700,6 +1725,46 @@ App [ appName = "Cognitive Tours · Overview", theme = SanFrancisco,
         if (w < 0 || kindOf(type) == null || files[i].waypoints[w].type == type) return
         atlas.set(["files", i, "waypoints", w, "type"], type)
         save.send("set-type", ({ waypointId: id, type: type }))
+        },
+
+    // Crossing out, and replacing: the X, a new box of the same type to the right, and a link
+    // "replaced by" to it, in one write. On the waypoint's home diagram, where its links are kept.
+    // The old box keeps its own links.
+
+    faded(hex: string) -> string {
+        const n = parseInt(hex.slice(1), 16)
+        return "#" + [n >> 16, (n >> 8) & 255, n & 255].map((c) => Math.round(255 - (255 - c) * 0.4).toString(16).padStart(2, "0")).join("")
+        },
+    replaceable: boolean = { app.editable && !app.touring && app.cardShown != null && app.cardShown.crossedOut != true && app.cardHome == app.diagramId },
+    marked(w: Waypoint, on: boolean) -> Waypoint {
+        const next: Waypoint = ({ ...w })
+        if (on) next.crossedOut = true
+        else delete next.crossedOut
+        return next
+        },
+    setCrossedOut(id: string, on: boolean) {
+        const i = homeIndex(id)
+        const w = i < 0 ? -1 : files[i].waypoints.findIndex((v) => v.id == id)
+        if (w < 0 || (files[i].waypoints[w].crossedOut == true) == on) return
+        atlas.set(["files", i, "waypoints", w], marked(files[i].waypoints[w], on))
+        save.send("set-crossed-out", ({ waypointId: id, crossedOut: on }))
+        },
+    replaceWaypoint(id: string) {
+        const i = homeIndex(id), old = i < 0 ? null : files[i].waypoints.find((v) => v.id == id) ?? null
+        if (old == null || old.crossedOut == true || files[i].diagram.id != diagramId) return
+        const label = "New waypoint"
+        // Beside it as drawn, with room between for the link's words.
+        const gap = waypointWidth(old.label, old.type, !!old.opensDiagramId) + 130
+        const w: Waypoint = ({ id: newId("w"), label: label, type: old.type,
+            position: ({ x: Math.round(old.position.x + gap / arrangeSx), y: old.position.y }), diagramId: diagramId, opensDiagramId: null })
+        const e: Link = ({ id: newId("e"), source: id, target: w.id, sourceHandle: "right", targetHandle: "left",
+            label: "replaced by", endMarker: "arrow" })
+        atlas.set(["files", i], ({ ...files[i], waypoints: insertSorted(files[i].waypoints.map((v) => (v.id == id ? marked(v, true) : v)), w, byId),
+            edges: insertSorted(files[i].edges, e, byId) }))
+        save.send("replace-waypoint", ({ waypointId: id, id: w.id, edgeId: e.id, label: label, position: w.position,
+            sourceHandle: e.sourceHandle, targetHandle: e.targetHandle }))
+        openCard(w.id)
+        afterSettle(() => { if (!app.textOpen) Focus.focus(app.card.body.content.title); app.placeCard() })
         },
 
     // A double-click on the empty diagram makes a waypoint there, its home this diagram, and
