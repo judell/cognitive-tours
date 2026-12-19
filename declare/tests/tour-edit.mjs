@@ -73,8 +73,8 @@ export default async ({ drive, expect, page }) => {
   expect(await drive.read("app.touring")).toBe(false);
   expect((await drive.read("app.toursMenu.items")).find((i) => i.id == "tour:" + tid)).toMatchObject({ checked: true });
   expect((await drive.read("app.toursMenu.items")).at(-1).enabled).toBe(true);
-  await expect.text("app.top", "Tour “Quick look”: open a waypoint to add it.");
-  await expect.visible('app.top."Done with tour"');
+  await expect.text("app.foot", "Tour “Quick look”: open a waypoint to add it.");
+  await expect.visible('app.foot."Done with tour"');
 
   // ── 3. Add to tour, from a waypoint's card: appended at the end, numbered on the diagram.
   await open(PODCAST);

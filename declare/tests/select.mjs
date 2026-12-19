@@ -17,6 +17,10 @@ const PODCAST = "w-1796923299565-zggpbh", TX = "d-1797023007774-gc8la4", ALIGN =
 export default async ({ drive, expect, page }) => {
   await loadFixture({ drive, page });   // every script runs on maps/fixture/
   const server = await serveMap({ drive, page });   // …and this one on a scratch copy, saved by a server.mjs of its own
+  // As much diagram as these steps were laid out for, with the message line under it, so that the
+  // card opened in 2 doesn't lie over the box clicked next.
+  await page.setViewport({ width: 1280, height: 828 });
+  await drive.settleMotion();
   const writes = async () => (await drive.requests())
     .filter((r) => r.method != "GET" && !r.path.endsWith("/declare/api/log"))
     .map((r) => [r.path.split("/declare/api/")[1], r.body]);

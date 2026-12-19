@@ -2,8 +2,8 @@
 // vocabulary"), only where the map can be saved:
 //   view-only (no ping), nothing is sent, not even a page error;
 //   editable, one [viewer] op=boot line first: the map, the engine's version, the window;
-//   a write refused with a 4xx sends one op=write-failed naming the route and why, and the top
-//   bar says "Not saved: <the server's reason>"; a reply of 200 with { ok: false } is a failure too, and sends one;
+//   a write refused with a 4xx sends one op=write-failed naming the route and why, and the
+//   message line says "Not saved: <the server's reason>"; a reply of 200 with { ok: false } is a failure too, and sends one;
 //   no answer says "Not saved. The server didn't answer."; a 404 `no route` says the server is older
 //   than the page, and that stays after a write that works (the other messages clear);
 //   uncaught errors and unhandled rejections (op=uncaught, op=rejection) are sent, at most 20 a
@@ -85,8 +85,14 @@ export default async ({ drive, expect, page }) => {
   expect(logs[0].fields.engine.length).toBeGreaterThan(0);
   const failed = () => logs.filter((l) => l.op == "write-failed");
   const errors = () => logs.filter((l) => l.op == "uncaught" || l.op == "rejection");
+  // The message line at the foot is always there: no message moves the diagram, or makes the top bar taller.
+  const room = () => page.evaluate(() => { const a = window.__declare.find("app"), c = a.canvas; return [a.top.height, c.y, c.height, a.foot.y + a.foot.height - a.height, c.y + c.height + a.dockHeight + a.footLine - a.height]; });
+  const still = await room();
+  expect([still[0], still[3], still[4]]).toEqual([32, 0, 0]);
+  expect(await drive.read("app.foot.height")).toBe(28);
+  await expect.text("app.foot.line", "Double-click the diagram to add a waypoint");
 
-  // A refused write: one line, the route and why; the top bar says Not saved.
+  // A refused write: one line, the route and why; the message line says Not saved.
   await drive.click(podcast);
   await drive.settleMotion();
   await drive.selectAll(title);
@@ -95,7 +101,7 @@ export default async ({ drive, expect, page }) => {
   await quiet();
   expect(failed()).toEqual([{ category: "viewer", op: "write-failed",
     fields: { route: "retitle", why: "rejected 400: label must be a non-empty string" } }]);
-  await expect.visible('app.top."Not saved: label must be a non-empty string"');
+  await expect.visible('app.foot."Not saved: label must be a non-empty string"');
 
   // A 200 that says { ok: false } is a failure too.
   await drive.call("app", "describe", "w-1796923299565-zggpbh", "Some words");
@@ -105,6 +111,12 @@ export default async ({ drive, expect, page }) => {
   expect(await drive.read("app.save.failed")).toBe(true);
   expect(await drive.read("app.save.failure")).toBe("the disk is full");
   expect(await drive.read("app.save.message")).toBe("Not saved: the disk is full");
+  // One thing is said at a time, the red one first; what just happened waits behind it.
+  await page.evaluate(() => window.__declare.find("app").notice.say("Something happened"));
+  await drive.settleMotion();
+  await expect.text("app.foot.alert", "Not saved: the disk is full");
+  await expect.hidden("app.foot.line");
+  expect(await room()).toEqual(still);
 
   // A write that works afterwards sends nothing, and the bar says nothing (only a failed write is said there).
   const n = logs.length;
@@ -113,6 +125,11 @@ export default async ({ drive, expect, page }) => {
   expect(logs.length).toBe(n);
   expect(await drive.read("app.save.failed")).toBe(false);
   expect(await drive.read("app.save.message")).toBe("");
+  await expect.hidden("app.foot.alert");
+  await expect.text("app.foot.line", "Something happened");
+  await drive.call("app.notice", "close");
+  await drive.settleMotion();
+  await expect.text("app.foot.line", "Double-click the diagram to add a waypoint");
 
   // No answer: the server didn't answer. It clears at the next write that works.
   setTypeMode = "silent";
@@ -136,13 +153,22 @@ export default async ({ drive, expect, page }) => {
   await quiet();
   expect(await drive.read("app.save.failed")).toBe(false);
   expect(await drive.read("app.save.message")).toBe(older);
-  await expect.visible(`app.top."${older}"`);
-  // In a narrow window it wraps, and the bar is tall enough for all of it.
+  await expect.visible(`app.foot."${older}"`);
+  // In a narrow window it wraps, and the line grows upward for all of it; the diagram stays. A hint is
+  // cut to the line. The top bar keeps its height, whatever the trail's length.
   const wide = page.viewport();
   await page.setViewport({ width: 400, height: 800 });
   await drive.settleMotion();
-  expect(await drive.read("app.top.saveSays.height")).toBeGreaterThan(32);
-  expect((await drive.read("app.top.height")) >= (await drive.read("app.top.saveSays.height"))).toBe(true);
+  const red = await room();
+  expect(await drive.read("app.foot.alert.height")).toBeGreaterThan(28);
+  expect((await drive.read("app.foot.height")) >= (await drive.read("app.foot.alert.height"))).toBe(true);
+  expect(await drive.read("app.foot.alert.truncated")).toBe(false);
+  expect([red[0], red[3], red[4]]).toEqual([32, 0, 0]);
+  await page.evaluate(() => { const a = window.__declare.find("app"); a.save.older = false; a.save.clear(); a.atlas.set(["files", a.files.findIndex((f) => f.diagram.id == "d-map"), "diagram", "name"], "A diagram with a name so long that it leaves no room at all for anything beside it"); });
+  await drive.settleMotion();
+  expect(await drive.read("app.save.message")).toBe("");
+  expect(await room()).toEqual(red);
+  expect([await drive.read("app.foot.height"), await drive.read("app.foot.line.truncated")]).toEqual([28, true]);
   await page.setViewport(wide);
   await drive.settleMotion();
 

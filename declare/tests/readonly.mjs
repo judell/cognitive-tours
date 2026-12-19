@@ -28,7 +28,7 @@ export default async ({ drive, expect, page }) => {
   expect(await drive.read("app.ping.failed")).toBe(true);
   expect(await drive.read("app.editable")).toBe(false);
   expect(await drive.read("app.repo")).toBe("");
-  await expect.text("app.top", "View only");
+  await expect.text("app.foot", "View only");
   for (const b of ["diagrams", "tours", "zoomIn", "zoomOut", "fit"]) await expect.visible("app.tools." + b);
   await expect.hidden("app.tools.commit");                    // Commit only where the map can be saved
   // The Diagrams menu offers no New diagram…, and the trail's last crumb is words, not a field.
@@ -61,14 +61,13 @@ export default async ({ drive, expect, page }) => {
   expect(await drive.read("app.tools.prev.pressed")).toBe(true);
   await drive.settleMotion();
   expect(await drive.read("app.tour.stepIndex")).toBe(0);
-  // In a narrow window the line on a tour is just "View only", one line (the arrows are right
-  // under it), and the toolbar sits under the bar (Dec 14).
+  // In a narrow window the line on a tour is just "View only", and the toolbar sits under the trail.
   const wide = await page.evaluate(() => ({ width: window.innerWidth, height: window.innerHeight }));
   await page.setViewport({ width: 500, height: wide.height });
   await drive.settleMotion();
   const bar = await page.evaluate(() => {
     const a = window.__declare.find("app");
-    return { top: a.top.y + a.top.height, height: a.top.height, line: a.top.line.height, tools: a.tools.y };
+    return { top: a.top.y + a.top.height, height: a.top.height, line: a.foot.line.height, tools: a.tools.y };
   });
   expect(await hint()).toBe("View only");
   expect(bar.line).toBeLessThanOrEqual(20);                    // one line
@@ -137,7 +136,7 @@ export default async ({ drive, expect, page }) => {
   expect(await drive.read("app.editable")).toBe(false);
   expect(await page.evaluate(() => window.__declare.find("app").files.length)).toBeGreaterThan(1);
   await expect.visible(podcast);
-  await expect.text("app.top", "View only: judell/cognitive-tours · fixture");
+  await expect.text("app.foot", "View only: judell/cognitive-tours · fixture");
   const read = (await drive.requests()).filter((r) => r.url.startsWith("https://raw.githubusercontent.com/"));
   expect(read.some((r) => r.url.endsWith("/maps/fixture/d-map.json") && r.status == 200)).toBe(true);
 

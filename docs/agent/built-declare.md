@@ -333,3 +333,14 @@ Jon: "in the editor when a tour is active i cannot reattach links", then "someti
 - **The ring snaps to the point and fills.** A mark on the box would have been under the ring.
 
 Checked: `links.mjs` (each case, with and without a tour, what is marked against where it goes), `log.mjs`, Jon's three drops replayed in his window size in Chromium and WebKit, and the rest of the viewer's checks.
+
+## A line at the foot for messages (Dec 19, `message-line-at-the-bottom`)
+
+Messages were in the top bar, in whatever the trail and the toolbar left. Under a long trail that was a few letters wide: a hint stood ten lines tall, and the bar grew with it and pushed the diagram down. Jon: "that message is in a bad place. let's reserve a line at the bottom for messages".
+
+- **`foot`** is always there, 28 high, and the canvas, the cards and the fit end above it, so no message moves the diagram. One message at a time: an undo that did nothing, a write that failed, what just happened, the hint.
+- **The red ones are never cut.** They grow upward over the diagram; the others end in "…" and show whole on hover.
+- **`notice`** took the place of the library's Toast, so confirmations have the same home.
+- **`top`** is one line high whatever the trail's length.
+
+Checked: `log.mjs` (what wins, what doesn't move), `undo`, `tour-edit`, `appear`, `commit` and `readonly`, which looked for messages elsewhere, `select` (in a window 28 taller, so a card doesn't cover the box it clicks next), a look at three widths in Chromium and WebKit, and the rest of the viewer's checks.

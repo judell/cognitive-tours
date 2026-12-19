@@ -3,7 +3,7 @@
 // after one that was refused; the toolbar's list, newest first, its rows marked under the pointer, a
 // pick back and a pick forward, and one from a list that has since changed; the jump to the edit's
 // diagram, or staying where the change shows; a diagram made and undone while it is shown; an undo
-// refused, said in the top bar; the same history after a reload and after an edit made elsewhere.
+// refused, said in the message line; the same history after a reload and after an edit made elsewhere.
 // What the server does with each step is checked byte for byte in routes.mjs.
 //   declare/tests/run-verify.sh undo
 // serveMap is also what edit, links, appear, diagrams, tour-edit and cross-out run on, for their undo.
@@ -227,7 +227,7 @@ export default async ({ drive, expect, page }) => {
   await drive.click(await row(1));
   await settle();
   expect(server.texts()).toEqual(meanwhile);
-  await expect.text("app.top.undoSays", "the list of edits has changed");
+  await expect.text("app.foot.alert", "the list of edits has changed");
   // An edit made elsewhere is in this tab's list too, and can be undone here.
   for (let i = 0; i < 4 && (await record(PROVIDER)).label != "Meanwhile"; i++) { await drive.waitReal(2200); await settle(); }
   expect((await labels())[0]).toEqual(["Retitled “Meanwhile”", false]);
@@ -292,14 +292,14 @@ export default async ({ drive, expect, page }) => {
   await drive.key("Mod+Z");
   await settle();
   expect(server.texts()).toEqual(theirs);
-  await expect.visible("app.top.undoSays");
-  await expect.text("app.top.undoSays", "Couldn't undo: “Theirs” has changed since");
+  await expect.visible("app.foot.alert");
+  await expect.text("app.foot.alert", "Couldn't undo: “Theirs” has changed since");
   expect(await drive.read("app.save.failed")).toBe(false);
   expect(await drive.read("app.hadSaveError")).toBe(false);
   writeFileSync(file, readFileSync(file, "utf-8").replace('"label":"Theirs"', '"label":"Mine"'));
   await drive.key("Mod+Z");
   await settle();
-  await expect.hidden("app.top.undoSays");
+  await expect.hidden("app.foot.alert");
   expect(server.texts()).toEqual(all);
 
   // ── 8. A long list scrolls, with only the rows near the view built, and a reload keeps it.

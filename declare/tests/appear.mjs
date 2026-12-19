@@ -1,7 +1,7 @@
 // Proof 11: a waypoint shown on another diagram. On its home diagram, the card offers Show on…, a
 // pop-up of the diagrams it isn't on yet (not its home, not the diagram a door opens, not one it
 // already appears on); a pick places it in the middle of that diagram's content (add-appearance)
-// and the card and a toast say where. There, its card offers Remove from this diagram, which takes
+// and the card and the message line say where. There, its card offers Remove from this diagram, which takes
 // the appearance away, not the waypoint (remove-appearance); Undo puts it back exactly.
 // Requests go to stubs (stub/api/<route>), so the map files in maps/fixture/ are left as they were.
 //   node ~/declarelang/tools/verify.mjs ~/cognitive-tours/declare/app.declare --assert ~/cognitive-tours/declare/tests/appear.mjs --fixtures ~/cognitive-tours/declare/tests/stub
@@ -73,7 +73,7 @@ export default async ({ drive, expect, page }) => {
   expect(sent[0].body).toEqual({ waypointId: PROVIDER, diagramId: "d-podcast", position: at });
   expect((await fileOf("d-podcast")).appearances).toEqual([{ waypointId: PROVIDER, diagramId: "d-podcast", position: at }]);
   await expect.text(`${content}.alsoOn`, "Also on: Podcast");
-  await expect.text("app.toast", "Shown on “Podcast”");
+  await expect.text("app.foot.line", "Shown on “Podcast”");
   expect((await drive.read("app.showOnMenu.items")).map((i) => i.id)).toEqual(tree.filter((d) => d != "d-map" && d != "d-podcast"));
   expect(await drive.read("app.cardShown.id")).toBe(PROVIDER);
 

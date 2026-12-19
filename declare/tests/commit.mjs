@@ -1,5 +1,5 @@
 // The toolbar's Commit lists the map's changes, says which branch of which repo they go to, and
-// commits them: one POST api/commit with the digest of what was listed, then a toast with the
+// commits them: one POST api/commit with the digest of what was listed, then a message with the
 // commit. A refusal opens the dialog again with the reason and the list read afresh. The server's
 // answers are made up here, so nothing is committed; what it does is checked in routes.mjs.
 // (View-only there is no Commit: readonly.mjs.)
@@ -93,7 +93,7 @@ export default async ({ drive, expect, page }) => {
   await expect(page.getByText("The map changed after this list was made")).toBeVisible();
   await expect(page.getByText("moved: Make a screencast")).toBeVisible();
 
-  // ── 5. Committed: the dialog goes, a toast names the commit, the button dims, the map isn't re-read.
+  // ── 5. Committed: the dialog goes, the message line names the commit, the button dims, the map isn't re-read.
   answer = [200, { ok: true, sha: "abc1234", repo: "some-repo", branch: "work", before: 1, changed: 2 }];
   await choose("Commit");
   expect(commits.at(-1)).toEqual(["POST", { digest: "d2" }]);
@@ -105,7 +105,7 @@ export default async ({ drive, expect, page }) => {
   expect(await drive.read("app.seenChange")).toBeGreaterThanOrEqual(2);
 
   // ── 6. The reason doesn't linger: opened again by hand, the dialog has no note.
-  await drive.call("app.toast", "close");
+  await drive.call("app.notice", "close");
   await page.evaluate(() => { window.__declare.find("app").mapDirty = true; });
   await drive.settleMotion();
   await openReview();

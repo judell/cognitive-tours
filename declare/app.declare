@@ -303,7 +303,7 @@ class Writer extends Node [
     failed: boolean = false,
     failure: string = "",
     older: boolean = false,             // the server didn't know an action: it is older than this page (kept until a reload)
-    message: string = "",               // what the top bar and Text view say of a write that failed
+    message: string = "",               // what the message line and Text view say of a write that failed
     busy: boolean = { job != null || queue.length > 0 },
     sent: number = 0,                   // writes sent so far: a reload that spans one is out of date
     answered(j: Job, reply: object) { },
@@ -403,6 +403,20 @@ class Logger extends Node [
         onLoad() { classroot.sending = false; classroot.next() },
         onError() { classroot.sending = false; classroot.next() }
         ]
+    ]
+
+// What just happened, said in the message line (app.foot) for ten seconds, and to a screen reader.
+class Notice extends Node [
+    message: string = "",
+    round: number = 0,
+    say(m: string) {
+        message = m
+        round = round + 1
+        const mine = round
+        Accessibility.announce(m)
+        afterDelay(10000, () => { if (classroot.round == mine) classroot.message = "" })
+        },
+    close() { message = "" }
     ]
 
 // Every file the viewer has, read again, for a change made elsewhere (server.mjs's api/ping
@@ -810,7 +824,7 @@ class LinkHandle [ width = 24, height = 24, cornerRadius = 12,
         },
     goalNow(rootX: number, rootY: number) -> Goal {
         for (let v = app.viewAt(rootX, rootY, this); v != null; v = v.parent)
-            if (v == app.card || v == app.linkCard || v == app.tools || v == app.top) return ({ box: "", point: "", why: "covered" })
+            if (v == app.card || v == app.linkCard || v == app.tools || v == app.top || v == app.foot) return ({ box: "", point: "", why: "covered" })
         const to = app.goalAt(attachment.x + dx, attachment.y + dy, box, (sourceEnd ? edge?.to : edge?.from) ?? null)
         if (to.box == box?.nodeId && to.point == portName) return ({ box: "", point: "", why: "same-point" })
         return sourceEnd && to.box != "" && !app.isHome(to.box) ? ({ box: to.box, point: to.point, why: "not-home" }) : to
@@ -905,7 +919,7 @@ App [ appName = "Cognitive Tours · Overview", theme = SanFrancisco,
         fill = { provided("theme").surface },
         stroke = { Stroke(focusVisible ? 3 : 1, provided("theme").text) },
         onClick() {
-            if (!textViewEvent("text-open", app)) app.toast.say("Text view could not load. Reload the page to try again.")
+            if (!textViewEvent("text-open", app)) app.notice.say("Text view could not load. Reload the page to try again.")
             }
         ],
     textWatch: Node [
@@ -975,7 +989,7 @@ App [ appName = "Cognitive Tours · Overview", theme = SanFrancisco,
         const panel: View = selected != null ? linkCard : card
         panel.raise()
         const z = canvas.zoom, gap = 12, pw = panel.width, ph = panel.height
-        if (!sideDock) { panelX = gap; panelY = Math.max(canvas.y + gap, height - ph - gap); return }
+        if (!sideDock) { panelX = gap; panelY = Math.max(canvas.y + gap, height - footLine - ph - gap); return }
         const onTour = touring && !previewing
         const stops = onTour ? tour.steps.map((s) => s.id) : []
         const targetId = selected == null ? (cardShown?.id ?? "") : ""
@@ -1003,7 +1017,7 @@ App [ appName = "Cognitive Tours · Overview", theme = SanFrancisco,
         const target = boxes.find((x) => x.w < 0) ?? null
         // Where the card may go: the canvas, inside a margin.
         const minX = gap, maxX = Math.max(gap, width - pw - gap)
-        const minY = canvas.y + gap, maxY = Math.max(canvas.y + gap, height - ph - gap)
+        const minY = canvas.y + gap, maxY = Math.max(canvas.y + gap, height - footLine - ph - gap)
         const clampX = (x: number) => Math.min(maxX, Math.max(minX, x))
         const clampY = (y: number) => Math.min(maxY, Math.max(minY, y))
         const spots: Pt[] = [({ x: maxX, y: maxY }), ({ x: minX, y: maxY }), ({ x: maxX, y: minY }), ({ x: minX, y: minY })]
@@ -1300,7 +1314,7 @@ App [ appName = "Cognitive Tours · Overview", theme = SanFrancisco,
         const a: Appearance = ({ waypointId: c.id, diagramId: target, position: middleOf(target, c) })
         atlas.set(["files", i, "appearances"], insertSorted(files[i].appearances, a, byAppearance))
         save.send("add-appearance", ({ waypointId: c.id, diagramId: target, position: a.position }))
-        toast.say("Shown on “" + files[i].diagram.name + "”")
+        notice.say("Shown on “" + files[i].diagram.name + "”")
         },
     removeAppearance() {
         const c = cardShown, i = files.findIndex((f) => f.diagram.id == diagramId)
@@ -1353,7 +1367,7 @@ App [ appName = "Cognitive Tours · Overview", theme = SanFrancisco,
         const e = files[i].edges.find((x) => x.id == edgeId)
         if (e == null || (e.source == source && e.target == target)) return
         if (source != e.source && !isHome(source)) {
-            toast.say("A link starts from a waypoint that belongs to this diagram, so its start can't go to one shown here from another")
+            notice.say("A link starts from a waypoint that belongs to this diagram, so its start can't go to one shown here from another")
             return
             }
         const a = canvas.nodeById(source), b = canvas.nodeById(target), j = source == e.source ? i : files.findIndex((f) => f.diagram.id == diagramId)
@@ -1409,7 +1423,7 @@ App [ appName = "Cognitive Tours · Overview", theme = SanFrancisco,
         },
     ports: string[] = ["top-left", "top", "top-right", "right-top", "right", "right-bottom",
         "bottom-right", "bottom", "bottom-left", "left-bottom", "left", "left-top"],
-    tabOrder() { return [textButton, top, tools, chosenBar, canvas, card, linkCard, toast, markerMenu, showOnMenu, doorMenu, diagramsMenu, toursMenu, typeMenu, newDiagram, doorTypeMenu, newTour, review] },
+    tabOrder() { return [textButton, top, tools, chosenBar, canvas, card, linkCard, foot, markerMenu, showOnMenu, doorMenu, diagramsMenu, toursMenu, typeMenu, newDiagram, doorTypeMenu, newTour, review] },
     fill = { provided("theme").background },
 
     // Which diagram is shown is the URL's: a door or a crumb writes it, Back undoes it. While a
@@ -2076,6 +2090,7 @@ App [ appName = "Cognitive Tours · Overview", theme = SanFrancisco,
             if (v == card) return "card"
             if (v == linkCard) return "link-card"
             if (v == tools || v == top) return "toolbar"
+            if (v == foot) return "messages"
             if ((v as MapLink).edgeId) return (v as MapLink).edgeId
             if ((v as WaypointBox).nodeId) return (v as WaypointBox).nodeId
             if (v == canvas) return "diagram"
@@ -2624,7 +2639,6 @@ App [ appName = "Cognitive Tours · Overview", theme = SanFrancisco,
             Accessibility.announce((j.route == "undo" ? "Undone: " : "Redone: ") + (said.length == 1 ? said[0] : said.length + " edits"))
             }
         },
-    toast: Toast [ duration = 10000 ],
 
     // The diagram on screen: its own waypoints, and those it shows from other files at its own positions.
 
@@ -2764,7 +2778,7 @@ App [ appName = "Cognitive Tours · Overview", theme = SanFrancisco,
 
     // The pick: the tour the Tours menu checks. Where the map can be saved it stays picked
     // while you put it together (a waypoint opened off the tour, the card closed), until the
-    // tour is read and ended, deleted, or let go (the top bar's Done with tour). View-only, a
+    // tour is read and ended, deleted, or let go (the message line's Done with tour). View-only, a
     // tour is picked only while it is being read.
     pickedTour: Tour? = { app.tours.find((t) => t.id == app.tourId && (app.touring || app.editable)) ?? null },
     tourEditable: boolean = { app.editable && app.pickedTour != null },
@@ -2871,9 +2885,8 @@ App [ appName = "Cognitive Tours · Overview", theme = SanFrancisco,
 
     canvas: FlowCanvas [ datapath = { app.shown.value },
         accessibilityRole = main, accessibilityLabel = { app.diagramName(app.diagramId) + " diagram" },
-        // Under the toolbar and under the bar, whichever ends lower: a long line wraps, and the
-        // bar grows to hold it, in a window where the toolbar is beside it (Dec 14).
-        y = { Math.max(app.tools.y + app.tools.height, app.top.y + app.top.height) + 8 }, width = 100%, height = { app.height - this.y - app.dockHeight },
+        // Under the toolbar and under the bar, whichever ends lower, and down to the message line.
+        y = { Math.max(app.tools.y + app.tools.height, app.top.y + app.top.height) + 8 }, width = 100%, height = { app.height - this.y - app.dockHeight - app.footLine },
         // The canvas resized (the window, or the docked card's height with the stop's words):
         // on a tour the diagram is held against the edge and the stop kept in view.
         trackChanges = ["width", "height"],
@@ -2964,12 +2977,11 @@ App [ appName = "Cognitive Tours · Overview", theme = SanFrancisco,
         text = { app.missing && !app.loader.failed ? "This diagram isn't in the map" + (app.gone.includes(app.diagramId) ? ": it was deleted. Undo brings it back." : ".")
             : "Couldn't read " + (app.repo != "" ? "map “" + app.mapName + "” from " + app.repo + " (" + app.branch + ")"
             : "the map") + ": " + app.base + app.wanted + ".json" } ],
-    // The top bar: at the left the way up, the trail, what was saved and what to do next (wrapped
-    // short of the toolbar, the bar growing to fit it; Jon, Dec 14: "so wrap it"); at the right
-    // the toolbar, or under the bar in a narrow window.
+    // The top bar, one line high: at the left the way up and the trail; at the right the toolbar, or
+    // under the bar in a narrow window. What the viewer has to say is at the foot (foot).
     narrowBar: boolean = { app.width < 540 },
     top: View [ x = { app.textButton.x + app.textButton.width + 12 }, y = 12,
-        height = { Math.max(32, app.undoNote != "" ? this.undoSays.height : app.save.message != "" ? this.saveSays.height : this.line.height) },
+        height = 32,
         width = { Math.max(0, app.width - this.x - (app.narrowBar ? 12 : app.tools.width + 24)) }, clip = true,
         accessibilityRole = navigation, accessibilityLabel = "Diagram trail",
         layout: SimpleLayout [ axis = x, spacing = 16, align = center ],
@@ -2980,20 +2992,32 @@ App [ appName = "Cognitive Tours · Overview", theme = SanFrancisco,
             press() { if (app.upId != "") app.location = app.upId } ],
         crumbs: View [ datapath = { app.trail.value }, layout: SimpleLayout [ axis = x, spacing = 6, align = center ],
             Crumb [ datapath = :rows[] ]
-            ],
-        // Only a write that failed is said here (Jon, Dec 18: "lose the saved notice"); Undo is in the toolbar.
-        saveSays: Text [ fontSize = 13, wrap = true, flexes = true, visible = { app.save.message != "" && app.undoNote == "" && !app.save.loading },
-            accessibilityRole = status, accessibilityLive = assertive,
-            textColor = 0xb42318,
-            text = { app.save.message } ],
-        // Why an undo did nothing: the server's words.
-        undoSays: Text [ fontSize = 13, wrap = true, flexes = true, visible = { app.undoNote != "" },
-            accessibilityRole = status, accessibilityLive = assertive,
-            textColor = 0xb42318, text = { app.undoNote } ],
-        Quiet [ visible = { app.tourEditable && !app.touring }, label = "Done with tour", onClick() { app.tourId = "" } ],
-        line: Text [ visible = { app.save.message == "" && app.undoNote == "" }, flexes = true, fontSize = 13, wrap = true, textColor = { provided("theme").text }, text = { app.hint() } ]
+            ]
         ],
-    // The top bar's line: where the map comes from when it can't be saved, else what to do next.
+
+    // The messages: one line along the foot of the window, kept for them (Jon, Dec 19, of a hint
+    // squeezed ten lines tall between the trail and the toolbar: "let's reserve a line at the bottom
+    // for messages"). It is always there, so nothing on the diagram moves when one comes or goes. One
+    // thing is said at a time: why an undo did nothing, else why a write wasn't saved, both in red and
+    // whole, taking the lines they need upward over the diagram; else what just happened (notice),
+    // else the hint, each cut to the line, with all of it on hover.
+    footLine: number = 28,
+    red: string = { app.undoNote != "" ? app.undoNote : app.save.message },
+    notice: Notice [ ],
+    foot: View [ width = 100%, y = { app.height - this.height }, height = { Math.max(app.footLine, this.alert.visible ? this.alert.height + 12 : 0) },
+        // (the row is as tall as what is in it: the button, or a line of words)
+        padding = { [this.done.visible ? 2 : 6, 12, 0, 12] }, fill = { provided("theme").background },
+        draw(d: DrawContext) { d.strokeStyle = provided("theme").line; d.lineWidth = 1; d.beginPath(); d.moveTo(0, 0.5); d.lineTo(d.w, 0.5); d.stroke() },
+        accessibilityRole = region, accessibilityLabel = "Messages",
+        layout: SimpleLayout [ axis = x, spacing = 8, align = center ],
+        alert: Text [ visible = { app.red != "" && (app.undoNote != "" || !app.save.loading) }, flexes = true, fontSize = 13, wrap = true,
+            accessibilityRole = status, accessibilityLive = assertive, textColor = 0xb42318, text = { app.red } ],
+        done: Quiet [ visible = { app.red == "" && app.tourEditable && !app.touring }, height = 24, label = "Done with tour", onClick() { app.tourId = "" } ],
+        line: Text [ visible = { app.red == "" }, flexes = true, fontSize = 13, maxLines = 1, textColor = { provided("theme").text },
+            tooltipLabel = { this.truncated ? app.tourTip(this.text) : "" },
+            text = { app.notice.message != "" ? app.notice.message : app.hint() } ]
+        ],
+    // The message line's hint: where the map comes from when it can't be saved, else what to do next.
     hint() -> string {
         if (!sideDock && touring) return editable ? "" : "View only"
         if (!editable) return (repo != "" ? "View only: " + repo + " · " + mapName : "View only")
@@ -3138,7 +3162,7 @@ App [ appName = "Cognitive Tours · Overview", theme = SanFrancisco,
             if (done?.ok != true) { app.commitRefused("The server refused it.", false); return }
             app.heard(({ route: "commit", body: {} }), done as object)
             app.mapDirty = false
-            app.toast.say("Committed " + (done.sha ?? ""))
+            app.notice.say("Committed " + (done.sha ?? ""))
             },
         onError() {
             const said = this.errorBody as { error?: string, stale?: boolean } | null
@@ -3222,7 +3246,7 @@ App [ appName = "Cognitive Tours · Overview", theme = SanFrancisco,
         atlas.set(["files"], files.map((f) => (f.diagram.opensMap == true || f.diagram.id == id
             ? ({ ...f, diagram: ({ ...f.diagram, opensMap: f.diagram.id == id && id != "d-map" }) }) : f)))
         save.send("set-opening", ({ diagramId: id }))
-        toast.say("The map now opens on “" + diagramName(id) + "”")
+        notice.say("The map now opens on “" + diagramName(id) + "”")
         },
     deleteDiagram(id: string) {
         if (id == rootId) return
