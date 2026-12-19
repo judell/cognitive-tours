@@ -2,7 +2,7 @@
 
 *Where each change is right now, when one piece of work is spread over several repos, branches and people.*
 
-These are first notes, from one map. No tour has been made for it yet, and it isn't published.
+These are first notes, from one map. No tour has been made for it yet.
 
 ## Glance-read
 
@@ -52,4 +52,5 @@ None yet. A natural first tour follows one fix from the app that found it, throu
 
 ## Live examples
 
-None published. The map these notes come from shows the Declare engine, its fork, and the two apps built on it, Bram Studio and Cognitive Tours.
+- **Declare workspace — issues, pull requests, branches, worktrees:** [live map](https://judell.github.io/cognitive-tours/?repo=judell/declarelang&branch=studio-fixes&map=workspace) · [source (`maps/workspace/d-map.json` in judell/declarelang)](https://github.com/judell/declarelang/blob/studio-fixes/maps/workspace/d-map.json)
+  - The Declare engine, its fork, and the two apps built on it, Bram Studio and Cognitive Tours. It shows the work as it stood on Dec 18, 2026.

@@ -15,7 +15,7 @@ This library catalogs reusable spatial storytelling patterns for [Cognitive Tour
 | Shape | Storytelling job | Live example |
 |---|---|---|
 | [Forked Comparison](forked-comparison.md) | Contrast two ways of meeting one shared goal (Then vs. Now, or Option A vs. Option B) so relative visual mass carries the thesis at a glance. | [Cognitive Tours — two architectures](https://judell.github.io/cognitive-tours/) (`maps/architecture/d-map.json`) |
-| [Work in Flight](work-in-flight.md) (first notes) | Show where each change is right now, when one piece of work is spread over several repos, branches and people. Goes out of date as the work lands. | None published yet |
+| [Work in Flight](work-in-flight.md) (first notes) | Show where each change is right now, when one piece of work is spread over several repos, branches and people. Goes out of date as the work lands. | [Declare workspace](https://judell.github.io/cognitive-tours/?repo=judell/declarelang&branch=studio-fixes&map=workspace) (`maps/workspace/d-map.json` in judell/declarelang) |
 
 ## Anatomy of a pattern entry
 
