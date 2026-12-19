@@ -298,7 +298,11 @@
         content.append(el("p", current.type + " · " + app.diagramName(here) + (current.crossedOut ? " · Crossed out" : "")),
           description(app.readable(current.description || "") || "No description yet."));
         const links = actions();
-        if (current.opensDiagramId) links.append(button("Open " + app.diagramName(current.opensDiagramId), () => go(current.opensDiagramId)));
+        if (current.opensDiagramId) {
+          const behind = app.tourBehind(current.type, current.opensDiagramId);
+          links.append(behind ? button("Start tour " + behind.name, () => act(() => { app.cardId = ""; app.goThrough(current.id); }))
+            : button("Open " + app.diagramName(current.opensDiagramId), () => go(current.opensDiagramId)));
+        }
         if (!app.touring) links.append(button("Close waypoint", () => act(() => app.closeCard())));
         for (const id of app.onDiagrams.filter(id => id !== here)) {
           links.append(button("Also on " + app.diagramName(id), () => go(id)));
@@ -336,7 +340,7 @@
         if (w.id === current?.id) b.setAttribute("aria-current", "true");
         const item = el("li", b, " · " + w.type);
         if (w.crossedOut) item.append(" · Crossed out");
-        if (w.opensDiagramId) item.append(" · Opens " + app.diagramName(w.opensDiagramId));
+        if (w.opensDiagramId) item.append(" · " + app.doorSays(w.type, w.opensDiagramId));
         nodes.append(item);
       }
       content.append(nodes.childElementCount ? nodes : el("p", "No waypoints yet."));

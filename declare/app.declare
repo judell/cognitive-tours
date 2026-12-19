@@ -704,7 +704,7 @@ class WaypointBox extends FlowNode [ width = { app.waypointWidth(:label, :type, 
     door: Glyph [ visible = { !!:opensDiagramId }, shape = "down-right",
         x = end,
         ink = { classroot.ink }, lit = { classroot.hovered },
-        accessibilityLabel = { "Opens " + app.diagramName(:opensDiagramId ?? "") },
+        accessibilityLabel = { app.doorSays(:type, :opensDiagramId ?? "") },
         press() { app.goThrough(classroot.nodeId) } ],
     // Its number on a tour: top right (Jon, Dec 11: "back arrows top left, numbers top right").
     badge: View [ ignoreLayout = true, visible = { classroot.stopNumber > 0 }, x = { classroot.width - 14 }, y = -10,
@@ -1325,8 +1325,8 @@ App [ appName = "Cognitive Tours · Overview", theme = SanFrancisco,
     rootId: string = { app.rootOf(app.files) },
     rootOf(from: DiagramFile[]) -> string { return from.find((f) => f.diagram.opensMap == true)?.diagram.id ?? "d-map" },
     // A URL that arrives (the first load, a pasted link, Back, Forward) is applied once the map is
-    // in: a tour and stop it names are started there; Back from a tour's first stop to the bare
-    // diagram ends the tour. A tour or stop that isn't there leaves the bare diagram.
+    // in: a tour and stop it names are started there; Back from a tour's stop to its bare diagram
+    // ends the tour, and so does going from its first stop to any other (Back to a Tour's door). A tour or stop that isn't there leaves the bare diagram.
     urlWatch: Node [ loc: string = { app.location }, ready: boolean = { app.ready },
         trackChanges = ["loc", "ready"],
         onChange(e: ChangeEvent) {
@@ -1343,7 +1343,7 @@ App [ appName = "Cognitive Tours · Overview", theme = SanFrancisco,
         const p = location.split("/"), t = p[1] ?? "", n = Number(p[2] ?? "0") || 0
         if (t == "") {
             const w = was.split("/")
-            if (touring && !previewing && (w[1] ?? "") != "" && w[0] == p[0]) { tourId = ""; touring = false }
+            if (touring && !previewing && (w[1] ?? "") != "" && (w[0] == p[0] || w[2] == "1")) { tourId = ""; touring = false }
             return
             }
         const stops = tours.find((x) => x.id == t)?.stops ?? []
@@ -1983,7 +1983,7 @@ App [ appName = "Cognitive Tours · Overview", theme = SanFrancisco,
     // And its icon, from lucide 0.460.0 (ISC License, (c) Lucide Contributors; portions (c) Cole
     // Bemis, MIT): User, Flag, Package, HandHelping, Puzzle, Scale, Code, Workflow, Brain, Database,
     // FlaskConical, BookMarked, Ticket, GitBranch, FolderGit2, GitPullRequest, TriangleAlert, Bot, CircleHelp,
-    // Archive, Boxes. Each is the `d` of the icon's paths, as lucide writes them, joined with |; its circles, rects and lines are written as paths.
+    // Archive, Route. Each is the `d` of the icon's paths, as lucide writes them, joined with |; its circles, rects and lines are written as paths.
 
     kinds: Dataset [ schema = [ rows[]: WaypointKind ] ] { { "rows": [
         { "name": "Persona", "fill": "#ecdcc8",
@@ -2026,8 +2026,8 @@ App [ appName = "Cognitive Tours · Overview", theme = SanFrancisco,
             "icon": "M2 12a10 10 0 1 0 20 0a10 10 0 1 0 -20 0|M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3|M12 17h.01" },
         { "name": "Deprecated", "fill": "#000000", "ink": "#ffffff",
             "icon": "M3 3h18a1 1 0 0 1 1 1v3a1 1 0 0 1 -1 1h-18a1 1 0 0 1 -1 -1v-3a1 1 0 0 1 1 -1z|M4 8v11a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8|M10 12h4" },
-        { "name": "Group", "fill": "#e2e8f0",
-            "icon": "M2.97 12.92A2 2 0 0 0 2 14.63v3.24a2 2 0 0 0 .97 1.71l3 1.8a2 2 0 0 0 2.06 0L12 19v-5.5l-5-3-4.03 2.42Z|m7 16.5-4.74-2.85|m7 16.5 5-3|M7 16.5v5.17|M12 13.5V19l3.97 2.38a2 2 0 0 0 2.06 0l3-1.8a2 2 0 0 0 .97-1.71v-3.24a2 2 0 0 0-.97-1.71L17 10.5l-5 3Z|m17 16.5-5-3|m17 16.5 4.74-2.85|M17 16.5v5.17|M7.97 4.42A2 2 0 0 0 7 6.13v4.37l5 3 5-3V6.13a2 2 0 0 0-.97-1.71l-3-1.8a2 2 0 0 0-2.06 0l-3 1.8Z|M12 8 7.26 5.15|m12 8 4.74-2.85|M12 13.5V8" } ] } },
+        { "name": "Tour", "fill": "#a5f3fc",
+            "icon": "M3 19a3 3 0 1 0 6 0a3 3 0 1 0 -6 0|M9 19h8.5a3.5 3.5 0 0 0 0-7h-11a3.5 3.5 0 0 1 0-7H15|M15 5a3 3 0 1 0 6 0a3 3 0 1 0 -6 0" } ] } },
     kindList: WaypointKind[] = { app.kinds.value?.rows ?? [] },
     kindOf(name: string) -> WaypointKind? { return app.kindList.find((k) => k.name == name) ?? null },
     iconOf(name: string) -> string { return app.kindOf(name)?.icon ?? "" },
@@ -2405,9 +2405,25 @@ App [ appName = "Cognitive Tours · Overview", theme = SanFrancisco,
     // Going through a door (its arrow) and back up a level (the arrow at the trail's head):
     // each a change of the URL, so Back undoes it.
     diagramName(id: string) -> string { return app.fileOf(id)?.diagram.name ?? id },
+    // A Tour's door goes to the first stop of the first tour of the diagram it opens (Jon, Dec 18:
+    // "it should be Tour and the link should go to the first waypoint on the tour"); with no tour
+    // there, it opens the diagram as any door does.
     goThrough(id: string) {
-        const to = files.flatMap((f) => f.waypoints).find((w) => w.id == id)?.opensDiagramId ?? ""
-        if (to != "" && fileOf(to) != null) location = to
+        const w = files.flatMap((f) => f.waypoints).find((x) => x.id == id), to = w?.opensDiagramId ?? ""
+        if (w == null || to == "" || fileOf(to) == null) return
+        const t = tourBehind(w.type, to)
+        if (t == null) { location = to; return }
+        const stop = t.stops[0].waypointId, f = fileOf(to)
+        const here = f != null && (f.waypoints.some((x) => x.id == stop) || f.appearances.some((a) => a.waypointId == stop))
+        const home = files.find((g) => g.waypoints.some((x) => x.id == stop))?.diagram.id ?? to
+        location = (here ? to : home) + "/" + t.id + "/1"
+        },
+    tourBehind(type: string, opens: string) -> Tour? {
+        return type == "Tour" ? (fileOf(opens)?.tours ?? []).find((t) => t.stops.length > 0) ?? null : null
+        },
+    doorSays(type: string, opens: string) -> string {
+        const t = tourBehind(type, opens)
+        return t == null ? "Opens " + diagramName(opens) : "Starts the tour " + t.name
         },
     upId: string = { (app.trail.value?.rows ?? []).length > 1 ? app.trail.value.rows[app.trail.value.rows.length - 2].id : "" },
     parentOf(id: string) -> string { return app.files.find((f) => f.waypoints.some((w) => w.opensDiagramId == id))?.diagram.id ?? "" },

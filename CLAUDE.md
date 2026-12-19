@@ -95,11 +95,11 @@ Margaret-Anne's intended ontology — not fully implemented yet:
   Attributed → Corrected → Edited words). A star, every Operation 
   writing one shared Data, was tried and dropped: Jon, "It wasn't 
   working, and we went to a more conventional flow"
-- **Group** (Dec 11) — a set of waypoints of any types gathered on one 
-  diagram; a door whose only job is to open it, its description saying what 
-  the set has in common (first use: "Models and their uses", the Models and 
-  the Operations that use them). Slate, lucide `Boxes`; in the **Other** 
-  filter preset, since it can hold either layer
+- **Tour** (Dec 18) — a way into a tour: a box that opens a diagram, and
+  whose arrow starts that diagram's first tour at stop 1. Cyan, lucide
+  `Route`. It took the place of **Group** (Dec 11), a door that said only
+  that it was one; Jon: "group is a bad type right now, means nothing". An
+  old map's Group keeps its word, in slate
 - **Todo** — work to be done (not yet implemented as a type)
 
 **Intended edge semantics but not enforced:**
@@ -109,7 +109,6 @@ Margaret-Anne's intended ontology — not fully implemented yet:
 - Product → offers → Feature
 - User Need → supported by → Feature
 - Feature → contains → Feature
-- Group → contains → anything
 - Feature → implemented by → Code Component
 - Code Component → decomposes into → Code Component
 - Decision → leads to → Code Component

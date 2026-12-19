@@ -439,7 +439,7 @@ try {
 
   // ── a diagram made with its door, in one write: a file of its own, and the door where it sorts.
   const did = "d-1797000000000-abc123", door = "w-1797000000000-door01";
-  const doorBody = { id: door, label: "Signal flow", type: "Group", position: { x: 40, y: 60 }, diagramId: podcast.diagram.id };
+  const doorBody = { id: door, label: "Signal flow", type: "Tour", position: { x: 40, y: 60 }, diagramId: podcast.diagram.id };
   r = await post("add-diagram", { diagram: { id: did, name: "  Signal flow  " }, door: doorBody });
   check(() => assert.equal(r.ok, true), "add-diagram ok");
   check(() => assert.ok(Number.isFinite(r.before) && r.changed >= r.before, "add-diagram answers before and changed"), "add-diagram before/changed");
@@ -1277,7 +1277,7 @@ try {
         ["delete-link", { edgeId: edge.id }],
         ["add-appearance", { waypointId: `w-${N(1)}`, diagramId: "d-map", position: at }],
         ["remove-appearance", { waypointId: `w-${N(1)}`, diagramId: "d-map" }],
-        ["add-diagram", { diagram: { id: `d-${N(4)}`, name: "Made" }, door: { id: `w-${N(4)}`, label: "Made", type: "Group", position: at, diagramId: "d-map" } }],
+        ["add-diagram", { diagram: { id: `d-${N(4)}`, name: "Made" }, door: { id: `w-${N(4)}`, label: "Made", type: "Tour", position: at, diagramId: "d-map" } }],
         ["rename-diagram", { diagramId: `d-${N(4)}`, name: "Renamed" }],
         ["add-waypoint", { id: `w-${N(5)}`, label: "Inside", type: "Feature", position: at, diagramId: `d-${N(4)}` }],
         ["set-opening", { diagramId: "d-podcast" }],

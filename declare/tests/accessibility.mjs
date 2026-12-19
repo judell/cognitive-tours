@@ -13,12 +13,14 @@ const waypoint = (id, label, x) => ({
 });
 const diagram = {
   diagram: { id: "d-map", name: "Overview" },
-  waypoints: [{ ...waypoint("w1", "An idea", 0), opensDiagramId: "d-detail" }, waypoint("w2", "A result", 230)],
+  waypoints: [{ ...waypoint("w1", "An idea", 0), opensDiagramId: "d-detail" }, { ...waypoint("w2", "A result", 230), type: "Tour", opensDiagramId: "d-trip" }],
   edges: [{ id: "e1", source: "w1", target: "w2", sourceHandle: "right", targetHandle: "left", label: "Explains" }],
   appearances: [],
   tours: [{ id: "walk", name: "A quick look", diagramId: "d-map", stops: [{ waypointId: "w1" }, { waypointId: "w2" }] }]
 };
 const detail = { diagram: { id: "d-detail", name: "Detail" }, waypoints: [], edges: [], appearances: [], tours: [] };
+const trip = { diagram: { id: "d-trip", name: "Trip" }, waypoints: [{ ...waypoint("w3", "First sight", 0), diagramId: "d-trip" }], edges: [], appearances: [],
+  tours: [{ id: "trip", name: "The trip", diagramId: "d-trip", stops: [{ waypointId: "w3" }] }] };
 const browser = await chromium.launch();
 try {
   for (const editable of [true, false]) {
@@ -34,9 +36,10 @@ try {
       const path = new URL(req.url()).pathname;
       const json = value => route.fulfill({ json: value });
       if (path === "/declare/api/ping") return json({ ok: true, map: editable ? "fixture" : "other" });
-      if (path === "/declare/api/diagrams") return json({ diagrams: ["d-map", "d-detail"] });
+      if (path === "/declare/api/diagrams") return json({ diagrams: ["d-map", "d-detail", "d-trip"] });
       if (path === "/maps/fixture/d-map.json") return json(diagram);
       if (path === "/maps/fixture/d-detail.json") return json(detail);
+      if (path === "/maps/fixture/d-trip.json") return json(trip);
       if (req.method() === "POST") {
         if (!path.endsWith("/log")) writes.push([path.split("/").at(-1), req.postDataJSON()]);
         return json({ ok: true, diagramId: "d-map", steps: [] });
@@ -149,9 +152,21 @@ try {
       await press("Previous stop");
       await heading("Stop 1 of 2 · An idea");
       assert.equal(new URL(page.url()).searchParams.get("view"), "text");
+      // A Tour's door starts the tour behind it.
+      await press("End tour");
+      await heading("Overview");
+      await press("A result");
+      await press("Start tour The trip");
+      await heading("Stop 1 of 1 · First sight");
+      assert.equal(new URL(page.url()).hash, "#d-trip/trip/1");
+      await page.goBack();
+      await heading("Overview");
       await press("Back to map");
       await text.waitFor({ state: "detached" });
       await page.addScriptTag({ content: readFileSync(axe, "utf8") });
+      // Coming back to a diagram, the canvas names its boxes an instant before they are on the page.
+      await page.waitForFunction(() => [...document.querySelectorAll("[aria-owns]")]
+        .every(e => e.getAttribute("aria-owns").split(/\s+/).every(id => document.getElementById(id))));
       await check("body");
       assert.deepEqual(errors, []);
       console.log(editable ? "Text editor passed" : "Text reader passed");

@@ -78,9 +78,9 @@ export default async ({ drive, expect, page }) => {
   await drive.click("app.newDiagram.form.row.typePick");
   await drive.settleMotion();
   expect((await drive.read("app.doorTypeMenu.items")).map((i) => i.label).length).toBe(21);
-  await page.getByRole("menuitemradio", { name: "Group", exact: true }).click();
+  await page.getByRole("menuitemradio", { name: "Tour", exact: true }).click();
   await drive.settleMotion();
-  expect(await drive.read("app.newDiagram.form.doorType")).toBe("Group");
+  expect(await drive.read("app.newDiagram.form.doorType")).toBe("Tour");
   const view = await page.evaluate(() => { const c = window.__declare.find("app").canvas; return { panX: c.panX, panY: c.panY, zoom: c.zoom, w: c.width, h: c.height }; });
   await drive.click("app.newDiagram.form.row.create");
   await drive.settleData();
@@ -93,7 +93,7 @@ export default async ({ drive, expect, page }) => {
   expect(diagram.id).toMatch(/^d-\d+-[a-z0-9]{1,6}$/);
   expect(diagram.name).toBe("Signal flow");
   expect(door.id).toMatch(/^w-\d+-[a-z0-9]{1,6}$/);
-  expect(door).toMatchObject({ label: "Signal flow", type: "Group", diagramId: "d-map" });
+  expect(door).toMatchObject({ label: "Signal flow", type: "Tour", diagramId: "d-map" });
   expect(Object.keys(door).sort()).toEqual(["diagramId", "id", "label", "position", "type"]);
   expect(Math.abs(door.position.y - ((view.h / 2 - view.panY) / view.zoom - 30))).toBeLessThan(1);
   expect(await drive.read("app.makingDiagram")).toBe(false);
@@ -210,6 +210,36 @@ export default async ({ drive, expect, page }) => {
   expect((await fileOf(deeper)).diagram.name).toBe("Deeper");
   expect((await fileOf(diagram.id)).waypoints.find((w) => w.id == sent[2].body.door.id).opensDiagramId).toBe(deeper);
 
+  // ── A Tour's door starts the first tour of the diagram it opens, at stop 1, and Back returns. With
+  //    no tour there it opens the diagram (as "Signal flow"'s did, above), and so does any other door.
+  const POD = "w-1796923299565-zggpbh";
+  const through = async (from) => {
+    await page.evaluate((from) => { window.__declare.find("app").location = from; }, from);
+    await drive.settleMotion();
+    const says = await page.evaluate((id) => window.__declare.find("app").canvas.nodeById(id).door.accessibilityLabel, POD);
+    await drive.call("app", "goThrough", POD);
+    await drive.settleMotion();
+    return [says, await drive.read("app.location"), await drive.read("app.touring")];
+  };
+  await page.evaluate(() => {                                // on the page only: the fixture's one tour is on Overview
+    const a = window.__declare.find("app"), i = a.files.findIndex((f) => f.diagram.id == "d-podcast"), f = a.files[i];
+    a.atlas.set(["files", i, "tours"], [{ id: "t-none", name: "No stops", diagramId: "d-podcast", stops: [] },
+      { id: "t-door", name: "Round the podcast", diagramId: "d-podcast", stops: f.waypoints.slice(0, 2).map((w) => ({ waypointId: w.id })) }]);
+  });
+  await drive.settleMotion();
+  expect(await through("d-map")).toEqual(["Opens Podcast", "d-podcast", false]);
+  await drive.call("app", "setType", POD, "Tour");
+  await drive.settleData();
+  expect(await through("d-map")).toEqual(["Starts the tour Round the podcast", "d-podcast/t-door/1", true]);
+  expect(await drive.read("app.tour.stepIndex")).toBe(0);
+  await page.goBack();
+  await drive.settleMotion();
+  expect([await drive.read("app.diagramId"), await drive.read("app.touring")]).toEqual(["d-map", false]);
+  await page.goForward();                                    // and Forward takes it up again
+  await drive.settleMotion();
+  expect([await drive.read("app.location"), await drive.read("app.touring")]).toEqual(["d-podcast/t-door/1", true]);
+
+  sent = await writes();
   expect(sent.every((r) => r.status == 200)).toBe(true);
   expect(await drive.read("app.save.failed")).toBe(false);
   // The map files are untouched.

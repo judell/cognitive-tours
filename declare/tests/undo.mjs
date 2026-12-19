@@ -268,7 +268,7 @@ export default async ({ drive, expect, page }) => {
   //       reload too, when the diagram is on the list of files the page began with.
   await go("d-map");
   for (const again of [false, true]) {
-    await drive.call("app", "makeDiagram", "Passing", "Group");
+    await drive.call("app", "makeDiagram", "Passing", "Tour");
     await settle();
     const made = await drive.read("app.diagramId");
     expect(made == "d-map").toBe(false);

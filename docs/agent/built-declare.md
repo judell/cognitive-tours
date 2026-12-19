@@ -255,3 +255,13 @@ Checked: `routes.mjs`, `undo.mjs`, the rest of the viewer's checks, the Pages bu
 The tour **What's new · decisions and actions** (this repo's map) ends many stops with a **Try it:** paragraph, which makes no sense on Pages, where nothing can be edited. Jon: "suppress try it in viewer-only mode". `app.readable()` drops a description's paragraphs that begin "Try it:" (bold or not) unless the map is editable; the card, Text view and a tour's description all read through it. The words stay in the file, and no field was added for them.
 
 Checked: `edit.mjs`, `accessibility.mjs` (both modes), and the tour read view-only in a browser.
+
+## Tour, a type, in place of Group (Dec 18, `tour-type`)
+
+The door to **New in the viewer** was a Group whose arrow opened the diagram, leaving the reader to find the tour. Jon: "group is a bad type right now, means nothing. in this case it should be Tour and the link should go to the first waypoint on the tour." That box was the only Group on this repo's map, Studio's, the Declare workspace's and the fixture, so the type went and Tour took its place.
+
+- **No new field.** The box opens a diagram, as any door does, and `goThrough()` goes to stop 1 of that diagram's first tour that has stops (`tourBehind()`), by its address, so Back returns. With no tour it opens the diagram. A diagram with several tours would need a field to choose; none does yet.
+- **Back ends the tour.** Back from a tour used to end it only on the same diagram, so returning to the door left it running, card and all. Going from stop 1 to any bare diagram now ends it (`arrive()`); Forward takes it up again.
+- **An old Group** keeps its word and the slate an unlisted type gets, without an icon.
+
+Checked: `diagrams.mjs`, `accessibility.mjs`, `edit.mjs`, `routes.mjs`, the rest of the viewer's checks, and the box pressed in a browser on this map, editable and view-only.
