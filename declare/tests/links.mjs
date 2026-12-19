@@ -3,7 +3,8 @@
 // off), the symbol at each end (a pop-up of none, arrow, diamond, circle, socket, bar), the line
 // (solid, dashed, dotted) and Delete. Each change is one set-link, the screen follows at once, and
 // a choice it already has sends nothing. Escape, Close or a waypoint's card closes it. A link made
-// from a grip opens its card with the label field ready, as a label prompt does.
+// from a grip opens its card with the label field ready, as a label prompt does. An end dragged to
+// another point of its box is saved and stays there as boxes move and the window changes.
 // Requests go to stubs (stub/api/<route>), so the map files in maps/fixture/ are left as they were.
 //   node ~/declarelang/tools/verify.mjs ~/cognitive-tours/declare/app.declare --assert ~/cognitive-tours/declare/tests/links.mjs --fixtures ~/cognitive-tours/declare/tests/stub
 //   Run through a link inside ~/declarelang (ln -s ~/cognitive-tours ~/declarelang/my-apps/ct-repo; see declare/README.md).
@@ -229,6 +230,44 @@ export default async ({ drive, expect, page }) => {
   await drive.settleData();
   expect(route(await lastWrite())).toBe("restore");
   expect(await edge(made)).toEqual(kept);
+
+  // ── 8. An end dragged to the far side of its box, which doesn't face the other: one set-link,
+  // both sides as drawn and the diagram. It stays there when a box moves and the window changes.
+  const sides = (id) => page.evaluate((id) => { const k = window.__declare.find("app").canvas.edgeById(id); return [k.fromPort, k.toPort]; }, id);
+  await drive.click((await onCanvas(GOVERNS)) + ".tag");
+  await drive.settleMotion();
+  const [from, to] = await sides(GOVERNS);
+  const far = { left: "right", right: "left", top: "bottom", bottom: "top" }[to.split("-")[0]];
+  const pull = await page.evaluate(({ id, to, far }) => {
+    const c = window.__declare.find("app").canvas, box = c.edgeById(id).to, p = box.port(to), q = box.port(far);
+    return [(q.x - p.x) * c.zoom, (q.y - p.y) * c.zoom];
+  }, { id: GOVERNS, to, far });
+  const count = (await writes()).length;
+  await drive.drag((await onCanvas(GOVERNS)) + ".endGrip", ...pull);
+  await drive.settleData();
+  await drive.settleMotion();
+  expect((await writes()).length).toBe(count + 1);
+  expect(route(await lastWrite())).toBe("set-link");
+  expect((await lastWrite()).body).toEqual({ edgeId: GOVERNS, sourceHandle: from, targetHandle: far, handlesDiagramId: "d-map" });
+  expect(await edge(GOVERNS)).toMatchObject({ sourceHandle: from, targetHandle: far, handlesDiagramId: "d-map" });
+  expect(await sides(GOVERNS)).toEqual([from, far]);
+  // A link nobody has pinned still turns to face, when the layout is next found: its source moved
+  // across its target, then the window changed. The pinned one stays through both.
+  const turned = await page.evaluate((pinned) => {
+    const a = window.__declare.find("app"), k = a.canvas.surface.childViews.find((v) => v.edgeId && v.visible && v.edgeId != pinned
+      && !a.files.flatMap((f) => f.edges).find((e) => e.id == v.edgeId).handlesDiagramId);
+    const s = k.from.pos, t = k.to.pos;
+    return { id: k.edgeId, box: k.from.nodeId, x: Math.round(2 * t.x - s.x), y: Math.round(2 * t.y - s.y) };
+  }, GOVERNS);
+  await drive.call("app", "moved", turned.box, turned.x, turned.y);
+  await drive.settleData();
+  await drive.settleMotion();
+  expect(await sides(GOVERNS)).toEqual([from, far]);
+  await page.setViewport({ width: 700, height: 900 });
+  await drive.settleMotion();
+  const record = await edge(turned.id);
+  expect(await sides(turned.id)).not.toEqual([record.sourceHandle, record.targetHandle]);
+  expect(await sides(GOVERNS)).toEqual([from, far]);
 
   sent = await writes();
   expect(sent.every((r) => r.status == 200)).toBe(true);

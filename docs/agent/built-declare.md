@@ -159,3 +159,13 @@ Now `declare/toolkit/flow.declare` and `steps.declare` are byte-for-byte copies 
 The build check had to change. The old one digested `app.declare` alone, so a changed toolkit file left a stale build looking current. `build.mjs` now keeps the file entries of the compiler's `closure.entries` that lie under `declare/`, leaves out Declare's own library, and records one digest, the bundle's name and the paths in `dist/.local`. The digest includes each file's length, so bytes moved from one file to the next change it. `compiledPage()` returns null for a changed or missing file and for the old two-field form.
 
 Checked: the 19 viewer scripts, `routes.mjs`, the build and `accessibility.mjs`, the stale check (fresh, edited toolkit file, restored, old form), every link of the fixture and architecture maps drawn the same as before, and the page loading from `server.mjs` with the checkout's engine and with `--compiled`. Bram's app pane was not tried.
+
+## A reattached link stays put (Dec 18, `link-reattach-saves`)
+
+Jon: "link reattachments are not surviving reload". Two causes. Dragging a link's end set the side on screen and sent nothing, since the viewer's first version (`02ae614`). And `arrange()`, which runs at each load and resize, picks a side that faces the other box wherever the link's own doesn't, so a side chosen on purpose could change even if it were saved.
+
+Now the drag saves (`pinLink`): both ends as drawn, and `handlesDiagramId`, the diagram it was done on, the field the React app used for the same thing. `arrange()` leaves a link alone on that diagram; elsewhere, and for links nobody has reattached, sides are chosen to face as before. `set-link` takes the three fields. Links pinned in the React app's day (11 in the fixture, 2 in Studio's map) are pinned again.
+
+Not ported: Unpin, and moving an end to another box. Seen on the way and left alone: moving a box doesn't turn its unpinned links until the layout is next found (a resize or a reload).
+
+Checked: `links.mjs` (a real drag to a side that doesn't face, then a box moved and the window changed), `routes.mjs`, and a drag, save and reload at two widths against a real `server.mjs` on a scratch map.

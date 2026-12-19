@@ -261,6 +261,7 @@ The viewer's features, one line each. The detail is in `declare/README.md` (what
 - **Repo, Issue, Branch, Worktree and Pull Request types** (Dec 18, `git-work-types`): each with a colour and a lucide icon, after Test in the type menus
 - **A link's curve fits the room between its boxes** (Dec 18, `link-curves-fit-the-gap`): at most half the gap ahead, so a curve doesn't swing across its neighbours; `tests/link-curves.mjs`
 - **The toolkit is included, not pasted** (Dec 18, `include-the-toolkit`): `declare/toolkit/` holds unedited copies of Declare's two files; the local build's stale check covers every file of ours it read
+- **A reattached link stays put** (Dec 18, `link-reattach-saves`): an end dragged to another point of its box is saved, and kept on that diagram (`handlesDiagramId`); other links still choose sides that face
 - **Not ported from the React app** (bring back on demand): batch selection, Reverse and Unpin on a link, setting "Opens" on an existing waypoint from elsewhere, make-room, Arrange around frame
 
 ---

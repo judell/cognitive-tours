@@ -11,7 +11,8 @@ include [ "./toolkit/flow.declare", "./toolkit/steps.declare" ]
 schema Waypoint [ id: string, label: string, type: string, position: Pt, description?: string,
     diagramId?: string, opensDiagramId?: string, key?: string ]
 schema Link [ id: string, source: string, target: string, label?: string,
-    sourceHandle: string, targetHandle: string, startMarker?: string, endMarker?: string, lineStyle?: string ]
+    sourceHandle: string, targetHandle: string, startMarker?: string, endMarker?: string, lineStyle?: string,
+    handlesDiagramId?: string ]    // the diagram its sides were set on by hand, and stay put on
 schema Diagram [ id: string, name: string, opensMap?: boolean ]
 schema Appearance [ waypointId: string, diagramId?: string, position: Pt ]
 schema TourStop [ waypointId: string ]
@@ -700,8 +701,7 @@ class LinkHandle [ width = 24, height = 24, cornerRadius = 12,
                 const gap = Math.hypot(attachment.x + dx - p.x, attachment.y + dy - p.y)
                 if (gap <= distance) { nearest = name; distance = gap }
                 }
-            if (nearest && sourceEnd) edge.sourceChoice = nearest
-            if (nearest && !sourceEnd) edge.targetChoice = nearest
+            if (nearest && nearest != portName) app.pinLink(edge, sourceEnd ? nearest : edge.fromPort, sourceEnd ? edge.toPort : nearest)
             }
         dx = 0; dy = 0
         }
@@ -1178,6 +1178,18 @@ App [ appName = "Cognitive Tours · Overview", theme = SanFrancisco,
         atlas.set(["files", i, "edges", k, key], value)
         save.send("set-link", ({ edgeId: linkId, [key]: value }))
         },
+    // An end dragged to another point of its box: saved, and kept on this diagram (arrange()
+    // leaves the link's sides alone here). Both ends as drawn, since the other may stand on a
+    // side the arrangement chose and shouldn't jump.
+    pinLink(link: MapLink, source: string, target: string) {
+        link.sourceChoice = source; link.targetChoice = target
+        const i = files.findIndex((f) => f.edges.some((e) => e.id == link.edgeId))
+        if (i < 0) return
+        const k = files[i].edges.findIndex((e) => e.id == link.edgeId)
+        const pin = { sourceHandle: source, targetHandle: target, handlesDiagramId: diagramId }
+        atlas.set(["files", i, "edges", k], ({ ...files[i].edges[k], ...pin }))
+        save.send("set-link", ({ edgeId: link.edgeId, ...pin }))
+        },
     ports: string[] = ["top-left", "top", "top-right", "right-top", "right", "right-bottom",
         "bottom-right", "bottom", "bottom-left", "left-bottom", "left", "left-top"],
     tabOrder() { return [textButton, top, tools, canvas, card, linkCard, toast, markerMenu, showOnMenu, doorMenu, diagramsMenu, toursMenu, typeMenu, newDiagram, doorTypeMenu, newTour, review] },
@@ -1294,7 +1306,7 @@ App [ appName = "Cognitive Tours · Overview", theme = SanFrancisco,
     // area in the window's shape, so the fit zoom is as large as it can be; neither side
     // compressed below 0.6), its ordering and its winding kept; boxes pushed apart to keep a
     // buffer, along the axis with the more room; a link's end re-attached only where the
-    // author's side no longer faces the other box. A layout that fits the frame whole at full
+    // author's side no longer faces the other box, and never where its sides were set by hand. A layout that fits the frame whole at full
     // size stands as drawn. The reshaping is about the stored origin, so a box dragged to a new
     // place moves no other box. The frame is the canvas without the docked card, so opening a
     // card reshapes nothing; the window's size does. A drag moves the stored position by the
@@ -1369,14 +1381,16 @@ App [ appName = "Cognitive Tours · Overview", theme = SanFrancisco,
             if (b.x != bx || b.y != by) { b.x = bx; b.y = by }
             }
         // Each link's ends: the author's side where it still faces the other box, else the side
-        // a new link would take. A choice equal to the record's is no choice.
+        // a new link would take. A choice equal to the record's is no choice. Sides set by hand on
+        // this diagram stay (Jon, Dec 18: "link reattachments are not surviving reload").
         const records = shown.value?.edges ?? []
         for (const v of canvas.surface.childViews as View[]) {
             const k = v as MapLink
             if (!k.edgeId || k.from == null || k.to == null) continue
             const e = records.find((x) => x.id == k.edgeId)
             if (e == null) continue
-            const s = facing(k.from, k.to, e.sourceHandle), t = facing(k.to, k.from, e.targetHandle)
+            const pinned = e.handlesDiagramId == diagramId
+            const s = pinned ? e.sourceHandle : facing(k.from, k.to, e.sourceHandle), t = pinned ? e.targetHandle : facing(k.to, k.from, e.targetHandle)
             k.sourceChoice = s == e.sourceHandle ? "" : s
             k.targetChoice = t == e.targetHandle ? "" : t
             }

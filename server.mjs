@@ -12,9 +12,11 @@
 //   POST /declare/api/delete-waypoint  { waypointId }   → { ok, removed }
 //   POST /declare/api/add-link         { id, source, target, sourceHandle, targetHandle }
 //   POST /declare/api/delete-link      { edgeId }       → { ok, removed }
-//   POST /declare/api/set-link         { edgeId, label?, startMarker?, endMarker?, lineStyle? }
+//   POST /declare/api/set-link         { edgeId, label?, startMarker?, endMarker?, lineStyle?,
+//                                        sourceHandle?, targetHandle?, handlesDiagramId? }
 //                                      (a field left out stays; an empty label, or null, removes it;
-//                                      a marker or style null or "" removes it)
+//                                      a marker or style null or "" removes it; handlesDiagramId is the
+//                                      diagram the sides were set on by hand, null to unpin them)
 //   POST /declare/api/add-appearance   { waypointId, diagramId, position: { x, y } }
 //   POST /declare/api/remove-appearance { waypointId, diagramId }   → { ok, removed }   (removed.appearances)
 //   POST /declare/api/add-diagram      { diagram: { id, name }, door: { id, label, type, position: { x, y }, diagramId } }
@@ -94,7 +96,7 @@
 //   diagram   { id, name, createdAt }, in a file of its own, <id>.json, with nothing on it
 //   link      { id, source, target, sourceHandle, targetHandle }; set-link adds a field it sets
 //             at the record's end (label, then startMarker,
-//             endMarker, lineStyle), with markers none, arrow, diamond, circle, socket, bar and
+//             endMarker, lineStyle, handlesDiagramId), with markers none, arrow, diamond, circle, socket, bar and
 //             line styles solid, dashed, dotted, double (EDGE_MARKERS, LINE_STYLES below)
 //   appearance { waypointId, diagramId, position }, in the file of the diagram it is on, :
 //             refused (400) for an unknown waypoint or
@@ -107,8 +109,9 @@
 // letters, digits and dashes).
 //
 // Refusals: a taken id is 409; set-tour refuses an empty name and a malformed list of stops
-// (400); a door's unknown diagram is 404, as add-waypoint's is; set-link takes only the label
-// and style (it doesn't move ends or pin handles); set-door sets opensDiagramId alone, with its
+// (400); a door's unknown diagram is 404, as add-waypoint's is; set-link takes the label,
+// the style and the sides (HANDLES below; it doesn't move an end to another waypoint), and an
+// unknown diagram to pin them on is 404; set-door sets opensDiagramId alone, with its
 // rules and nothing more (an unknown waypoint is 404 and an unknown diagram 400), and requires
 // the field.
 //
@@ -634,6 +637,17 @@ function setLink(files, body) {
     if (v === null || v === '') style[key] = null;
     else if (allowed.includes(v)) style[key] = v;
     else throw new HttpError(400, `${key} must be one of ${allowed.join(', ')}`);
+  }
+  for (const key of ['sourceHandle', 'targetHandle']) {
+    if (body[key] === undefined) continue;
+    need(HANDLES.includes(body[key]), `${key} must be one of ${HANDLES.join(', ')}`);
+    style[key] = body[key];
+  }
+  if (body.handlesDiagramId !== undefined) {
+    const on = body.handlesDiagramId;
+    need(on === null || isString(on), 'handlesDiagramId must be a string or null');
+    if (on !== null && !diagramFile(files, on)) throw new HttpError(404, `no diagram "${on}"`);
+    style.handlesDiagramId = on;
   }
   const f = files.find(g => g.file.edges.some(e => e.id === edgeId));
   if (!f) throw new HttpError(404, `no link "${edgeId}"`);

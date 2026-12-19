@@ -547,7 +547,22 @@ try {
   j = journal();
   check(() => assert.deepEqual(j.slice(-3).map((l) => [l.what, l.ids[0]]),
     [["restored", j.at(-3).ids[0]], ["changed a link", bare.id], ["changed a link", unlabelled.id]]), "set-links within a minute on one link are one line");
+  // ── its sides, set by hand on a diagram (handlesDiagramId); unpinned and set back, as it was.
+  const loose = allEdges.find((e) => !("handlesDiagramId" in e) && "label" in e);
+  const pin = { sourceHandle: loose.sourceHandle === "left" ? "right-top" : "left", targetHandle: "bottom-right", handlesDiagramId: "d-map" };
+  r = await post("set-link", { edgeId: loose.id, ...pin });
+  check(() => assert.equal(r.ok, true), "sides set");
+  check(() => assert.equal(oneLine(edgeFile(loose.id)), 1), "sides change one line");
+  check(() => assert.deepEqual(edgeNow(loose.id), { ...loose, ...pin }), "the sides and the pin saved");
+  check(() => assert.deepEqual(Object.keys(edgeNow(loose.id)), [...Object.keys(loose), "handlesDiagramId"]), "the pin at the record's end");
+  wellFormed();
+  r = await post("set-link", { edgeId: loose.id, sourceHandle: loose.sourceHandle, targetHandle: loose.targetHandle, handlesDiagramId: null });
+  check(() => assert.deepEqual(texts(), original), "unpinned and set back: as it was");
   for (const [body, status] of [
+    [{ edgeId: bare.id, sourceHandle: "middle" }, 400],
+    [{ edgeId: bare.id, targetHandle: null }, 400],
+    [{ edgeId: bare.id, sourceHandle: "left", handlesDiagramId: "d-nope" }, 404],
+    [{ edgeId: bare.id, handlesDiagramId: 3 }, 400],
     [{ edgeId: bare.id, startMarker: "star" }, 400],
     [{ edgeId: bare.id, endMarker: "Arrow" }, 400],
     [{ edgeId: bare.id, lineStyle: "wavy" }, 400],
@@ -659,7 +674,7 @@ try {
       "made a diagram", "renamed a diagram", "added", "showed elsewhere", "linked", "deleted a diagram", "restored",
       "set the opening diagram", "set the opening diagram", "set the opening diagram", "deleted a diagram", "deleted",
       "made a tour", "changed a tour", "deleted a tour", "restored", "deleted a tour", "deleted a tour", "restored",
-      "changed a link", "changed a link",
+      "changed a link", "changed a link", "changed a link",
       "showed elsewhere", "unshowed", "restored", "unshowed", "unshowed", "restored"]), "the journal");
   check(() => assert.ok(j.every((l) => l.ids.length === 2 && typeof l.diagram === "string")), "every line has ids and a diagram");
 
