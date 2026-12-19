@@ -2,7 +2,7 @@
 // after a reload, at five window widths and view-only, with every other box clear of them; so
 // they do when the group is changed in a window that reshapes the drawing. Two boxes saved on top of
 // each other are drawn apart, and when one is dropped against the other both are saved as drawn, in
-// one write that one Undo takes back byte for byte. Pointer and keys are real.
+// one write that one Undo takes back byte for byte. On a tour, no box covers a packed box's number. Pointer and keys are real.
 // Requests go to a server.mjs on a scratch copy (undo.mjs's serveMap), so the map files in maps/fixture/ are left as they were.
 //   declare/tests/run-verify.sh groups
 
@@ -122,4 +122,38 @@ export default async ({ drive, expect, page }) => {
   await settle();
   expect(server.texts()).toEqual(was);
   expect(await drive.read("app.save.failed")).toBe(false);
+
+  // ── 4. On a tour of the packed five, every number is drawn after every box and link, at its box's
+  //       top right corner; it goes with the box when that is dragged, and a press on it is its box's.
+  await page.evaluate((ids) => {                             // on the page only
+    const a = window.__declare.find("app"), i = a.files.findIndex((f) => f.diagram.id == "d-map");
+    a.atlas.set(["files", i, "tours"], [...(a.files[i].tours ?? []), { id: "t-packed", name: "Packed", diagramId: "d-map", stops: ids.map((waypointId) => ({ waypointId })) }]);
+    a.startTour("t-packed");
+  }, five);
+  await settle();
+  const numbers = () => page.evaluate(() => {
+    const a = window.__declare.find("app"), c = a.canvas, z = c.zoom, kids = c.surface.childViews, on = kids.filter((v) => v.badge && v.visible);
+    return { under: Math.max(...kids.map((v, i) => (v.nodeId || v.edgeId) ? i : -1)) < Math.min(...on.map((v) => kids.indexOf(v))),
+      at: Object.fromEntries(on.map((v) => {
+        const x = v.x + v.badge.x + 12, y = v.y + v.badge.y + 12, b = v.box;
+        return [b.nodeId, { stop: v.stop, corner: [Math.round(x - b.x - b.width), Math.round(y - b.y)], l: c.x + c.panX + x * z, t: c.y + c.panY + y * z, z }];
+      })) };
+  });
+  const stops = { [P]: 1, [Q]: 2, [R]: 3, [T]: 4, [U]: 5 };
+  const right = async () => {
+    const n = await numbers();
+    expect(n.under).toBe(true);
+    expect(Object.fromEntries(Object.entries(n.at).map(([id, v]) => [id, v.stop]))).toEqual(stops);
+    for (const v of Object.values(n.at)) expect(v.corner).toEqual([-2, 2]);
+    return n.at;
+  };
+  await right();
+  b = await boxes();
+  await show(b[P].x, b[P].y);
+  await put(Q, b[Q].x + 40, b[Q].y);                         // and its number with it
+  const at = await right();
+  await page.mouse.click(at[T].l - 4 * at[T].z, at[T].t + 4 * at[T].z);
+  await settle();
+  expect(await drive.read("app.tour.stepId")).toBe(T);
+  await right();
 };

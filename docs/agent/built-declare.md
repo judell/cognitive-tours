@@ -303,3 +303,12 @@ Jon packed five boxes edge to edge, saved, published, and found them spread out:
 Compared before and after at five window sizes on this repo's map, the fixture, Studio's and the Declare workspace's: only **New in the viewer**, the diagram being packed, is drawn differently. No other diagram had boxes that near.
 
 Checked: `groups.mjs`, `select.mjs`, `tour-width.mjs` and `write.mjs` (which had expected the travel alone, of one box), the five boxes packed in Chromium and WebKit on a scratch copy, reloaded and read view-only, and the rest of the viewer's checks.
+
+## Stop numbers over every box (Dec 19, `stop-numbers-on-top`)
+
+With boxes packed together, half the numbers on a tour were under the next box. Jon, with a screenshot: "numbers obscured here". A number was a child of its box, so any box drawn later covered it.
+
+- **`StopNumber`**, one to a waypoint, is declared in the canvas after the boxes and links. It has its box's own place and size, with the badge hanging from its corner, so `fitToContent()`, `clampPan()` and the toolkit's reading order, which go over the canvas's children, find nothing new. `placeCard()` passes it over.
+- **Not inside the box:** a narrow box has no room beside its type, and growing it when a tour starts would break up the packing.
+
+Checked: `groups.mjs`, `tour.mjs`, `accessibility.mjs`, the group on this map in Chromium and WebKit at desktop and phone widths, and the rest of the viewer's checks.

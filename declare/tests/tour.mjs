@@ -40,7 +40,7 @@ export default async ({ drive, expect, page }) => {
         const l = c.panX + v.x * z, t = c.panY + v.y * z;
         return l >= 0 && t >= 0 && l + v.width * z <= c.width && t + v.height * z <= c.height;
       });
-      const numbered = boxes.filter((v) => v.stopNumber > 0 && v.badge.visible).map((v) => v.stopNumber).sort((m, n) => m - n);
+      const numbered = c.surface.childViews.filter((v) => v.badge && v.visible && v.box.visible).map((v) => v.stop).sort((m, n) => m - n);
       const cur = boxes.find((v) => v.nodeId == a.tour.stepId), k = a.card;
       const l = c.x + c.panX + cur.x * z, t = c.y + c.panY + cur.y * z;
       const covers = Math.min(k.x + k.width, l + cur.width * z) > Math.max(k.x, l)

@@ -735,12 +735,6 @@ class WaypointBox extends FlowNode [ width = { app.waypointWidth(:label, :type, 
         ink = { classroot.ink }, lit = { classroot.hovered },
         accessibilityLabel = { app.doorSays(:type, :opensDiagramId ?? "") },
         press() { app.goThrough(classroot.nodeId) } ],
-    // Its number on a tour: top right (Jon, Dec 11: "back arrows top left, numbers top right").
-    badge: View [ ignoreLayout = true, visible = { classroot.stopNumber > 0 }, x = { classroot.width - 14 }, y = -10,
-        width = 24, height = 24, cornerRadius = 12, fill = { classroot.current ? 0x3156aa : 0x944000 },
-        accessibilityRole = image, accessibilityLabel = { (classroot.current ? "Current stop " : "Stop ") + classroot.stopNumber },
-        TextLabel [ x = center, y = center, fontSize = 12, fontWeight = bold, textColor = white, text = { "" + classroot.stopNumber } ]
-        ],
     // The X in words, for a screen reader; the X itself is drawn (draw, above).
     crossMark: View [ ignoreLayout = true, visible = { classroot.crossed }, width = 100%, height = 100%, pointerEvents = "none",
         accessibilityRole = image, accessibilityLabel = "Crossed out" ],
@@ -769,6 +763,23 @@ class WaypointBox extends FlowNode [ width = { app.waypointWidth(:label, :type, 
             dx = 0; dy = 0
             },
         TextLabel [ x = center, y = center, fontSize = 15, fontWeight = bold, textColor = white, text = "+" ]
+        ]
+    ]
+
+// A box's number on a tour: top right (Jon, Dec 11: "back arrows top left, numbers top right"), half
+// outside the box. The numbers are drawn after every box and link, so a box packed against another
+// doesn't cover its number (Jon, Dec 19: "numbers obscured here"). This stands exactly over its
+// box, so the fit, the panning and the reading order take it for the box; presses go through it.
+class StopNumber [ pointerEvents = "none",
+    box: WaypointBox? = null,
+    stop: number = { box?.stopNumber ?? 0 },
+    current: boolean = { box?.current ?? false },
+    visible = { stop > 0 && (box?.visible ?? false) },
+    x = { box?.x ?? 0 }, y = { box?.y ?? 0 }, width = { box?.width ?? 0 }, height = { box?.height ?? 0 },
+    badge: View [ x = { classroot.width - 14 }, y = -10, pointerEvents = "none",
+        width = 24, height = 24, cornerRadius = 12, fill = { classroot.current ? 0x3156aa : 0x944000 },
+        accessibilityRole = image, accessibilityLabel = { (classroot.current ? "Current stop " : "Stop ") + classroot.stop },
+        TextLabel [ x = center, y = center, fontSize = 12, fontWeight = bold, textColor = white, text = { "" + classroot.stop } ]
         ]
     ]
 
@@ -957,7 +968,8 @@ App [ appName = "Cognitive Tours · Overview", theme = SanFrancisco,
                 }
             return 1
             }
-        const boxes = canvas.surface.childViews.filter((v) => v.visible).map((v) => {
+        // (a stop's number stands over its box, which is counted)
+        const boxes = canvas.surface.childViews.filter((v) => v.visible && !(v as StopNumber).badge).map((v) => {
             const tag = (v as FlowEdge).tag
             const x = canvas.x + canvas.panX + v.x * z, y = canvas.y + canvas.panY + v.y * z
             return ({ l: x + Math.min(0, tag?.x ?? 0) * z, t: y + Math.min(0, tag?.y ?? 0) * z,
@@ -2838,7 +2850,8 @@ App [ appName = "Cognitive Tours · Overview", theme = SanFrancisco,
             },
         WaypointBox [ datapath = :waypoints[], identityKey = :key ],
         MapLink [ datapath = :edges[], edgeId = :id, label = { :label ?? "" },
-            from = { app.canvas.nodeById(:source) }, to = { app.canvas.nodeById(:target) } ]
+            from = { app.canvas.nodeById(:source) }, to = { app.canvas.nodeById(:target) } ],
+        StopNumber [ datapath = :waypoints[], identityKey = :key, box = { app.canvas.nodeById(:id) as WaypointBox? } ]
         ],
     // Over the canvas, so declared after it.
     // The rectangle, from where the drag began (x0, y0) to the pointer, in the canvas's own pixels.

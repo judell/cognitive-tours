@@ -181,6 +181,7 @@ try {
       await role("button", "Next").waitFor();
       await page.addScriptTag({ content: readFileSync(axe, "utf8") });
       assert.equal(await role("region", "An idea").count(), 0);
+      assert.deepEqual([await role("img", "Current stop 1").count(), await role("img", "Stop 2").count()], [1, 1]);
       await check("body");
       await role("button", "Text view").press("Enter");
       await heading("Stop 1 of 2 · An idea");
