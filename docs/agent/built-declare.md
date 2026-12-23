@@ -355,3 +355,14 @@ The pin was the fork's `7a74f77f`, from before upstream's `fcc9ec99` ("Rows shar
 - **The local editor isn't affected.** It runs on whatever `~/declarelang` has built.
 
 Checked against a clean checkout of that commit: all 23 viewer scripts, `readonly`, `routes.mjs` (1767), the Pages build, `startup.mjs --smoke`, and `accessibility.mjs`, once at full speed and four times with the CPU slowed.
+
+## Pages builds on upstream eb2b3c58, with the reading-order fix (Dec 22, `repin-pages-to-eb2b3c5`)
+
+Upstream main moved to `eb2b3c58931665d03d58f7223e79cef296358be7`, which adds `bfd8d9fd` ("Update aria-owns reading order when a view's children change", upstream PR 48): the fork's `2732d6af`, taken in upstream. The workflow and the README's setup name it (`0b6502c`).
+
+- **The accessibility exception is out.** `accessibility.mjs` no longer sets aside an `aria-owns` on the canvas that names only boxes that are gone; it fails on one, naming the cause.
+- **Why that was safe:** a copy of the check with that assertion passed four times with the CPU slowed 6x, where the fault had shown before.
+- **Still checked out from `judell/declarelang`,** which serves the commit by SHA.
+- **The local editor isn't affected.** It runs on whatever `~/declarelang` has built; `studio-fixes` has the same fix as `2732d6af`.
+
+Checked against a clean checkout of `eb2b3c58`: the Pages build, all 23 viewer scripts, `routes.mjs` (1767), and `accessibility.mjs` without the exception, once at full speed and four times with the CPU slowed; and the same check on `~/declarelang`'s own build.

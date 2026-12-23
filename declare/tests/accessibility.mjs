@@ -62,15 +62,12 @@ try {
     const heading = name => text.getByRole("heading", { name, exact: true }).first().waitFor();
     const check = async (scope = "dialog.ct-reader") => {
       if (scope !== "body") assert.ok(await text.evaluate(node => node.scrollWidth <= node.clientWidth + 1));
-      // A known fault of the engine, set aside so the rest is still checked (Dec 18): the canvas's
-      // reading order (readsInOrder in its semantics-dom.ts) isn't found again when a diagram's
-      // boxes are replaced, so aria-owns can go on naming boxes that are gone. Whether it shows
-      // depends on timing: it stopped a Pages build, and shows here with the CPU slowed. Only a list on
-      // the canvas of which nothing is left is set aside. Take this out when the engine is fixed.
+      // The canvas's reading order must name boxes that are there. Before Declare bfd8d9fd (PR 48) it
+      // wasn't found again when a diagram's boxes were replaced, depending on timing (it showed with
+      // the CPU slowed), and this check set that aside. axe would catch it too; this names the cause.
       const stale = await page.evaluate(() => [...document.querySelectorAll("[role=main] > [aria-owns]")]
-        .filter(e => e.getAttribute("aria-owns").split(/\s+/).every(id => !document.getElementById(id)))
-        .map(e => e.removeAttribute("aria-owns")).length);
-      if (stale) console.log("Known engine fault set aside: the canvas's reading order names boxes that are gone");
+        .filter(e => e.getAttribute("aria-owns").split(/\s+/).every(id => !document.getElementById(id))).length);
+      assert.equal(stale, 0, "the canvas's reading order (aria-owns) names boxes that are gone");
       const issues = await page.evaluate(async scope => {
         const result = await window.axe.run(scope, {
           runOnly: { type: "tag", values: ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"] }
