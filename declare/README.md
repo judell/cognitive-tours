@@ -142,10 +142,13 @@ Run the viewer checks with the Declare checkout’s `verify` (`~/declarelang`, a
 
 The scripts run on `maps/fixture/`, not the default map: `verify` opens the page with no query string, so each script starts by loading it again with `?map=fixture` (`tests/fixture.mjs`). `maps/fixture/` is frozen test data, a copy of Bram Studio's map (whose real home is judell/bram-studio); don't edit it, and the scripts leave its files as they were. `routes.mjs` works on a scratch copy of it. The second half of `readonly` reads `?repo=judell/cognitive-tours&map=fixture` from GitHub, so it passes only once `maps/fixture/` is pushed to `main`.
 
-    declare/tests/run-verify.sh              # every script, one result line each
+    declare/tests/run-verify.sh              # every script, four at a time, one result line each
     declare/tests/run-verify.sh doors fit    # only these
+    JOBS=1 declare/tests/run-verify.sh       # one at a time
 
-`run-verify.sh` links the repo into the Declare checkout's tree, runs each script through the link (with `--fixtures declare/tests/stub` for those that use the stubs), and takes the link away. `DECLARE_HOME` names the checkout (default `../declarelang`). It doesn't run `readonly` (needs the network and `maps/fixture/` pushed) or the Playwright scripts below. `verify` keeps a browser alive between runs: stop the `Google Chrome for Testing` processes it leaves after a batch. On Dec 18, about 50 launches in half an hour were running when WindowServer was killed at its port limit; a run's connections were measured to go when its browser exits.
+**Run them all at the commit, not before** (Dec 24; Jon: "it is way too slow for experimental development"). While a change is being tried out, run only the scripts for what changed. All 24 took about 7 minutes one at a time, and 2 minutes 46 seconds four at a time.
+
+`run-verify.sh` links the repo into the Declare checkout's tree, runs each script through the link (with `--fixtures declare/tests/stub` for those that use the stubs), and takes the link away. `DECLARE_HOME` names the checkout (default `../declarelang`). It doesn't run `readonly` (needs the network and `maps/fixture/` pushed) or the Playwright scripts below. The scripts share one Chrome, which `verify` keeps between runs and ends itself after 15 minutes idle; leave it, since another run may be using it. On Dec 18, about 50 launches in half an hour were running when WindowServer was killed at its port limit; a run's connections were measured to go when its browser exits.
 
 As of Dec 18, against the fork's `7a74f77f`, all 20 pass (22 with `select` and `undo`, 23 with `groups`, Dec 19), and `readonly` run by hand through the link passes too. `select` selects, moves and deletes several boxes with a real pointer and keys, and undoes and redoes the selecting among the edits. `rename` leaves a diagram with its name half typed, four ways (back, a link in the trail, down, across), and checks the name is saved to the diagram it was typed on. `link-curves` puts a near and a far box above a third and checks that their links don't cross.
 
