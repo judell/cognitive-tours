@@ -366,3 +366,14 @@ Upstream main moved to `eb2b3c58931665d03d58f7223e79cef296358be7`, which adds `b
 - **The local editor isn't affected.** It runs on whatever `~/declarelang` has built; `studio-fixes` has the same fix as `2732d6af`.
 
 Checked against a clean checkout of `eb2b3c58`: the Pages build, all 23 viewer scripts, `routes.mjs` (1767), and `accessibility.mjs` without the exception, once at full speed and four times with the CPU slowed; and the same check on `~/declarelang`'s own build.
+
+## A description on its box (Dec 24, `description-on-the-box`)
+
+Reading a description meant opening its card, one waypoint at a time. Jon: "the option to display the description without expanding a waypoint card".
+
+- **Per waypoint, kept in the map,** not a switch for the whole diagram: descriptions run to about 400 characters (the longest 853), so all of them at once would swamp a layout made for titles. The author picks the few worth reading in place, and a reader sees the same.
+- **`showDescription`** follows `crossedOut`: true at the record's end or absent, one route, one step to undo.
+- **`wordsWatch`** arranges the boxes again when the words change the box's height. `shownWatch` doesn't see a change inside a record.
+- **The words aren't selectable.** `pointerEvents = "none"` let a click through to the box, but a drag begun on the words selected text and the box stayed put.
+
+Checked: `show-description.mjs` (the box holds every word, neighbours clear, no position saved, a press and a drag on the words, undo and redo, another diagram, view-only), `routes.mjs`, and the rest of the viewer's checks.

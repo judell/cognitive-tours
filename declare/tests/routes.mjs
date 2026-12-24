@@ -203,6 +203,16 @@ try {
   check(() => assert.deepEqual(texts(), original), "the X removed: as it was");
   check(() => assert.equal(journal().at(-1).what, "removed the X"), "removed the X line");
 
+  // ── the description on the box, and off it: one field at the end of one line, then none.
+  r = await post("set-show-description", { waypointId: w0.id, showDescription: true });
+  check(() => assert.equal(r.ok, true), "set-show-description ok");
+  const shown = texts()["d-map.json"].split("\n").filter((l, i) => l !== original["d-map.json"].split("\n")[i]);
+  check(() => assert.deepEqual(shown.map((l) => l.replace(/,$/, "")), [JSON.stringify({ ...w0, showDescription: true })]), "it is one field at the record's end");
+  check(() => assert.deepEqual([journal().at(-1).what, journal().at(-1).waypoint], ["showed the description", w0.label]), "showed the description line");
+  await post("set-show-description", { waypointId: w0.id, showDescription: false });
+  check(() => assert.deepEqual(texts(), original), "hidden: as it was");
+  check(() => assert.equal(journal().at(-1).what, "hid the description"), "hid the description line");
+
   // ── replaced: the X, a new waypoint of the same type and the link to it, in one write.
   const swap = { waypointId: w0.id, id: "w-1797000000000-swap01", edgeId: "e-1797000000000-swap01", label: "New waypoint",
     position: { x: 5, y: 6 }, sourceHandle: "right", targetHandle: "left" };
@@ -861,6 +871,9 @@ try {
     ["set-crossed-out", { waypointId: w0.id }, 400],
     ["set-crossed-out", { waypointId: w0.id, crossedOut: "yes" }, 400],
     ["set-crossed-out", { waypointId: "w-nope", crossedOut: true }, 404],
+    ["set-show-description", { waypointId: w0.id }, 400],
+    ["set-show-description", { waypointId: w0.id, showDescription: "yes" }, 400],
+    ["set-show-description", { waypointId: "w-nope", showDescription: true }, 404],
     ["add-link", { id: "e-1-a", source: a.id, target: b.id, sourceHandle: "middle", targetHandle: "left" }, 400],
     ["add-link", { id: "e-1-a", source: a.id, target: a.id, sourceHandle: "right", targetHandle: "left" }, 400],
     ["add-waypoint", { id: "w-1-a", label: "x", type: "Feature", position: { x: 0, y: 0 }, diagramId: "d-nope" }, 404],
@@ -874,7 +887,7 @@ try {
 
   j = journal();
   check(() => assert.deepEqual(j.map((l) => l.what),
-    ["retitled", "described", "retyped", "crossed out", "deleted", "undid", "removed the X", "replaced", "deleted", "removed the X", "set a door", "set a door", "showed elsewhere", "added", "deleted", "linked", "unlinked", "deleted", "undid",
+    ["retitled", "described", "retyped", "crossed out", "deleted", "undid", "removed the X", "showed the description", "hid the description", "replaced", "deleted", "removed the X", "set a door", "set a door", "showed elsewhere", "added", "deleted", "linked", "unlinked", "deleted", "undid",
       "moved several", "changed a link", "moved", "undid", "changed a link", "moved several", "undid", "changed a link",
       "deleted several", "undid", "deleted several", "undid", "unlinked", "undid",
       "made a diagram", "renamed a diagram", "added", "showed elsewhere", "linked", "deleted a diagram", "undid",
@@ -1077,12 +1090,14 @@ try {
     await post("add-tour", { id: "t-1797000000000-tour01", name: "A look", diagramId: "d-map" });
     await post("set-tour", { tourId: "t-1797000000000-tour01", stops: [{ waypointId: first }, { waypointId: "w-1797000000000-third1" }] });
     await post("set-crossed-out", { waypointId: first, crossedOut: true });
+    await post("set-show-description", { waypointId: first, showDescription: true });
     const detailed = (await review()).summary;
     for (const [what, re] of [
       ["a retype as before → after", /^• retyped: First, retitled \(Product → Goal\)$/m],
       ["a description as edited, with its size", /^• described: First, retitled \(0 → 4 words\)$/m],
       ["a retitle as the old title", /^• retitled: First, retitled \(was “First”\)$/m],
       ["an X as crossed out", /^• crossed out: First, retitled$/m],
+      ["a description put on its box", /^• description shown on the box: First, retitled$/m],
       ["an added waypoint with its type", /^• added: Third \(Risk\)$/m],
       ["an added link by its ends", /^• added: link First, retitled → Third$/m],
       ["an added tour with its stops", /^• added: tour A look \(2 stops\)$/m],
@@ -1267,6 +1282,8 @@ try {
         ["set-type", { waypointId: one, type: "Risk" }],
         ["set-crossed-out", { waypointId: one, crossedOut: true }],
         ["set-crossed-out", { waypointId: one, crossedOut: false }],
+        ["set-show-description", { waypointId: one, showDescription: true }],
+        ["set-show-description", { waypointId: one, showDescription: false }],
         ["set-door", { waypointId: plain.id, opensDiagramId: "d-screencast" }],
         ["set-door", { waypointId: visit.waypointId, opensDiagramId: visit.diagramId }],       // its appearance goes
         ["add-waypoint", { id: `w-${N(1)}`, label: "New", type: "Feature", position: at, diagramId: "d-podcast" }],

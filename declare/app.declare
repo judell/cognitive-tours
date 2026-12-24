@@ -10,7 +10,8 @@ include [ "./toolkit/flow.declare", "./toolkit/steps.declare" ]
 
 schema Waypoint [ id: string, label: string, type: string, position: Pt, description?: string,
     diagramId?: string, opensDiagramId?: string, key?: string,
-    crossedOut?: boolean ]    // what was true and has changed: drawn faded, with a red X
+    crossedOut?: boolean,        // what was true and has changed: drawn faded, with a red X
+    showDescription?: boolean ]  // its description is on its box, under the title
 schema Link [ id: string, source: string, target: string, label?: string,
     sourceHandle: string, targetHandle: string, startMarker?: string, endMarker?: string, lineStyle?: string,
     handlesDiagramId?: string ]    // the diagram its sides were set on by hand, and stay put on
@@ -659,7 +660,7 @@ class UndoRow extends Quiet [ weight = "normal", width = 100%,
         text = { [:place ?? "", app.whenOf(:at ?? "")].filter((x) => x != "").join(", ") } ]
     ]
 
-class WaypointBox extends FlowNode [ width = { app.waypointWidth(:label, :type, !!:opensDiagramId) }, snap = 0,
+class WaypointBox extends FlowNode [ width = { words != "" ? 280 : app.waypointWidth(:label, :type, !!:opensDiagramId) }, snap = 0,
     // A door keeps room in its bottom-right corner for its arrow.
     padding = { :opensDiagramId ? [12, 8, 6, 12] : 12 },
     nodeId = :id,
@@ -687,6 +688,13 @@ class WaypointBox extends FlowNode [ width = { app.waypointWidth(:label, :type, 
         dropped = null
         if (!mine && !pressed) afterSettle(() => app.arrange())
         },
+    // Its description, on the box (Jon, Dec 24: "the option to display the description without
+    // expanding a waypoint card"): chosen on the card, kept in the map. The words change the box's
+    // height, so the boxes round it are arranged again, on the screen only.
+    words: string = { :showDescription == true ? app.readable(:description ?? "") : "" },
+    wordsWatch: Node [ tall: number = { classroot.words == "" ? 0 : classroot.height }, trackChanges = ["tall"],
+        onChange() { if (!classroot.pressed) afterSettle(() => { app.arrange(); app.placeCard() }) }
+        ],
     current: boolean = { app.touring && app.tour.stepId == :id },
     // Numbered while a tour is read, and while one is picked to be edited.
     stopNumber: number = { app.touring || app.tourEditable ? app.tour.steps.findIndex((s) => s.id == :id) + 1 : 0 },
@@ -747,6 +755,9 @@ class WaypointBox extends FlowNode [ width = { app.waypointWidth(:label, :type, 
         Text [ fontSize = 12, fontWeight = bold, text = { classroot.kind } ]
         ],
     Text [ width = 100%, fontSize = 15, text = :label ],
+    // Presses go through it, links included, so the whole box drags and opens its card.
+    about: Markdown [ exists = { classroot.words != "" }, width = 100%, fontSize = 13, codeSize = 12, lineHeight = 1.35, pointerEvents = "none", selectable = false,
+        textColor = { classroot.ink }, linkColor = { classroot.ink }, codeColor = { classroot.ink }, text = { classroot.words } ],
     // A door: its arrow, in the bottom-right corner, goes through it (Jon, Dec 13: not a
     // double-click). The rest of the box opens its card as any box's does.
     door: Glyph [ visible = { !!:opensDiagramId }, shape = "down-right",
@@ -1160,7 +1171,11 @@ App [ appName = "Cognitive Tours · Overview", theme = SanFrancisco,
                         onClick() { const c = app.cardShown; if (c) app.setCrossedOut(c.id, c.crossedOut != true) } ],
                     swap: Quiet [ weight = "normal", visible = { app.replaceable }, label = "Replace",
                         tooltipLabel = "Cross it out and add what replaced it",
-                        onClick() { app.replaceWaypoint(app.cardId) } ]
+                        onClick() { app.replaceWaypoint(app.cardId) } ],
+                    // On this line, so that the card is no taller for it and covers no more of the diagram.
+                    onBox: Quiet [ weight = "normal", label = { app.cardShown?.showDescription == true ? "Hide from box" : "Show on box" },
+                        tooltipLabel = { app.cardShown?.showDescription == true ? "Take the description off the box" : "Put the description on the box, under its title" },
+                        onClick() { const c = app.cardShown; if (c) app.setShowDescription(c.id, c.showDescription != true) } ]
                     ]
                 ]
             ],
@@ -2326,6 +2341,17 @@ App [ appName = "Cognitive Tours · Overview", theme = SanFrancisco,
         if (w < 0 || (files[i].waypoints[w].crossedOut == true) == on) return
         atlas.set(["files", i, "waypoints", w], marked(files[i].waypoints[w], on))
         save.send("set-crossed-out", ({ waypointId: id, crossedOut: on }))
+        },
+    // The description on the box, or off it: one write, as the X is.
+    setShowDescription(id: string, on: boolean) {
+        const i = homeIndex(id)
+        const w = i < 0 ? -1 : files[i].waypoints.findIndex((v) => v.id == id)
+        if (w < 0 || (files[i].waypoints[w].showDescription == true) == on) return
+        const next: Waypoint = ({ ...files[i].waypoints[w] })
+        if (on) next.showDescription = true
+        else delete next.showDescription
+        atlas.set(["files", i, "waypoints", w], next)
+        save.send("set-show-description", ({ waypointId: id, showDescription: on }))
         },
     replaceWaypoint(id: string) {
         const i = homeIndex(id), old = i < 0 ? null : files[i].waypoints.find((v) => v.id == id) ?? null

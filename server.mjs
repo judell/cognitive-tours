@@ -12,6 +12,8 @@
 //   POST /declare/api/set-door         { waypointId, opensDiagramId }   (null or "" clears it; the
 //                                      waypoint's appearance on that diagram, if any, goes)
 //   POST /declare/api/set-crossed-out  { waypointId, crossedOut }   (true or false: the red X)
+//   POST /declare/api/set-show-description { waypointId, showDescription }   (true or false: the description on
+//                                      its box, under the title)
 //   POST /declare/api/replace-waypoint { waypointId, id, edgeId, label, position: { x, y }, sourceHandle, targetHandle }
 //                                      (crosses the waypoint out, adds `id` on its home diagram with its
 //                                      type, and links the two, "replaced by"; all three, or none)
@@ -114,7 +116,8 @@
 //   waypoint  { id, label, type, position, diagramId, opensDiagramId: null }
 //   door      { id, label, type, position, diagramId, opensDiagramId: <the new diagram> }
 //             a crossed-out waypoint has `"crossedOut":true`, added at its record's end and
-//             taken away again with the X, never false
+//             taken away again with the X, never false; `"showDescription":true`, the description on
+//             its box, comes and goes the same way
 //   diagram   { id, name, createdAt }, in a file of its own, <id>.json, with nothing on it
 //   link      { id, source, target, sourceHandle, targetHandle }; set-link adds a field it sets
 //             at the record's end (label, then startMarker,
@@ -192,6 +195,7 @@
 //             `diagram` is the diagram it is shown on), "set a door" (what a
 //             waypoint opens, set or cleared; `diagram` is its home), "crossed out",
 //             "removed the X", "replaced" (by a new waypoint; `waypoint` is the old one),
+//             "showed the description" or "hid the description" (on the waypoint's box),
 //             "moved several", "deleted several" (one write; `diagram` is the one they were moved on,
 //             or the first one's home)
 //   edit      for "undid" and "redid", the `what` of the edit undone or redone; the other fields
@@ -604,6 +608,15 @@ function setCrossedOut(files, { waypointId, crossedOut }) {
     ids: [waypointId, home.file.diagram.id] } };
 }
 
+// The description on the waypoint's box, on every diagram it is on. The words themselves are describe's.
+function setShowDescription(files, { waypointId, showDescription }) {
+  need(typeof showDescription === 'boolean', 'showDescription must be true or false');
+  const { home, w } = mustWaypoint(files, waypointId);
+  if (showDescription) w.showDescription = true; else delete w.showDescription;
+  return { journal: { diagram: home.file.diagram.name, what: showDescription ? 'showed the description' : 'hid the description', waypoint: w.label,
+    ids: [waypointId, home.file.diagram.id] } };
+}
+
 // The X, the replacement and the link to it, in one write. A refusal from any of the three
 // throws before anything is written. The old waypoint's own links stay on it.
 function replaceWaypoint(files, { waypointId, id, edgeId, label, position, sourceHandle, targetHandle }) {
@@ -900,7 +913,7 @@ function deleteTour(files, { tourId }) {
 
 const ROUTES = {
   move, retitle, describe, 'set-type': setType, 'set-door': setDoor,
-  'set-crossed-out': setCrossedOut, 'replace-waypoint': replaceWaypoint,
+  'set-crossed-out': setCrossedOut, 'set-show-description': setShowDescription, 'replace-waypoint': replaceWaypoint,
   'add-waypoint': addWaypoint, 'delete-waypoint': deleteWaypoint,
   'move-many': moveMany, 'delete-waypoints': deleteWaypoints,
   'add-link': addLink, 'delete-link': deleteLink, 'set-link': setLink,
@@ -1014,6 +1027,8 @@ const STEP_WORDS = {
   described: l => `Changed the description of ${short(l.waypoint)}`,
   retyped: l => `Made ${short(l.waypoint)} a ${l.type}`,
   'removed the X': l => `Removed the X from ${short(l.waypoint)}`,
+  'showed the description': l => `Showed the description on ${short(l.waypoint)}`,
+  'hid the description': l => `Hid the description on ${short(l.waypoint)}`,
   'set a door': l => `Made ${short(l.waypoint)} open ${l.opens ? short(l.opens) : 'nothing'}`,
   'showed elsewhere': l => `Showed ${short(l.waypoint)} on ${short(l.diagram)}`,
   unshowed: l => `Removed ${short(l.waypoint)} from ${short(l.diagram)}`,
@@ -1200,6 +1215,7 @@ function describeChange(key, a, b, files, thing) {
     else if (k === 'name') say('renamed', `was ${quote(a[k])}`);
     else if (k === 'type') say('retyped', `${a[k]} → ${b[k]}`);
     else if (k === 'crossedOut') say(b[k] ? 'crossed out' : 'removed the X');
+    else if (k === 'showDescription') say(b[k] ? 'description shown on the box' : 'description hidden from the box');
     else if (k === 'opensDiagramId') {
       if (b[k]) say('set a door', `opens ${quote(diagramNameOf(files, b[k]))}`);
       else say('removed the door', `opened ${quote(diagramNameOf(files, a[k]))}`);

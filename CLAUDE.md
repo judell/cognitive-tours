@@ -270,6 +270,7 @@ The viewer's features, one line each. The detail is in `declare/README.md` (what
 - **Select several waypoints** (Dec 18, `editing-batch`): Shift-click and Shift-drag, a ring and a small bar; move them or delete them as one write (`move-many`, `delete-waypoints`), one Undo
 - **Messages have a line of their own at the foot** (Dec 19, `message-line-at-the-bottom`): `app.foot`, for failures in red, what just happened (`app.notice`) and hints; the top bar is one line high
 - **Boxes packed together stay packed** (Dec 19, `tight-groups-stay-tight`): under 18 apart is a group, one piece to `arrange()` in any window (`groupsOf()`); a drop saves the places drawn (`placesAfter()`); `tests/groups.mjs`
+- **A description on its box** (Dec 24, `description-on-the-box`): the card's **Show on box** / **Hide from box**, per waypoint, kept in the map (`showDescription`, `set-show-description`); neighbours make room on screen only; `tests/show-description.mjs`
 - **Not ported from the React app** (bring back on demand): Reverse and Unpin on a link, setting "Opens" on an existing waypoint from elsewhere, make-room, Arrange around frame
 
 ---
