@@ -17,7 +17,7 @@ export default async ({ drive, expect, page }) => {
   const nameOf = (id) => page.evaluate((id) => window.__declare.find("app").files.find((f) => f.diagram.id == id).diagram.name, id);
   const field = async () => `app.top.crumbs.${(await drive.read("app.trail.value.rows")).length - 1}.name`;
   const go = async (id) => {
-    await page.evaluate((id) => { window.__declare.find("app").location = id; }, id);
+    await page.evaluate((id) => { window.__declare.find("app").location.address = id; }, id);
     await drive.settleData();
     await drive.settleMotion();
     expect(await drive.read("app.diagramId")).toBe(id);

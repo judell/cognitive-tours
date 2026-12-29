@@ -209,7 +209,7 @@
     }
     let state;
     function update() {
-      const next = [app.ready, app.editable, app.location, app.loader.failed].join("|");
+      const next = [app.ready, app.editable, app.location.address, app.loader.failed].join("|");
       if (state !== next) refresh();
       const status = app.save.busy ? "Saving…" : app.save.loaded && !app.save.failed ? "Saved" : "";
       const failure = app.undoNote || (app.save.busy ? "" : app.save.message);
@@ -240,7 +240,7 @@
       const first = !content.childElementCount;
       drafts.clear();
       app.textEditing = false;
-      state = [app.ready, app.editable, app.location, app.loader.failed].join("|");
+      state = [app.ready, app.editable, app.location.address, app.loader.failed].join("|");
       update();
       const title = el("h1", app.diagramName(app.diagramId));
       content.replaceChildren(title);
@@ -259,7 +259,7 @@
           app.touring = false;
           app.cardId = "";
           app.selected = null;
-          app.location = id;
+          app.location.address = id;
         });
       }
       const choose = id => act(() => app.openCard(id));
@@ -270,7 +270,7 @@
           const id = t.stops[i].waypointId;
           const diagram = waypoints.some(w => w.id === id) ? here :
             app.files.find(f => f.waypoints.some(w => w.id === id))?.diagram.id;
-          if (diagram) app.location = diagram + "/" + t.id + "/" + (i + 1);
+          if (diagram) app.location.address = diagram + "/" + t.id + "/" + (i + 1);
         });
       }
 

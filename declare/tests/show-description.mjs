@@ -25,7 +25,7 @@ export default async ({ drive, expect, page }) => {
         about: b.about ? { y: b.about.y, h: b.about.height } : null,
         l: c.x + c.panX + b.x * z, t: c.y + c.panY + b.y * z }]));
   });
-  const go = async (id) => { await page.evaluate((id) => { window.__declare.find("app").location = id; }, id); await settle(); };
+  const go = async (id) => { await page.evaluate((id) => { window.__declare.find("app").location.address = id; }, id); await settle(); };
   const open = async (id) => { await page.evaluate((id) => window.__declare.find("app").openCard(id), id); await settle(); };
   const press = async (id, on) => {
     await open(id);

@@ -41,7 +41,7 @@ export default async ({ drive, expect, page }) => {
   }, id);
   const onScreen = (id) => page.evaluate((id) => window.__declare.find("app").canvas.surface.childViews.some((v) => v.nodeId == id && v.visible), id);
   const open = async (id) => { await drive.click(await onCanvas(id)); await drive.settleMotion(); expect(await drive.read("app.cardShown.id")).toBe(id); };
-  const go = async (d) => { await page.evaluate((d) => { window.__declare.find("app").location = d; }, d); await drive.settleData(); await drive.settleMotion(); };
+  const go = async (d) => { await page.evaluate((d) => { window.__declare.find("app").location.address = d; }, d); await drive.settleData(); await drive.settleMotion(); };
   expect(await drive.read("app.editable")).toBe(true);
   const tree = (await drive.read("app.tree")).map((r) => r.id);
 

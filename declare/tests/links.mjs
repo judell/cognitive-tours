@@ -436,7 +436,7 @@ export default async ({ drive, expect, page }) => {
   expect(hosted.length > 0).toBe(true);
   let refused = null;
   for (const d of hosted) {
-    await page.evaluate((id) => { window.__declare.find("app").location = id; }, d.id);
+    await page.evaluate((id) => { window.__declare.find("app").location.address = id; }, d.id);
     await drive.settleData();
     await drive.settleMotion();
     refused = await page.evaluate(() => {
@@ -463,7 +463,7 @@ export default async ({ drive, expect, page }) => {
   // ── 11. Near is enough, on any box (Jon's three drops, 3 to 9 px above a box, went nowhere). Two boxes
   // packed side by side, clear of the rest, the link's end on the left one. What is marked while the
   // ring is held is where it goes; on a tour it is the same.
-  await page.evaluate(() => { const a = window.__declare.find("app"); a.selected = null; a.location = "d-map"; });
+  await page.evaluate(() => { const a = window.__declare.find("app"); a.selected = null; a.location.address = "d-map"; });
   await drive.settleData();
   await drive.settleMotion();
   const pack = await page.evaluate((id) => {

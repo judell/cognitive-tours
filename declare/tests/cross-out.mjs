@@ -114,7 +114,7 @@ export default async ({ drive, expect, page }) => {
     return null;
   });
   expect(guest == null).toBe(false);
-  await page.evaluate((id) => { window.__declare.find("app").location = id; }, guest.on);
+  await page.evaluate((id) => { window.__declare.find("app").location.address = id; }, guest.on);
   await settle();
   await open(guest.id);
   expect(await drive.read(`${replace}.visible`)).toBe(false);
@@ -124,7 +124,7 @@ export default async ({ drive, expect, page }) => {
   await settle();
   expect((await writes()).at(-1)).toEqual(["set-crossed-out", { waypointId: guest.id, crossedOut: true }]);
   expect((await box(guest.id)).crossed).toBe(true);
-  await page.evaluate((id) => { window.__declare.find("app").location = id; }, guest.home);
+  await page.evaluate((id) => { window.__declare.find("app").location.address = id; }, guest.home);
   await settle();
   expect((await box(guest.id)).crossed).toBe(true);
 

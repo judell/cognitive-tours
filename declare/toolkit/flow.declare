@@ -46,7 +46,7 @@ class FlowCanvas [ clip = true,
     minZoom: number = 0.2,
     maxZoom: number = 4,
     grid: number = 24,                  // canvas units between grid lines; 0 for none
-    gridInk: Color = { provided("theme").line },
+    gridInk: Color = @theme.colorLine,
     defaultPlacement = surface,
 
     // The screen point (x, y) keeps the canvas point under it while the zoom
@@ -158,8 +158,8 @@ class FlowNode [ width = 240, cornerRadius = 12, padding = 16,
     chrome: boolean = true,
     snap: number = 8,                   // the grid a drop rounds to; 0 for none
     magnetAt: number = 0.5,             // where along a side the `-magnet` port sits, 0–1
-    fill = { chrome ? provided("theme").surface : null },
-    stroke = { chrome ? Stroke(1, provided("theme").line) : null },
+    fill = { chrome ? @theme.colorSurface : null },
+    stroke = { chrome ? Stroke(1, @theme.colorLine) : null },
     layout: SimpleLayout [ axis = y, spacing = 6 ],
 
     // A point on the border, in canvas coordinates. See the header for names.
@@ -224,8 +224,8 @@ class FlowEdge [
     noArrow: boolean = false,
     pulse: number = -1,                 // 0–1 draws a dot that far along; anything else, none
     thickness: number = 1.5,
-    tint: Color = { provided("theme").textMuted },
-    pulseTint: Color = { provided("theme").accent },
+    tint: Color = @theme.colorTextMuted,
+    pulseTint: Color = @theme.colorAccent,
     margin: number = 14,                // room past the hull for the stroke, arrowhead and dot
 
     pressLabel() { },
@@ -336,11 +336,11 @@ class FlowEdge [
         pt: Pt = { classroot.at(classroot.labelAt / 100) },
         x = { pt.x - width / 2 },
         y = { pt.y - height / 2 },
-        fill = { hovered || pressed ? provided("theme").controlHovered : provided("theme").surface },
-        stroke = { Stroke(1, provided("theme").line) },
+        fill = { hovered || pressed ? @theme.colorControlHovered : @theme.colorSurface },
+        stroke = { Stroke(1, @theme.colorLine) },
         accessibilityLabel = { classroot.label },
         press() { classroot.pressLabel() },
         TextLabel [ x = center, y = center, fontSize = 14, wrap = false,
-            textColor = { provided("theme").textMuted }, text = { classroot.label } ]
+            textColor = @theme.colorTextMuted, text = { classroot.label } ]
         ]
     ]

@@ -35,7 +35,7 @@ export default async ({ drive, expect, page }) => {
   const openReview = async () => {
     await drive.click("app.tools.commit");
     await settle();
-    expect(await drive.read("app.review.shown")).toBe(true);
+    expect(await drive.read("app.review.visible")).toBe(true);
   };
   const choose = async (name) => {
     await page.getByRole("button", { name, exact: true }).click();
@@ -50,7 +50,7 @@ export default async ({ drive, expect, page }) => {
   await expect(page.getByText("moved: Make a podcast")).toBeVisible();
   await expect(page.getByText("Commits to work in some-repo. Nothing is pushed.")).toBeVisible();
   await choose("Keep editing");
-  expect(await drive.read("app.review.shown")).toBe(false);
+  expect(await drive.read("app.review.visible")).toBe(false);
   expect(commits).toEqual([]);
 
   // ── 2. No digest (no git, or no branch): the warning and the list, and nothing to press.
@@ -80,7 +80,7 @@ export default async ({ drive, expect, page }) => {
   let read = reviews;
   await choose("Commit");
   expect(commits).toEqual([["POST", { digest: "d1" }]]);
-  expect(await drive.read("app.review.shown")).toBe(true);
+  expect(await drive.read("app.review.visible")).toBe(true);
   expect(reviews).toBe(read + 1);
   await expect(page.getByText("Nothing was committed. pre-commit: no tabs allowed")).toBeVisible();
   expect(await refusedLines()).toEqual([{ why: "pre-commit: no tabs allowed" }]);
@@ -89,7 +89,7 @@ export default async ({ drive, expect, page }) => {
   answer = [409, { ok: false, error: "The map changed after the review.", stale: true }];
   report = { ...report, summary: "Overview\nmoved: Make a screencast", digest: "d2" };
   await choose("Commit");
-  expect(await drive.read("app.review.shown")).toBe(true);
+  expect(await drive.read("app.review.visible")).toBe(true);
   await expect(page.getByText("The map changed after this list was made")).toBeVisible();
   await expect(page.getByText("moved: Make a screencast")).toBeVisible();
 
@@ -98,7 +98,7 @@ export default async ({ drive, expect, page }) => {
   await choose("Commit");
   expect(commits.at(-1)).toEqual(["POST", { digest: "d2" }]);
   expect(commits.length).toBe(3);
-  expect(await drive.read("app.review.shown")).toBe(false);
+  expect(await drive.read("app.review.visible")).toBe(false);
   await expect(page.getByText("Committed abc1234")).toBeVisible();
   expect(await drive.read("app.mapDirty")).toBe(false);
   expect(await drive.read("app.tools.commit.disabled")).toBe(true);

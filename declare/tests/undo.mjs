@@ -64,7 +64,7 @@ export default async ({ drive, expect, page }) => {
     return w ? JSON.parse(JSON.stringify(w)) : null;
   }, id);
   const onCanvas = (id) => page.evaluate((id) => "app.canvas.surface." + window.__declare.find("app").canvas.surface.childViews.findIndex((v) => v.nodeId == id), id);
-  const go = async (id) => { await page.evaluate((id) => { window.__declare.find("app").location = id; }, id); await settle(); };
+  const go = async (id) => { await page.evaluate((id) => { window.__declare.find("app").location.address = id; }, id); await settle(); };
   const labels = async () => (await drive.read("app.edits")).map((e) => [e.label, e.undone]);
   const was = await record(PODCAST);
 

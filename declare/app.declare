@@ -1,3 +1,5 @@
+declareVersion [ "0.9.0" ]
+
 // ---- Toolkit ---------------------------------------------------------------
 // toolkit/flow.declare and toolkit/steps.declare are unedited copies of
 // apps/explainers/toolkit/ in judell/declarelang (the commit is in README.md).
@@ -31,7 +33,7 @@ schema DiagramRow [ id: string, name: string, depth: number ]
 // first, what it was in words, where, when and how much it touched; the undone ones are marked.
 schema EditStep [ id: number, at?: string, label: string, place?: string, touched?: string, undone?: boolean,
     pick?: number ]    // a change of selection, by its Pick's key: this tab's, not the server's
-schema History [ ok: boolean, available?: boolean, why?: string, steps[]?: EditStep ]
+schema EditHistory [ ok: boolean, available?: boolean, why?: string, steps[]?: EditStep ]
 // A change of which boxes are selected, to be undone in its place among the edits: `after` is the
 // edit it came after (-1 until that edit has its id), `sent` the writes sent by then.
 schema Area [ x: number, y: number, width: number, height: number ]
@@ -480,7 +482,7 @@ class Crumb [ layout: SimpleLayout [ axis = x, spacing = 6, align = center ],
     here: boolean = { classroot.diagram == app.diagramId },
     renamable: boolean = { classroot.here && app.editable },
     Text [ visible = { classroot.rowIndex > 0 }, text = "›" ],
-    Text [ visible = { !classroot.renamable }, text = :name, fontWeight = { classroot.here ? "bold" : "normal" },
+    Text [ visible = { !classroot.renamable }, text = :name, fontWeight = { classroot.here ? "bold" : "regular" },
         link = { classroot.here ? "" : "#" + :id } ],
     name: MapField [ visible = { classroot.renamable }, fontSize = 16, fontWeight = bold, padding = [2, 6, 2, 6],
         width = { Math.min(360, Math.max(60, Math.ceil(measureText(this.shown, providedTextStyle({ fontWeight: "bold" })).width) + 16)) },
@@ -616,38 +618,38 @@ class Quiet extends Control [ height = 28, cornerRadius = 6, padding = [0, 8, 0,
     label: string = "",
     icon: string = "",           // a TypeIcon's path, drawn before the label
     labelSize: number = 13,
-    weight: string = "medium",   // "normal" in the cards (Jon, Dec 14: "the default font weight is too strong")
+    weight: FontWeight = medium,   // regular in the cards (Jon, Dec 14: "the default font weight is too strong")
     primary: boolean = false,
     iconSize = 12,
     accessibilityLabel = { label },
     onClick() { if (command != "") Commands.run(command) },
     press() { flashPress(); if (this.menu != null) this.openMenu(); onClick() },
-    ink: Color = { primary ? provided("theme").accentTextColor : provided("theme").text },
-    fill = { primary ? provided("theme").accent : null },
-    State [ applied = { parent.hovered }, fill = { primary ? provided("theme").accentHovered : provided("theme").controlHovered } ],
-    State [ applied = { parent.pressed || parent.menuOpen }, fill = { primary ? provided("theme").accentPressed : provided("theme").controlPressed } ],
-    opacity = { disabled ? provided("theme").disabledOpacity : 1 },
+    ink: Color = { primary ? @theme.colorAccentText : @theme.colorText },
+    fill = { primary ? @theme.colorAccent : null },
+    State [ applied = { parent.hovered }, fill = { primary ? @theme.colorAccentHovered : @theme.colorControlHovered } ],
+    State [ applied = { parent.pressed || parent.menuOpen }, fill = { primary ? @theme.colorAccentPressed : @theme.colorControlPressed } ],
+    opacity = { disabled ? @theme.opacityDisabled : 1 },
     stroke = { focusVisible ? Stroke(3, ink) : app.accessibilitySettings.increaseContrast ? Stroke(1, ink) : null },
     layout: SimpleLayout [ axis = x, spacing = 4, align = center ],
     lead: TypeIcon [ path = { classroot.icon }, ink = { classroot.ink } ],
-    cap: TextLabel [ maxLines = 1, fontSize = { classroot.labelSize }, fontWeight = { classroot.weight as FontWeight }, shrinks = true, textColor = { classroot.ink },
+    cap: TextLabel [ maxLines = 1, fontSize = { classroot.labelSize }, fontWeight = { classroot.weight }, shrinks = true, textColor = { classroot.ink },
         visible = { classroot.label != "" }, text = { classroot.label } ],
     trail: IconHost [ kind = { classroot._rightIcon }, ink = { classroot.ink } ]
     ]
 
 // The − and + on a card's header: a Quiet made small and subtle, 12 px in muted ink.
-class TextStep extends Quiet [ height = 22, padding = [0, 5, 0, 5], labelSize = 12, weight = "normal", ink = { provided("theme").textMuted } ]
+class TextStep extends Quiet [ height = 22, padding = [0, 5, 0, 5], labelSize = 12, weight = regular, ink = @theme.colorTextMuted ]
 
 // An edit in the history's list (app.undoMenu), newest first: what it was, then where and when. An
 // undone one is dimmed. A pick goes to that point: it undoes the edit and every newer one, or
 // redoes it and every older undone one, which are marked as the pointer comes down the list.
-class UndoRow extends Quiet [ weight = "normal", width = 100%,
+class UndoRow extends Quiet [ weight = regular, width = 100%,
     label = { :label ?? "" },
     gone: boolean = { :undone == true },
     opacity = { gone ? 0.55 : 1 },
     accessibilityLabel = { (gone ? "Redo: " : "Undo: ") + label + (when.text == "" ? "" : ", " + when.text) },
     marked: boolean = { app.inPick(classroot.rowIndex) },
-    fill = { classroot.marked ? provided("theme").controlHovered : null },
+    fill = { classroot.marked ? @theme.colorControlHovered : null },
     tooltipLabel = { app.tourTip(label + (:touched ? ". It touched " + :touched + "." : "")) },
     trackChanges = ["hovered"],
     onChange() {
@@ -656,7 +658,7 @@ class UndoRow extends Quiet [ weight = "normal", width = 100%,
         },
     onClick() { app.pickStep(classroot.rowIndex) },
     Spacer [ ],
-    when: Text [ fontSize = 11, wrap = false, textColor = { provided("theme").textMuted },
+    when: Text [ fontSize = 11, wrap = false, textColor = @theme.colorTextMuted,
         text = { [:place ?? "", app.whenOf(:at ?? "")].filter((x) => x != "").join(", ") } ]
     ]
 
@@ -698,7 +700,7 @@ class WaypointBox extends FlowNode [ width = { words != "" ? 280 : app.waypointW
     current: boolean = { app.touring && app.tour.stepId == :id },
     // Numbered while a tour is read, and while one is picked to be edited.
     stopNumber: number = { app.touring || app.tourEditable ? app.tour.steps.findIndex((s) => s.id == :id) + 1 : 0 },
-    stroke = { current ? Stroke(4, "#3156aa") : stopNumber > 0 ? Stroke(2, "#944000") : Stroke(1, provided("theme").line) },
+    stroke = { current ? Stroke(4, "#3156aa") : stopNumber > 0 ? Stroke(2, "#944000") : Stroke(1, @theme.colorLine) },
     State [ applied = { app.accessibilitySettings.increaseContrast && classroot.stopNumber == 0 }, stroke = { Stroke(2, classroot.ink) } ],
     // One of several selected: a blue ring.
     chosen: boolean = { app.chosen.includes(:id) },
@@ -756,7 +758,7 @@ class WaypointBox extends FlowNode [ width = { words != "" ? 280 : app.waypointW
         ],
     Text [ width = 100%, fontSize = 15, text = :label ],
     // Presses go through it, links included, so the whole box drags and opens its card.
-    about: Markdown [ exists = { classroot.words != "" }, width = 100%, fontSize = 13, codeSize = 12, lineHeight = 1.35, pointerEvents = "none", selectable = false,
+    about: Markdown [ exists = { classroot.words != "" }, width = 100%, fontSize = 13, codeSize = 12, lineHeight = 1.35, pointerEvents = none, selectable = false,
         textColor = { classroot.ink }, linkColor = { classroot.ink }, codeColor = { classroot.ink }, text = { classroot.words } ],
     // A door: its arrow, in the bottom-right corner, goes through it (Jon, Dec 13: not a
     // double-click). The rest of the box opens its card as any box's does.
@@ -766,7 +768,7 @@ class WaypointBox extends FlowNode [ width = { words != "" ? 280 : app.waypointW
         accessibilityLabel = { app.doorSays(:type, :opensDiagramId ?? "") },
         press() { app.goThrough(classroot.nodeId) } ],
     // The X in words, for a screen reader; the X itself is drawn (draw, above).
-    crossMark: View [ ignoreLayout = true, visible = { classroot.crossed }, width = 100%, height = 100%, pointerEvents = "none",
+    crossMark: View [ ignoreLayout = true, visible = { classroot.crossed }, width = 100%, height = 100%, pointerEvents = none,
         accessibilityRole = image, accessibilityLabel = "Crossed out" ],
 
     // A link starts here: with its card open, a waypoint whose home is this diagram shows a
@@ -782,7 +784,7 @@ class WaypointBox extends FlowNode [ width = { words != "" ? 280 : app.waypointW
         accessibilityRole = image, accessibilityLabel = "Drag to another waypoint to link them",
         // Hovering it says what it is for (Jon, Dec 18, after not finding how to link: "we need
         // to hover the grip and explain it").
-        tooltipLabel = "Drag to another waypoint to link them", cursor = "grab",
+        tooltipLabel = "Drag to another waypoint to link them", cursor = grab,
         onDrag(e: PointerEvent) { dx = e.deltaX; dy = e.deltaY },
         onDragEnd(e: DragEndEvent) {
             if (!e.canceled) {
@@ -800,13 +802,13 @@ class WaypointBox extends FlowNode [ width = { words != "" ? 280 : app.waypointW
 // outside the box. The numbers are drawn after every box and link, so a box packed against another
 // doesn't cover its number (Jon, Dec 19: "numbers obscured here"). This stands exactly over its
 // box, so the fit, the panning and the reading order take it for the box; presses go through it.
-class StopNumber [ pointerEvents = "none",
+class StopNumber [ pointerEvents = none,
     box: WaypointBox? = null,
     stop: number = { box?.stopNumber ?? 0 },
     current: boolean = { box?.current ?? false },
     visible = { stop > 0 && (box?.visible ?? false) },
     x = { box?.x ?? 0 }, y = { box?.y ?? 0 }, width = { box?.width ?? 0 }, height = { box?.height ?? 0 },
-    badge: View [ x = { classroot.width - 14 }, y = -10, pointerEvents = "none",
+    badge: View [ x = { classroot.width - 14 }, y = -10, pointerEvents = none,
         width = 24, height = 24, cornerRadius = 12, fill = { classroot.current ? 0x3156aa : 0x944000 },
         accessibilityRole = image, accessibilityLabel = { (classroot.current ? "Current stop " : "Stop ") + classroot.stop },
         TextLabel [ x = center, y = center, fontSize = 12, fontWeight = bold, textColor = white, text = { "" + classroot.stop } ]
@@ -922,19 +924,23 @@ class MapLink extends FlowEdge [
         }
     ]
 
-App [ appName = "Cognitive Tours · Overview", theme = SanFrancisco,
+App [ appName = "Cognitive Tours · Overview", theme: SanFrancisco [ ],
+    // The type as it was before Declare 0.9.0 gave the theme a face and a size (the system's, 13).
+    // A box is as big as its words, so another face would change every box, and with them the
+    // groups packed by hand in the maps saved so far.
+    fontFamily = "sans-serif", fontSize = 16,
     textOpen: boolean = false,
     textEditing: boolean = false,
     textButton: Quiet [ x = 8, y = 6, height = 44, labelSize = 16, label = "Text view",
         accessibilityHint = "Explore the map and tours as a list with larger text and keyboard controls",
-        fill = { provided("theme").surface },
-        stroke = { Stroke(focusVisible ? 3 : 1, provided("theme").text) },
+        fill = @theme.colorSurface,
+        stroke = { Stroke(focusVisible ? 3 : 1, @theme.colorText) },
         onClick() {
             if (!textViewEvent("text-open", app)) app.notice.say("Text view could not load. Reload the page to try again.")
             }
         ],
     textWatch: Node [
-        route: string = { app.location }, ready: boolean = { app.ready }, edit: boolean = { app.editable },
+        route: string = { app.location.address }, ready: boolean = { app.ready }, edit: boolean = { app.editable },
         saving: boolean = { app.save.busy }, failed: boolean = { app.save.failed || app.loader.failed },
         history: EditStep[] = { app.edits }, note: string = { app.undoNote },
         trackChanges = ["route", "ready", "edit", "saving", "failed", "history", "note"],
@@ -1085,31 +1091,31 @@ App [ appName = "Cognitive Tours · Overview", theme = SanFrancisco,
         header: View [ width = 100%,
             layout: WrappingLayout [ spacing = 8, rowSpacing = 4, align = center, justify = end ],
             // The type: a pop-up of every type where it can be changed, plain words elsewhere.
-            TypeIcon [ visible = { !app.retypable && path != "" }, path = { app.iconOf(app.cardShown?.type ?? "") }, ink = { provided("theme").textMuted } ],
-            Text [ visible = { !app.retypable }, fontSize = { app.ts(12) }, textColor = { provided("theme").textMuted }, text = { app.cardShown?.type ?? "" } ],
-            typePick: Quiet [ weight = "normal", visible = { app.retypable }, label = { app.cardShown?.type ?? "" }, icon = { app.iconOf(app.cardShown?.type ?? "") }, menu = { app.typeMenu },
+            TypeIcon [ visible = { !app.retypable && path != "" }, path = { app.iconOf(app.cardShown?.type ?? "") }, ink = @theme.colorTextMuted ],
+            Text [ visible = { !app.retypable }, fontSize = { app.ts(12) }, textColor = @theme.colorTextMuted, text = { app.cardShown?.type ?? "" } ],
+            typePick: Quiet [ weight = regular, visible = { app.retypable }, label = { app.cardShown?.type ?? "" }, icon = { app.iconOf(app.cardShown?.type ?? "") }, menu = { app.typeMenu },
                 accessibilityLabel = { "Type: " + (app.cardShown?.type ?? "") } ],
             Spacer [ ],
             // Where the tour is: "2 of 16", said "Stop 2 of 16", in the header's line between the
             // type and the buttons (Jon, Dec 14: "those counters should top align"). Prev and
             // Next are in the toolbar.
             stepper: View [ visible = { app.touring && !app.previewing }, layout: SimpleLayout [ axis = x, align = center ],
-                count: Text [ fontSize = { app.ts(12) }, textColor = { provided("theme").textMuted }, text = { app.tour.title },
+                count: Text [ fontSize = { app.ts(12) }, textColor = @theme.colorTextMuted, text = { app.tour.title },
                     accessibilityLabel = { "Stop " + app.tour.title } ]
                 ],
             Spacer [ visible = { app.touring && !app.previewing } ],
             smaller: TextStep [ label = "−", accessibilityLabel = "Smaller text", disabled = { app.textStep <= 0 }, onClick() { app.stepText(-1) } ],
             larger: TextStep [ label = "+", accessibilityLabel = "Larger text", disabled = { app.textStep >= app.textSizes.length - 1 }, onClick() { app.stepText(1) } ],
-            del: Quiet [ weight = "normal", label = "Delete", visible = { app.editable && !app.touring },
+            del: Quiet [ weight = regular, label = "Delete", visible = { app.editable && !app.touring },
                 onClick() { const c = app.cardShown; if (c) app.deleteWaypoint(c.id) } ],
             // No End tour on a stop's card (Jon, Dec 14: "unnecessary; clicking outside the box
             // does the same thing"): a press on the diagram, or Escape, ends the tour.
-            close: Quiet [ weight = "normal", ink = { provided("theme").textMuted }, visible = { !app.touring || app.previewing },
+            close: Quiet [ weight = regular, ink = @theme.colorTextMuted, visible = { !app.touring || app.previewing },
                 label = { app.previewing ? "Back to tour" : "Close" },
                 onClick() { app.closeCard() } ]
             ],
         tourTitle: Text [ visible = { app.touring }, width = 100%, fontSize = { app.ts(12) },
-            textColor = { provided("theme").textMuted }, text = { (app.pickedTour?.name ?? "") + (app.previewing ? " · Paused at " + app.tour.title : "") },
+            textColor = @theme.colorTextMuted, text = { (app.pickedTour?.name ?? "") + (app.previewing ? " · Paused at " + app.tour.title : "") },
             tooltipLabel = { app.tourTip(app.readable(app.pickedTour?.description ?? "")) } ],
         body: View [ width = 100%, scrolls = y,
             height = { Math.min(content.height, app.height * (app.sideDock ? 0.65 : 0.33)) },
@@ -1133,7 +1139,7 @@ App [ appName = "Cognitive Tours · Overview", theme = SanFrancisco,
                     onEnter() { }
                     ],
                 Markdown [ visible = { !app.editingText }, width = 100%, fontSize = { app.ts(14) }, codeSize = { app.ts(13) }, lineHeight = 1.35,
-                    textColor = { provided("theme").text },
+                    textColor = @theme.colorText,
                     onLink(href: string) { app.followCardLink(href, "") },
                     text = { app.readable(app.cardShown?.description ?? "") || "No description yet." } ],
                 words: MapField [ exists = { app.editingText }, width = 100%, multiline = true, wrap = true, fontSize = { app.ts(14) },
@@ -1144,43 +1150,43 @@ App [ appName = "Cognitive Tours · Overview", theme = SanFrancisco,
                     commit(v: string) { const c = app.cardShown; if (c) app.describe(c.id, v) },
                     onInit() { afterSettle(() => Focus.focus(this)) }
                     ],
-                Quiet [ weight = "normal", visible = { app.editable && !app.touring }, label = { app.editingText ? "Done" : "Edit description" },
+                Quiet [ weight = regular, visible = { app.editable && !app.touring }, label = { app.editingText ? "Done" : "Edit description" },
                     onClick() { app.editingText = !app.editingText } ],
                 // The other diagrams it is on, and, where the map can be saved: on its home
                 // diagram, Show on… (the diagrams it isn't on yet); shown here from elsewhere,
                 // Remove from this diagram (the appearance, not the waypoint).
                 // The diagram it opens (a door): on its home diagram, where the map can be saved,
                 // a pop-up of the diagrams it could open, and Nothing; elsewhere plain words.
-                opens: Quiet [ weight = "normal", visible = { app.doorPickable }, menu = { app.doorMenu },
+                opens: Quiet [ weight = regular, visible = { app.doorPickable }, menu = { app.doorMenu },
                     label = { app.opensName == "" ? "Opens…" : "Opens: " + app.opensName },
                     accessibilityLabel = { app.opensName == "" ? "Opens a diagram" : "Opens: " + app.opensName } ],
                 opensText: Text [ visible = { !app.doorPickable && app.opensName != "" }, width = 100%, fontSize = { app.ts(12) },
-                    textColor = { provided("theme").textMuted }, text = { "Opens " + app.opensName } ],
+                    textColor = @theme.colorTextMuted, text = { "Opens " + app.opensName } ],
                 alsoOn: Text [ visible = { app.alsoOn != "" }, width = 100%, fontSize = { app.ts(12) },
-                    textColor = { provided("theme").textMuted }, text = { "Also on: " + app.alsoOn } ],
+                    textColor = @theme.colorTextMuted, text = { "Also on: " + app.alsoOn } ],
                 places: View [ visible = { app.editable && !app.touring && (app.showOnRows.length > 0 || app.appearsHere) },
                     layout: SimpleLayout [ axis = x, spacing = 8, align = center ],
-                    showOn: Quiet [ weight = "normal", visible = { app.showOnRows.length > 0 }, label = "Show on…", menu = { app.showOnMenu } ],
-                    removeHere: Quiet [ weight = "normal", visible = { app.appearsHere }, label = "Remove from this diagram",
+                    showOn: Quiet [ weight = regular, visible = { app.showOnRows.length > 0 }, label = "Show on…", menu = { app.showOnMenu } ],
+                    removeHere: Quiet [ weight = regular, visible = { app.appearsHere }, label = "Remove from this diagram",
                         onClick() { app.removeAppearance() } ]
                     ],
                 // What was true and has changed: an X on it, with or without what took its place.
                 marks: View [ visible = { app.editable && !app.touring },
                     layout: SimpleLayout [ axis = x, spacing = 8, align = center ],
-                    cross: Quiet [ weight = "normal", label = { app.cardShown?.crossedOut == true ? "Remove the X" : "Cross out" },
+                    cross: Quiet [ weight = regular, label = { app.cardShown?.crossedOut == true ? "Remove the X" : "Cross out" },
                         onClick() { const c = app.cardShown; if (c) app.setCrossedOut(c.id, c.crossedOut != true) } ],
-                    swap: Quiet [ weight = "normal", visible = { app.replaceable }, label = "Replace",
+                    swap: Quiet [ weight = regular, visible = { app.replaceable }, label = "Replace",
                         tooltipLabel = "Cross it out and add what replaced it",
                         onClick() { app.replaceWaypoint(app.cardId) } ],
                     // On this line, so that the card is no taller for it and covers no more of the diagram.
-                    onBox: Quiet [ weight = "normal", label = { app.cardShown?.showDescription == true ? "Hide from box" : "Show on box" },
+                    onBox: Quiet [ weight = regular, label = { app.cardShown?.showDescription == true ? "Hide from box" : "Show on box" },
                         tooltipLabel = { app.cardShown?.showDescription == true ? "Take the description off the box" : "Put the description on the box, under its title" },
                         onClick() { const c = app.cardShown; if (c) app.setShowDescription(c.id, c.showDescription != true) } ]
                     ]
                 ]
             ],
         tourPart: View [ exists = { app.tourEditable }, width = 100%, padding = [6, 0, 0, 0],
-            stroke = { [Stroke(1, provided("theme").line), null, null, null] },
+            stroke = { [Stroke(1, @theme.colorLine), null, null, null] },
             layout: SimpleLayout [ axis = y, spacing = 4 ],
             tourName: MapField [ visible = { !app.touring || app.editingTour }, width = 100%, fontSize = { app.ts(14) }, fill = null, stroke = null,
                 accessibilityLabel = "Tour name", commitOn = "end",
@@ -1195,10 +1201,10 @@ App [ appName = "Cognitive Tours · Overview", theme = SanFrancisco,
                 commit(v: string) { app.describeTour(v) }
                 ],
             stops: View [ layout: SimpleLayout [ axis = x, spacing = 8, align = center ],
-                Quiet [ weight = "normal", visible = { app.touring }, label = { app.editingTour ? "Done" : "Edit tour" },
-                    ink = { provided("theme").textMuted }, onClick() { app.editingTour = !app.editingTour } ],
-                addStop: Quiet [ weight = "normal", visible = { app.canAddStop }, label = "Add to tour", onClick() { app.addStop() } ],
-                removeStop: Quiet [ weight = "normal", ink = { provided("theme").textMuted }, visible = { app.isStop }, label = "Remove from tour", onClick() { app.removeStop() } ]
+                Quiet [ weight = regular, visible = { app.touring }, label = { app.editingTour ? "Done" : "Edit tour" },
+                    ink = @theme.colorTextMuted, onClick() { app.editingTour = !app.editingTour } ],
+                addStop: Quiet [ weight = regular, visible = { app.canAddStop }, label = "Add to tour", onClick() { app.addStop() } ],
+                removeStop: Quiet [ weight = regular, ink = @theme.colorTextMuted, visible = { app.isStop }, label = "Remove from tour", onClick() { app.removeStop() } ]
                 ]
             ]
         ],
@@ -1228,10 +1234,10 @@ App [ appName = "Cognitive Tours · Overview", theme = SanFrancisco,
             Text [ flexes = true, fontWeight = semibold, fontSize = { app.ts(14) }, text = "Link" ],
             smaller: TextStep [ label = "−", accessibilityLabel = "Smaller text", disabled = { app.textStep <= 0 }, onClick() { app.stepText(-1) } ],
             larger: TextStep [ label = "+", accessibilityLabel = "Larger text", disabled = { app.textStep >= app.textSizes.length - 1 }, onClick() { app.stepText(1) } ],
-            Quiet [ weight = "normal", label = "Delete", visible = { app.editable }, onClick() { app.deleteSelected() } ],
-            Quiet [ weight = "normal", label = "Close", onClick() { app.selected = null } ]
+            Quiet [ weight = regular, label = "Delete", visible = { app.editable }, onClick() { app.deleteSelected() } ],
+            Quiet [ weight = regular, label = "Close", onClick() { app.selected = null } ]
             ],
-        between: Text [ width = 100%, fontSize = { app.ts(12) }, textColor = { provided("theme").textMuted },
+        between: Text [ width = 100%, fontSize = { app.ts(12) }, textColor = @theme.colorTextMuted,
             text = { app.selectedLink == null ? "" : app.titleOfId(app.selectedLink.source) + " → " + app.titleOfId(app.selectedLink.target) } ],
         said: Text [ visible = { !app.editable }, width = 100%, fontWeight = semibold, fontSize = { app.ts(14) },
             text = { app.selectedLink?.label || "No label" } ],
@@ -1244,12 +1250,12 @@ App [ appName = "Cognitive Tours · Overview", theme = SanFrancisco,
         ends: View [ visible = { app.editable }, width = 100%, layout: WrappingLayout [ spacing = 12, rowSpacing = 6, align = center ],
             start: View [ layout: SimpleLayout [ axis = x, align = center, spacing = 8 ],
                 Text [ fontSize = { app.ts(13) }, text = "Start" ],
-                startPick: Quiet [ weight = "normal", label = { app.markerName(app.selectedLink?.startMarker ?? "none") }, menu = { app.markerMenu },
+                startPick: Quiet [ weight = regular, label = { app.markerName(app.selectedLink?.startMarker ?? "none") }, menu = { app.markerMenu },
                     accessibilityLabel = { "Start symbol: " + app.markerName(app.selectedLink?.startMarker ?? "none") } ]
                 ],
             end: View [ layout: SimpleLayout [ axis = x, align = center, spacing = 8 ],
                 Text [ fontSize = { app.ts(13) }, text = "End" ],
-                endPick: Quiet [ weight = "normal", label = { app.markerName(app.selectedLink?.endMarker ?? "none") }, menu = { app.markerMenu },
+                endPick: Quiet [ weight = regular, label = { app.markerName(app.selectedLink?.endMarker ?? "none") }, menu = { app.markerMenu },
                     accessibilityLabel = { "End symbol: " + app.markerName(app.selectedLink?.endMarker ?? "none") } ]
                 ]
             ],
@@ -1439,7 +1445,7 @@ App [ appName = "Cognitive Tours · Overview", theme = SanFrancisco,
     ports: string[] = ["top-left", "top", "top-right", "right-top", "right", "right-bottom",
         "bottom-right", "bottom", "bottom-left", "left-bottom", "left", "left-top"],
     tabOrder() { return [textButton, top, tools, chosenBar, canvas, card, linkCard, foot, markerMenu, showOnMenu, doorMenu, diagramsMenu, toursMenu, typeMenu, newDiagram, doorTypeMenu, newTour, review] },
-    fill = { provided("theme").background },
+    fill = @theme.colorBackground,
 
     // Which diagram is shown is the URL's: a door or a crumb writes it, Back undoes it. While a
     // tour runs the URL names the stop too, `#<diagram>/<tour>/<stop number>`, so a reload or a
@@ -1448,8 +1454,8 @@ App [ appName = "Cognitive Tours · Overview", theme = SanFrancisco,
 
     // An address that names no diagram shows the one the map opens on (rootId), once the map
     // is in: until then nothing is shown, so the old overview doesn't flash by on its way.
-    location = "",
-    asked: string = { app.location.split("/")[0] },
+    location: Location [ address = "" ],
+    asked: string = { app.location.address.split("/")[0] },
     diagramId: string = { app.asked || (app.ready ? app.rootId : "") },
     // The diagram the map opens on, the root of the tree and the trail: the one whose record is
     // marked `opensMap` (server.mjs, THE OPENING DIAGRAM), or d-map when none is.
@@ -1458,7 +1464,7 @@ App [ appName = "Cognitive Tours · Overview", theme = SanFrancisco,
     // A URL that arrives (the first load, a pasted link, Back, Forward) is applied once the map is
     // in: a tour and stop it names are started there; Back from a tour's stop to its bare diagram
     // ends the tour, and so does going from its first stop to any other (Back to a Tour's door). A tour or stop that isn't there leaves the bare diagram.
-    urlWatch: Node [ loc: string = { app.location }, ready: boolean = { app.ready },
+    urlWatch: Node [ loc: string = { app.location.address }, ready: boolean = { app.ready },
         trackChanges = ["loc", "ready"],
         onChange(e: ChangeEvent) {
             const was = e.changed.find((c) => c.name == "loc")?.previousValue ?? ""
@@ -1467,18 +1473,18 @@ App [ appName = "Cognitive Tours · Overview", theme = SanFrancisco,
         ],
     // A tour that ends, however it ends, takes its stop out of the URL.
     tourWatch: Node [ on: boolean = { app.touring }, trackChanges = ["on"],
-        onChange() { if (!app.touring && app.location.includes("/")) app.location = app.diagramId }
+        onChange() { if (!app.touring && app.location.address.includes("/")) app.location.address = app.diagramId }
         ],
     arrive(was: string) {
         if (!ready) return
-        const p = location.split("/"), t = p[1] ?? "", n = Number(p[2] ?? "0") || 0
+        const p = location.address.split("/"), t = p[1] ?? "", n = Number(p[2] ?? "0") || 0
         if (t == "") {
             const w = was.split("/")
             if (touring && !previewing && (w[1] ?? "") != "" && (w[0] == p[0] || w[2] == "1")) { tourId = ""; touring = false }
             return
             }
         const stops = tours.find((x) => x.id == t)?.stops ?? []
-        if (n < 1 || n > stops.length) { location = p[0]; return }
+        if (n < 1 || n > stops.length) { location.address = p[0]; return }
         if (touring && tourId == t && tour.stepIndex == n - 1) return
         const sid = stops[n - 1].waypointId
         cardId = ""; editingText = false; editingTour = false
@@ -2064,7 +2070,7 @@ App [ appName = "Cognitive Tours · Overview", theme = SanFrancisco,
         undoneOn = null
         if (to == null || (here != null && (to == diagramId || was != drawnOf(fresh, diagramId)))) return
         const next = fresh.some((f) => f.diagram.id == to) ? to : here != null ? diagramId : rootOf(fresh)
-        if (next != diagramId) { touring = false; cardId = ""; selected = null; location = next }
+        if (next != diagramId) { touring = false; cardId = ""; selected = null; location.address = next }
         },
     // What a diagram draws, as text to compare: its boxes, those shown from elsewhere, and its links.
     drawnOf(from: DiagramFile[], id: string) -> string {
@@ -2435,7 +2441,7 @@ App [ appName = "Cognitive Tours · Overview", theme = SanFrancisco,
     // for its typing), the toolbar's list, or Text view. Each is a job in the writer's queue, so
     // it follows the edits already made. The server puts the files back; the viewer then reads the
     // map again, as for a change made elsewhere, and goes to the edit's diagram (reloaded()).
-    historyData: DataSource [ url = "api/history", schema = History,
+    historyData: DataSource [ url = "api/history", schema = EditHistory,
         onLoad() { app.historyRead() },
         onError() { app.historyRead() }
         ],
@@ -2633,10 +2639,10 @@ App [ appName = "Cognitive Tours · Overview", theme = SanFrancisco,
         const time = d.toLocaleTimeString([], ({ hour: "numeric", minute: "2-digit" }))
         return d.toDateString() == new Date().toDateString() ? time : d.toLocaleDateString([], ({ month: "short", day: "numeric" })) + ", " + time
         },
-    undoMenu: Popover [ anchorTo = { app.tools.undo }, placement = "below", shown = { app.undoOpen },
+    undoMenu: Popover [ anchorTo = { app.tools.undo }, placement = "below", visible = { app.undoOpen },
         commit(open: boolean) { app.undoOpen = open; if (!open) app.undoHover = -1 },
         accessibilityLabel = "Undo and redo", takesFocus = true,
-        says: Text [ fontSize = 12, textColor = { provided("theme").textMuted }, text = { app.pickSays() } ],
+        says: Text [ fontSize = 12, textColor = @theme.colorTextMuted, text = { app.pickSays() } ],
         // Each row is 28 high, 2 apart.
         list: View [ datapath = { app.stepRows.value }, width = { Math.min(440, app.width - 44) },
             height = { Math.min(app.undoRows.length * 30, Math.max(120, Math.min(420, app.height - 180))) }, scrolls = y, clip = true,
@@ -2696,11 +2702,11 @@ App [ appName = "Cognitive Tours · Overview", theme = SanFrancisco,
         const w = files.flatMap((f) => f.waypoints).find((x) => x.id == id), to = w?.opensDiagramId ?? ""
         if (w == null || to == "" || fileOf(to) == null) return
         const t = tourBehind(w.type, to)
-        if (t == null) { location = to; return }
+        if (t == null) { location.address = to; return }
         const stop = t.stops[0].waypointId, f = fileOf(to)
         const here = f != null && (f.waypoints.some((x) => x.id == stop) || f.appearances.some((a) => a.waypointId == stop))
         const home = files.find((g) => g.waypoints.some((x) => x.id == stop))?.diagram.id ?? to
-        location = (here ? to : home) + "/" + t.id + "/1"
+        location.address = (here ? to : home) + "/" + t.id + "/1"
         },
     tourBehind(type: string, opens: string) -> Tour? {
         return type == "Tour" ? (fileOf(opens)?.tours ?? []).find((t) => t.stops.length > 0) ?? null : null
@@ -2813,7 +2819,7 @@ App [ appName = "Cognitive Tours · Overview", theme = SanFrancisco,
 
     // A new tour belongs to the diagram shown, has no stops, and becomes the pick.
     makingTour: boolean = false,
-    newTour: Popover [ anchorTo = { app.tools.tours }, placement = "below", shown = { app.makingTour },
+    newTour: Popover [ anchorTo = { app.tools.tours }, placement = "below", visible = { app.makingTour },
         commit(open: boolean) { app.makingTour = open },
         accessibilityLabel = "New tour", takesFocus = true,
         form: TourForm [ exists = { app.makingTour } ]
@@ -2906,7 +2912,7 @@ App [ appName = "Cognitive Tours · Overview", theme = SanFrancisco,
         const home = files.find((f) => f.waypoints.some((w) => w.id == id))?.diagram.id ?? ""
         const d = !here && home != "" ? home : diagramId
         const at = d + "/" + tourId + "/" + (tour.stepIndex + 1)
-        if (location != at) location = at
+        if (location.address != at) location.address = at
         },
 
     canvas: FlowCanvas [ datapath = { app.shown.value },
@@ -2979,7 +2985,7 @@ App [ appName = "Cognitive Tours · Overview", theme = SanFrancisco,
         ],
     // Over the canvas, so declared after it.
     // The rectangle, from where the drag began (x0, y0) to the pointer, in the canvas's own pixels.
-    band: View [ visible = false, pointerEvents = "none",
+    band: View [ visible = false, pointerEvents = none,
         x0: number = 0, y0: number = 0, x1: number = 0, y1: number = 0,
         x = { app.canvas.x + Math.min(x0, x1) }, y = { app.canvas.y + Math.min(y0, y1) },
         width = { Math.abs(x1 - x0) }, height = { Math.abs(y1 - y0) },
@@ -2992,7 +2998,7 @@ App [ appName = "Cognitive Tours · Overview", theme = SanFrancisco,
         layout: SimpleLayout [ axis = x, spacing = 8, align = center ],
         count: Text [ fontSize = 13, wrap = false, text = { app.chosen.length + " selected" } ],
         del: Quiet [ label = "Delete", onClick() { app.deleteChosen() } ],
-        clear: Quiet [ label = "Clear", ink = { provided("theme").textMuted }, onClick() { app.pickBoxes([]) } ]
+        clear: Quiet [ label = "Clear", ink = @theme.colorTextMuted, onClick() { app.pickBoxes([]) } ]
         ],
     // A map that can't be read (a misspelled repo or map, a missing diagram) says so.
     // A diagram deleted here and then gone back to (Back, an old link) says so too.
@@ -3013,9 +3019,9 @@ App [ appName = "Cognitive Tours · Overview", theme = SanFrancisco,
         layout: SimpleLayout [ axis = x, spacing = 16, align = center ],
         // Up a level, at the top left (this viewer draws no frame box, so the arrow
         // heads the trail): there on every diagram but Overview.
-        up: Glyph [ visible = { app.upId != "" }, shape = "up-left", ink = { provided("theme").text },
+        up: Glyph [ visible = { app.upId != "" }, shape = "up-left", ink = @theme.colorText,
             accessibilityLabel = { "Back up to " + app.diagramName(app.upId) },
-            press() { if (app.upId != "") app.location = app.upId } ],
+            press() { if (app.upId != "") app.location.address = app.upId } ],
         crumbs: View [ datapath = { app.trail.value }, layout: SimpleLayout [ axis = x, spacing = 6, align = center ],
             Crumb [ datapath = :rows[] ]
             ]
@@ -3032,14 +3038,14 @@ App [ appName = "Cognitive Tours · Overview", theme = SanFrancisco,
     notice: Notice [ ],
     foot: View [ width = 100%, y = { app.height - this.height }, height = { Math.max(app.footLine, this.alert.visible ? this.alert.height + 12 : 0) },
         // (the row is as tall as what is in it: the button, or a line of words)
-        padding = { [this.done.visible ? 2 : 6, 12, 0, 12] }, fill = { provided("theme").background },
-        draw(d: DrawContext) { d.strokeStyle = provided("theme").line; d.lineWidth = 1; d.beginPath(); d.moveTo(0, 0.5); d.lineTo(d.w, 0.5); d.stroke() },
+        padding = { this.done.visible ? [2, 12, 2, 12] : [6, 12, 6, 12] }, fill = @theme.colorBackground,
+        draw(d: DrawContext) { d.strokeStyle = @theme.colorLine; d.lineWidth = 1; d.beginPath(); d.moveTo(0, 0.5); d.lineTo(d.w, 0.5); d.stroke() },
         accessibilityRole = region, accessibilityLabel = "Messages",
         layout: SimpleLayout [ axis = x, spacing = 8, align = center ],
         alert: Text [ visible = { app.red != "" && (app.undoNote != "" || !app.save.loading) }, flexes = true, fontSize = 13, wrap = true,
             accessibilityRole = status, accessibilityLive = assertive, textColor = 0xb42318, text = { app.red } ],
         done: Quiet [ visible = { app.red == "" && app.tourEditable && !app.touring }, height = 24, label = "Done with tour", onClick() { app.tourId = "" } ],
-        line: Text [ visible = { app.red == "" }, flexes = true, fontSize = 13, maxLines = 1, textColor = { provided("theme").text },
+        line: Text [ visible = { app.red == "" }, flexes = true, fontSize = 13, maxLines = 1, textColor = @theme.colorText,
             tooltipLabel = { this.truncated ? app.tourTip(this.text) : "" },
             text = { app.notice.message != "" ? app.notice.message : app.hint() } ]
         ],
@@ -3061,46 +3067,46 @@ App [ appName = "Cognitive Tours · Overview", theme = SanFrancisco,
     tools: View [ x = { Math.max(0, app.width - this.width - 12) }, y = { app.narrowBar ? app.top.y + app.top.height + 8 : 12 }, height = 32,
         accessibilityRole = navigation, accessibilityLabel = "Map controls",
         layout: SimpleLayout [ axis = x, spacing = 2, align = center ],
-        diagrams: Glyph [ shape = "boxes", size = 20, weight = 2, ink = { provided("theme").text }, menu = { app.diagramsMenu },
+        diagrams: Glyph [ shape = "boxes", size = 20, weight = 2, ink = @theme.colorText, menu = { app.diagramsMenu },
             accessibilityLabel = "Diagrams", tooltipLabel = "Diagrams" ],
-        tours: Glyph [ shape = "route", size = 20, weight = 2, ink = { provided("theme").text }, menu = { app.toursMenu },
+        tours: Glyph [ shape = "route", size = 20, weight = 2, ink = @theme.colorText, menu = { app.toursMenu },
             accessibilityLabel = "Tours", tooltipLabel = "Tours" ],
         // While a tour is read, Prev and Next sit right of Tours, always in the same place (Jon,
         // Dec 13), each telling its neighbour stop's title. The arrow keys step too.
         // Each shows a press, the arrow keys' flash included.
-        prev: Glyph [ visible = { app.touring }, shape = "left", fill = { pressed ? provided("theme").controlPressed : null }, size = 20, weight = 2, ink = { provided("theme").text },
+        prev: Glyph [ visible = { app.touring }, shape = "left", fill = { pressed ? @theme.colorControlPressed : null }, size = 20, weight = 2, ink = @theme.colorText,
             accessibilityLabel = "Prev", tooltipLabel = { app.stopTitle(app.tour.stepIndex - 1) },
             disabled = { app.tour.stepIndex == 0 }, press() { app.prevStop() } ],
         // Next pulses while a tour waits to start: filled, with a ring going out from it. Where
         // the system asks for less motion, it is filled and still.
         next: Glyph [ visible = { app.touring }, shape = "right", size = 20, weight = 2, lit = { app.waiting },
-            fill = { app.waiting ? provided("theme").accent : pressed ? provided("theme").controlPressed : null },
-            ink = { app.waiting ? provided("theme").accentTextColor : provided("theme").text },
+            fill = { app.waiting ? @theme.colorAccent : pressed ? @theme.colorControlPressed : null },
+            ink = { app.waiting ? @theme.colorAccentText : @theme.colorText },
             accessibilityLabel = "Next", tooltipLabel = { app.waiting ? "Start the tour: " + app.stopTitle(0) : app.stopTitle(app.tour.stepIndex + 1) },
             disabled = { !app.waiting && !app.tour.actionEnabled }, press() { app.nextStop() },
-            ring: View [ visible = { app.waiting && !app.accessibilitySettings.reduceMotion }, pointerEvents = "none",
+            ring: View [ visible = { app.waiting && !app.accessibilitySettings.reduceMotion }, pointerEvents = none,
                 out: number = 0,
                 x = { -9 * this.out }, y = { -9 * this.out }, width = { app.tools.next.width + 18 * this.out }, height = { app.tools.next.height + 18 * this.out },
-                cornerRadius = { 6 + 9 * this.out }, stroke = { Stroke(3, provided("theme").accent) }, opacity = { 1 - this.out },
+                cornerRadius = { 6 + 9 * this.out }, stroke = { Stroke(3, @theme.colorAccent) }, opacity = { 1 - this.out },
                 beat: Animator [ attribute = out, from = 0, to = 1, duration = 1400, repeat = { Infinity }, started = { app.waiting && !app.accessibilitySettings.reduceMotion } ]
                 ]
             ],
-        zoomIn: Glyph [ shape = "plus", size = 20, weight = 2, ink = { provided("theme").text },
+        zoomIn: Glyph [ shape = "plus", size = 20, weight = 2, ink = @theme.colorText,
             accessibilityLabel = "Zoom in", tooltipLabel = "Zoom in", press() { app.zoomBy(1.25) } ],
-        zoomOut: Glyph [ shape = "minus", size = 20, weight = 2, ink = { provided("theme").text },
+        zoomOut: Glyph [ shape = "minus", size = 20, weight = 2, ink = @theme.colorText,
             accessibilityLabel = "Zoom out", tooltipLabel = "Zoom out", press() { app.zoomBy(0.8) } ],
-        fit: Glyph [ shape = "fit", size = 20, weight = 2, ink = { provided("theme").text },
+        fit: Glyph [ shape = "fit", size = 20, weight = 2, ink = @theme.colorText,
             accessibilityLabel = "Fit diagram", tooltipLabel = "Fit diagram",
             press() { app.canvas.fitToContent(32); app.viewMoved(); app.placeCard() } ],
-        undo: Glyph [ visible = { app.editable }, shape = "undo", size = 20, weight = 2, ink = { provided("theme").text },
+        undo: Glyph [ visible = { app.editable }, shape = "undo", size = 20, weight = 2, ink = @theme.colorText,
             disabled = { app.undoRows.length == 0 }, lit = { app.undoOpen },
             accessibilityLabel = "Undo", tooltipLabel = { app.historyOff != "" ? app.tourTip(app.historyOff) : disabled ? "Nothing to undo" : "Undo and redo: every edit and selection" },
             press() { app.undoOpen = true } ],
         commit: Glyph [ visible = { app.editable }, shape = "commit", size = 20, weight = 2,
             disabled = { app.mapDirty == false || app.committing.loading }, lit = { app.mapDirty == true },
-            fill = { lit ? provided("theme").accent : null }, ink = { lit ? Color.from("#ffffff") : provided("theme").text },
+            fill = { lit ? @theme.colorAccent : null }, ink = { lit ? Color.from("#ffffff") : @theme.colorText },
             accessibilityLabel = "Commit the map", tooltipLabel = { disabled ? "No map changes to commit" : "Review map changes" },
-            press() { app.commitNote = ""; app.review.show() } ]
+            press() { app.commitNote = ""; app.review.open() } ]
         ],
     zoomBy(factor: number) { canvas.zoomAbout(canvas.width / 2, canvas.height / 2, factor); viewMoved() },
     // Opening the dialog can itself end a text edit. Wait for the writer to drain
@@ -3123,7 +3129,7 @@ App [ appName = "Cognitive Tours · Overview", theme = SanFrancisco,
             app.linkTitle = title
             app.linkText = text
             app.linkSource = source
-            if (!app.reader.shown) app.reader.show()
+            if (!app.reader.visible) app.reader.open()
             })
         },
     reader: Dialog [ title = { app.linkTitle }, arrangement = { app.width < 500 ? "stack" : "fill" }, width = { Math.min(760, app.width - 32) },
@@ -3145,7 +3151,7 @@ App [ appName = "Cognitive Tours · Overview", theme = SanFrancisco,
             ]
         ],
     review: Dialog [ title = "Review map changes", width = { Math.min(540, app.width - 32) }, arrangement = "stack",
-        readyToRead: boolean = { this.shown && !app.save.busy },
+        readyToRead: boolean = { this.visible && !app.save.busy },
         trackChanges = ["readyToRead"],
         onChange() { if (readyToRead) app.reviewData.fetch() },
         loadedReview: boolean = { readyToRead && !app.reviewData.loading && app.reviewData.loaded && !app.reviewData.failed && app.reviewData.value?.ok == true },
@@ -3163,15 +3169,15 @@ App [ appName = "Cognitive Tours · Overview", theme = SanFrancisco,
         body: View [ width = 100%, scrolls = y,
             height = { Math.min(content.height, Math.max(72, app.height - 230)) },
             content: View [ width = 100%, layout: SimpleLayout [ axis = y, spacing = 12 ],
-                note: Text [ width = 100%, wrap = true, fontSize = { app.ts(13) }, textColor = { provided("theme").error },
+                note: Text [ width = 100%, wrap = true, fontSize = { app.ts(13) }, textColor = @theme.colorError,
                     accessibilityRole = status, accessibilityLive = assertive,
                     visible = { app.commitNote != "" }, text = { app.commitNote } ],
-                saveIssue: Text [ width = 100%, wrap = true, fontSize = { app.ts(13) }, textColor = { provided("theme").error },
+                saveIssue: Text [ width = 100%, wrap = true, fontSize = { app.ts(13) }, textColor = @theme.colorError,
                     visible = { app.hadSaveError }, text = "An edit failed to save during this session. Check your work before committing." ],
                 status: Text [ width = 100%, wrap = true, fontSize = { app.ts(14) },
                     text = { app.save.busy ? "Waiting for your edits to finish saving…"
                         : app.reviewData.loading ? "Checking the saved map…" : app.review.result } ],
-                warning: Text [ width = 100%, wrap = true, fontSize = { app.ts(13) }, textColor = { provided("theme").error },
+                warning: Text [ width = 100%, wrap = true, fontSize = { app.ts(13) }, textColor = @theme.colorError,
                     visible = { app.review.loadedReview && !!app.reviewData.value?.warning }, text = { app.reviewData.value?.warning ?? "" } ],
                 summary: Text [ width = 100%, wrap = true, fontSize = { app.ts(13) }, visible = { app.review.hasChanges },
                     text = { app.reviewData.value?.summary ?? "" } ]
@@ -3205,7 +3211,7 @@ App [ appName = "Cognitive Tours · Overview", theme = SanFrancisco,
         commitNote = stale ? "The map changed after this list was made, so nothing was committed. This is the list now."
             : "Nothing was committed. " + why
         logger.say("write", "viewer", "commit-refused", ({ why: why }))
-        review.show()
+        review.open()
         },
 
     // Every diagram, indented by its depth in the tree, the one shown checked. A pick goes
@@ -3226,7 +3232,7 @@ App [ appName = "Cognitive Tours · Overview", theme = SanFrancisco,
             // (reading 'slots')" for a row taken away under it (Dec 18).
             else if (id == "open-here") { const at = app.diagramId; afterSettle(() => app.setOpening(at)) }
             else if (id == "delete-diagram") { const at = app.diagramId; afterSettle(() => app.deleteDiagram(at)) }
-            else app.location = id
+            else app.location.address = id
             }
         ],
 
@@ -3234,7 +3240,7 @@ App [ appName = "Cognitive Tours · Overview", theme = SanFrancisco,
     // door goes in the middle of the view, labelled with the name, nothing pushed aside; the
     // new file goes straight into the atlas, and the viewer goes through the door.
     makingDiagram: boolean = false,
-    newDiagram: Popover [ anchorTo = { app.tools.diagrams }, placement = "below", shown = { app.makingDiagram },
+    newDiagram: Popover [ anchorTo = { app.tools.diagrams }, placement = "below", visible = { app.makingDiagram },
         commit(open: boolean) { app.makingDiagram = open },
         accessibilityLabel = "New diagram", takesFocus = true,
         form: DiagramForm [ exists = { app.makingDiagram } ]
@@ -3257,7 +3263,7 @@ App [ appName = "Cognitive Tours · Overview", theme = SanFrancisco,
             door: ({ id: door.id, label: name, type: type, position: at, diagramId: diagramId }) }))
         makingDiagram = false
         touring = false
-        location = d.id
+        location.address = d.id
         },
     renameDiagram(id: string, name: string) {
         const i = files.findIndex((f) => f.diagram.id == id)
@@ -3290,7 +3296,7 @@ App [ appName = "Cognitive Tours · Overview", theme = SanFrancisco,
         if (hasOwned(cardId) || diagramId == id) closeCard()
         if ((target.tours ?? []).some((t) => t.id == tourId)) { touring = false; tourId = "" }
         selected = null
-        if (diagramId == id) location = up
+        if (diagramId == id) location.address = up
         gone = [...gone.filter((g) => g != id), id]
         atlas.set(["files"], next)
         save.send("delete-diagram", ({ diagramId: id }))

@@ -67,7 +67,7 @@ export default async ({ drive, expect, page }) => {
     }
     return null;
   });
-  const go = async (id) => { await page.evaluate((id) => { window.__declare.find("app").location = id; }, id); await settle(); };
+  const go = async (id) => { await page.evaluate((id) => { window.__declare.find("app").location.address = id; }, id); await settle(); };
   const bar = () => drive.read("app.chosenBar.visible");
   const undoable = async () => (await drive.read("app.edits")).filter((e) => !e.undone).length;   // a new edit drops the undone ones
   const was = await files(), home = was.find((f) => f.diagram.id == "d-map");

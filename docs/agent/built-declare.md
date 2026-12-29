@@ -377,3 +377,14 @@ Reading a description meant opening its card, one waypoint at a time. Jon: "the 
 - **The words aren't selectable.** `pointerEvents = "none"` let a click through to the box, but a drag begun on the words selected text and the box stayed put.
 
 Checked: `show-description.mjs` (the box holds every word, neighbours clear, no position saved, a press and a drag on the words, undo and redo, another diagram, view-only), `routes.mjs`, and the rest of the viewer's checks.
+
+## Declare 0.9.0 (Dec 29, `upgrade-declare-to-v0.9.0`)
+
+`~/declarelang` had moved to 0.9.0, whose new names stopped `app.declare` compiling, so the local editor was broken while Pages still built on `eb2b3c58`. Both are on 0.9.0 now (`d053d309`, upstream's release, which the fork serves).
+
+- **New names, same behaviour:** `@theme.colorText` and its like for `provided("theme")`, `app.location.address`, `visible` and `open()` on popovers and dialogs, named values for cursors, weights and pointer rules. The schema `History` is `EditHistory`, since Declare has a class of that name. `accessibility.js` (Text view) and the check scripts read `app.location.address` too.
+- **The type is pinned** on the App (`fontFamily = "sans-serif"`, `fontSize = 16`). 0.9.0 takes both from the theme, and a box is as big as its words: with the system's face some boxes grew by a line, which would loosen groups packed by hand in saved maps.
+- **What looks different:** a standard text field is 8 shorter (the New diagram and New tour forms).
+- **The toolkit** is copied from the fork's `ed1442e0a`, already moved to 0.9.0.
+
+Checked: the same screens measured on the old engine and the new (diagram, card, form, Commit dialog), every viewer script, `routes.mjs`, and the Pages build with `accessibility.mjs` on a clean checkout of the pinned commit.

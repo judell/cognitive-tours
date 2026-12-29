@@ -54,7 +54,7 @@ try {
     await link("Decision").press("Enter");
     await page.getByText("Our decision", { exact: true }).waitFor();
     await page.keyboard.press("Escape");
-    await page.waitForFunction(() => !window.__declare.find("app").reader.shown);
+    await page.waitForFunction(() => !window.__declare.find("app").reader.visible);
     assert.deepEqual(await state(), before);
     await link("Source").click();
     await page.waitForFunction(() => window.__declare.find("app").linkText.includes("first"));
@@ -86,7 +86,7 @@ try {
     await page.getByRole("button", { name: "Open original" }).waitFor();
     await page.keyboard.press("Escape");
     assert.deepEqual(await state(), before);
-    await page.waitForFunction(() => !window.__declare.find("app").reader.shown);
+    await page.waitForFunction(() => !window.__declare.find("app").reader.visible);
     // A commit, read in the same reader; a file in its list opens as it was then.
     const read = () => page.evaluate(() => { const a = window.__declare.find("app"); return [a.linkTitle, a.linkText]; });
     await link("Commit").click();
@@ -100,18 +100,18 @@ try {
     await link("docs/decision.md").click();
     await page.getByText("As it was", { exact: true }).waitFor();
     await page.keyboard.press("Escape");
-    await page.waitForFunction(() => !window.__declare.find("app").reader.shown);
+    await page.waitForFunction(() => !window.__declare.find("app").reader.visible);
     assert.deepEqual(await state(), before);
     await link("Unpushed").click();
     await page.getByText(/Couldn’t load this commit/).waitFor();
     await page.keyboard.press("Escape");
-    await page.waitForFunction(() => !window.__declare.find("app").reader.shown);
+    await page.waitForFunction(() => !window.__declare.find("app").reader.visible);
     // GitHub's other pages open in a tab, with nothing over the map.
     const [tab] = await Promise.all([page.waitForEvent("popup"), link("Folder").click()]);
     await tab.waitForURL("https://github.com/example/map/tree/main/docs");
     await tab.close();
     assert.equal(await dialog.count(), 0);
-    assert.equal(await page.evaluate(() => window.__declare.find("app").reader.shown), false);
+    assert.equal(await page.evaluate(() => window.__declare.find("app").reader.visible), false);
     assert.deepEqual(await state(), before);
     await page.close();
     console.log(editable ? "Editable passed" : "Read-only passed");

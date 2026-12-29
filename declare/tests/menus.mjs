@@ -59,7 +59,7 @@ export default async ({ drive, expect, page }) => {
   await page.getByRole("menuitemradio", { name: /Screencast/ }).click();
   await drive.settleMotion();
   expect(await drive.read("app.diagramId")).toBe("d-screencast");
-  expect(await drive.read("app.location")).toBe("d-screencast");
+  expect(await drive.read("app.location.address")).toBe("d-screencast");
   await expect(page.getByRole("link", { name: "Overview" })).toBeVisible();     // the trail starts from Overview
   await expect(page.getByText("Screencast", { exact: true })).toBeVisible();
   await drive.click("app.tools.diagrams");

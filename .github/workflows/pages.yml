@@ -36,7 +36,7 @@ jobs:
           # Our fork, where the engine fixes this viewer needs are made first. To move to newer
           # engine work, change this commit: the change itself triggers the rebuild.
           repository: judell/declarelang
-          ref: eb2b3c58931665d03d58f7223e79cef296358be7 # upstream main on Dec 22 2026 (has fcc9ec99, rows share nothing; the fixes for fork issues 2, 3, 4, as PR 46; and the aria-owns reading-order fix, bfd8d9fd, PR 48); GitHub serves it through the fork
+          ref: d053d3099e73b34bf0fd7d2a3559a25fbef6e460 # upstream's v0.9.0, Dec 27 2026; GitHub serves it through the fork
           path: declarelang
           persist-credentials: false
       - run: npm ci --prefix declarelang --ignore-scripts --no-audit --no-fund

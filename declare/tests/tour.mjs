@@ -28,7 +28,7 @@ export default async ({ drive, expect, page }) => {
     expect(await drive.read("app.card.visible")).toBe(true);
     await expect.text("app.card.header.stepper.count", `${i + 1} of 16`);
     // The URL names the stop: diagram, tour, stop number (Dec 13).
-    expect(await drive.read("app.location")).toBe(`${where[i]}/${await drive.read("app.tourId")}/${i + 1}`);
+    expect(await drive.read("app.location.address")).toBe(`${where[i]}/${await drive.read("app.tourId")}/${i + 1}`);
     // The whole diagram is in view and holds still: within one diagram, no pan, no zoom.
     // The card moves from stop to stop, beside each, and never covers the current stop
     // (Dec 13). Every stop on this diagram
@@ -63,7 +63,7 @@ export default async ({ drive, expect, page }) => {
   const labelOf = (id) => page.evaluate((id) => window.__declare.find("app").files.flatMap((f) => f.waypoints).find((w) => w.id == id).label, id);
   const waits = async () => {
     const tid = await drive.read("app.tourId");
-    expect([await drive.read("app.touring"), await drive.read("app.waiting"), await drive.read("app.card.visible"), await drive.read("app.tour.stepIndex"), await drive.read("app.location")])
+    expect([await drive.read("app.touring"), await drive.read("app.waiting"), await drive.read("app.card.visible"), await drive.read("app.tour.stepIndex"), await drive.read("app.location.address")])
       .toEqual([true, true, false, 0, `${where[0]}/${tid}/1`]);
     expect([await drive.read("app.tools.next.ring.visible"), await drive.read("app.tools.next.ring.beat.running")]).toEqual([true, true]);
     expect(await drive.read("app.tools.next.tooltipLabel")).toBe("Start the tour: " + await labelOf(stops[0]));
@@ -108,7 +108,7 @@ export default async ({ drive, expect, page }) => {
   expect(await drive.read("app.touring")).toBe(false);
   expect(await drive.read("app.card.visible")).toBe(false);
   // Ending the tour takes the stop out of the URL.
-  expect(await drive.read("app.location")).toBe(where[1]);
+  expect(await drive.read("app.location.address")).toBe(where[1]);
 
   // A URL that names a stop opens the tour there: a reload, or a link handed to someone.
   const openAt = async (hash) => {
@@ -165,7 +165,7 @@ export default async ({ drive, expect, page }) => {
   await openAt(first);
   await drive.key("Escape");
   await drive.settleMotion();
-  expect([await drive.read("app.touring"), await drive.read("app.waiting"), await drive.read("app.location")]).toEqual([false, false, where[0]]);
+  expect([await drive.read("app.touring"), await drive.read("app.waiting"), await drive.read("app.location.address")]).toEqual([false, false, where[0]]);
 
   // Less motion: Next is marked, and still.
   const motion = (value) => page.emulateMediaFeatures([{ name: "prefers-color-scheme", value: "light" }, { name: "prefers-reduced-motion", value }]);
@@ -178,7 +178,7 @@ export default async ({ drive, expect, page }) => {
   for (const bad of [`#${TX}/t-no-such-tour/3`, `#${TX}/${tid}/99`, `#${TX}/${tid}/0`]) {
     await openAt(bad);
     expect(await drive.read("app.touring")).toBe(false);
-    expect(await drive.read("app.location")).toBe(TX);
+    expect(await drive.read("app.location.address")).toBe(TX);
     expect(await drive.read("app.diagramId")).toBe(TX);
   }
 };

@@ -179,9 +179,9 @@ class ExplainerNode extends FlowNode [ defaultPlacement = body,
         Text [ flexes = true, fontWeight = semibold, fontSize = 18, wrap = false, text = { classroot.title } ],
         about: Control [ visible = { classroot.detail != "" }, width = 28, height = 28, cornerRadius = 14,
             accessibilityLabel = { "About " + classroot.title },
-            fill = { hovered || pressed ? provided("theme").controlHovered : null },
+            fill = { hovered || pressed ? @theme.colorControlHovered : null },
             press() { classroot.info.notice(classroot.title, classroot.detail) },
-            TextLabel [ x = center, y = center, fontSize = 17, textColor = { provided("theme").accent }, text = "ⓘ" ]
+            TextLabel [ x = center, y = center, fontSize = 17, textColor = @theme.colorAccent, text = "ⓘ" ]
             ]
         ],
     body: View [ width = 100%,

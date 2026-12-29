@@ -97,7 +97,7 @@ export default async ({ drive, expect, page }) => {
   expect(Object.keys(door).sort()).toEqual(["diagramId", "id", "label", "position", "type"]);
   expect(Math.abs(door.position.y - ((view.h / 2 - view.panY) / view.zoom - 30))).toBeLessThan(1);
   expect(await drive.read("app.makingDiagram")).toBe(false);
-  expect(await drive.read("app.location")).toBe(diagram.id);
+  expect(await drive.read("app.location.address")).toBe(diagram.id);
   expect(await drive.read("app.diagramId")).toBe(diagram.id);
   expect(await fileOf(diagram.id)).toEqual({ diagram: { id: diagram.id, name: "Signal flow" }, waypoints: [], appearances: [], edges: [], tours: [] });
   expect((await fileOf("d-map")).waypoints.find((w) => w.id == door.id))
@@ -214,13 +214,13 @@ export default async ({ drive, expect, page }) => {
   //    no tour there it opens the diagram (as "Signal flow"'s did, above), and so does any other door.
   const POD = "w-1796923299565-zggpbh";
   const through = async (from) => {
-    await page.evaluate((from) => { window.__declare.find("app").location = from; }, from);
+    await page.evaluate((from) => { window.__declare.find("app").location.address = from; }, from);
     await drive.settleMotion();
     const says = await page.evaluate((id) => window.__declare.find("app").canvas.nodeById(id).door.accessibilityLabel, POD);
     await drive.call("app", "goThrough", POD);
     await drive.settleMotion();
     expect([await drive.read("app.waiting"), await drive.read("app.card.visible")]).toEqual([await drive.read("app.touring"), false]);   // a tour waits, with no card
-    return [says, await drive.read("app.location"), await drive.read("app.touring")];
+    return [says, await drive.read("app.location.address"), await drive.read("app.touring")];
   };
   await page.evaluate(() => {                                // on the page only: the fixture's one tour is on Overview
     const a = window.__declare.find("app"), i = a.files.findIndex((f) => f.diagram.id == "d-podcast"), f = a.files[i];
@@ -238,7 +238,7 @@ export default async ({ drive, expect, page }) => {
   expect([await drive.read("app.diagramId"), await drive.read("app.touring")]).toEqual(["d-map", false]);
   await page.goForward();                                    // and Forward takes it up again
   await drive.settleMotion();
-  expect([await drive.read("app.location"), await drive.read("app.touring")]).toEqual(["d-podcast/t-door/1", true]);
+  expect([await drive.read("app.location.address"), await drive.read("app.touring")]).toEqual(["d-podcast/t-door/1", true]);
 
   sent = await writes();
   expect(sent.every((r) => r.status == 200)).toBe(true);
