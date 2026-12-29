@@ -30,8 +30,6 @@ export default async ({ drive, expect, page }) => {
   const press = async (id, on) => {
     await open(id);
     expect(await drive.read(`${toggle}.label`)).toBe(on ? "Show on box" : "Hide from box");
-    // Its line fits the card.
-    expect(await page.evaluate(() => { const c = window.__declare.find("app").card.body.content; return c.marks.onBox.x + c.marks.onBox.width <= c.width; })).toBe(true);
     // The button is under a long description, so it is pressed by name, not by place.
     await page.evaluate(() => window.__declare.find("app").card.body.content.marks.onBox.onClick());
     await settle();
@@ -62,6 +60,19 @@ export default async ({ drive, expect, page }) => {
   clear(now, pick.id);
   const was = JSON.parse(pristine["d-map.json"]).waypoints, saved = JSON.parse(server.texts()["d-map.json"]).waypoints;
   expect(saved).toEqual(was.map((w) => w.id == pick.id ? { ...w, showDescription: true } : w));
+
+  // The card's buttons are inside it, whole, at every width it has, whichever words they carry.
+  for (const [width, x] of [[1280, false], [1000, false], [720, false], [720, true], [360, false]]) {
+    await page.setViewport({ width, height: 860 });
+    if (x) await page.evaluate((id) => window.__declare.find("app").setCrossedOut(id, true), pick.id);
+    await settle();
+    expect([width, x, await page.evaluate(() => { const c = window.__declare.find("app").card.body.content, m = c.marks; return m.childViews.filter((v) => v.visible).every((v) => m.x + v.x + v.width <= c.width && v.y + v.height <= m.height + 0.5); })]).toEqual([width, x, true]);
+  }
+  await page.evaluate((id) => window.__declare.find("app").setCrossedOut(id, false), pick.id);
+  await page.setViewport({ width: 1280, height: 860 });
+  await settle();
+  now = await boxes();
+  b = now[pick.id];
 
   // Other words, another height, and still clear.
   const tall = b.h;
@@ -122,6 +133,25 @@ export default async ({ drive, expect, page }) => {
     expect([now[pick.silent].w, now[pick.silent].h]).toEqual([plain[pick.silent].w, plain[pick.silent].h]);
     await press(pick.silent, false);
   }
+
+  // A neighbour saved where the grown box ends 5 short of it, as a packed one would be: kept clear.
+  const reload = async () => {
+    await page.reload();
+    await drive.settleData();
+    for (let i = 0; i < 50 && !(await drive.read("app.ready")); i++) { await drive.waitReal(100); await drive.settleData(); }
+    await settle();
+  };
+  const from0 = was.find((w) => w.id == pick.id).position, other = was.find((w) => w.id != pick.id).id;
+  await server.post("move", { diagramId: "d-map", waypointId: other, x: from0.x, y: Math.round(from0.y + tall + 5) });
+  await server.post("set-show-description", { waypointId: pick.id, showDescription: true });
+  await reload();
+  now = await boxes();
+  expect(Math.abs(now[pick.id].h - tall) < 1).toBe(true);
+  clear(now, pick.id);
+  await server.post("undo");
+  await server.post("undo");
+  expect(server.texts()).toEqual(pristine);
+  await reload();
 
   // ── 5. On another diagram it is on, and view-only, where the button isn't offered.
   const guest = await page.evaluate(() => {

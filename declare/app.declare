@@ -1171,14 +1171,14 @@ App [ appName = "Cognitive Tours · Overview", theme: SanFrancisco [ ],
                         onClick() { app.removeAppearance() } ]
                     ],
                 // What was true and has changed: an X on it, with or without what took its place.
-                marks: View [ visible = { app.editable && !app.touring },
-                    layout: SimpleLayout [ axis = x, spacing = 8, align = center ],
+                marks: View [ visible = { app.editable && !app.touring }, width = 100%,
+                    layout: WrappingLayout [ spacing = 8, rowSpacing = 4, align = center ],
                     cross: Quiet [ weight = regular, label = { app.cardShown?.crossedOut == true ? "Remove the X" : "Cross out" },
                         onClick() { const c = app.cardShown; if (c) app.setCrossedOut(c.id, c.crossedOut != true) } ],
                     swap: Quiet [ weight = regular, visible = { app.replaceable }, label = "Replace",
                         tooltipLabel = "Cross it out and add what replaced it",
                         onClick() { app.replaceWaypoint(app.cardId) } ],
-                    // On this line, so that the card is no taller for it and covers no more of the diagram.
+                    // On this line where it fits, so that the card is no taller for it; a narrow card wraps it.
                     onBox: Quiet [ weight = regular, label = { app.cardShown?.showDescription == true ? "Hide from box" : "Show on box" },
                         tooltipLabel = { app.cardShown?.showDescription == true ? "Take the description off the box" : "Put the description on the box, under its title" },
                         onClick() { const c = app.cardShown; if (c) app.setShowDescription(c.id, c.showDescription != true) } ]
@@ -1592,6 +1592,9 @@ App [ appName = "Cognitive Tours · Overview", theme: SanFrancisco [ ],
         const r = roomOf(a, b)
         return r.x < tight && r.y < tight && Math.max(r.x, r.y) >= -lap
         },
+    // A box grown by its description comes near others by chance, not because they were packed, so
+    // while it shows it is in no group and is kept clear of every box.
+    packable(a: WaypointBox, b: WaypointBox) -> boolean { return a.words == "" && b.words == "" },
     covers(a: Area, b: Area) -> boolean { const r = roomOf(a, b); return Math.max(r.x, r.y) < -lap },
     storedArea(b: WaypointBox) -> Area { return ({ x: b.pos.x, y: b.pos.y, width: b.width, height: b.height }) },
     // The group each box is in, as a number two boxes of one group share. Two groups in which a
@@ -1620,8 +1623,8 @@ App [ appName = "Cognitive Tours · Overview", theme: SanFrancisco [ ],
         const hit = (i: number) => ids.includes(boxes[i].nodeId)
         const drawn: Area[] = boxes.map((b) => ({ x: b.x, y: b.y, width: b.width, height: b.height }))
         const stored: Area[] = boxes.map((b) => storedArea(b))
-        const before = groupsOf(stored, (i, j) => isTight(stored[i], stored[j]))
-        const after = groupsOf(drawn, (i, j) => hit(i) || hit(j) ? isTight(drawn[i], drawn[j]) : before[i] == before[j] && isTight(stored[i], stored[j]))
+        const before = groupsOf(stored, (i, j) => packable(boxes[i], boxes[j]) && isTight(stored[i], stored[j]))
+        const after = groupsOf(drawn, (i, j) => packable(boxes[i], boxes[j]) && (hit(i) || hit(j) ? isTight(drawn[i], drawn[j]) : before[i] == before[j] && isTight(stored[i], stored[j])))
         const members = (g: number) => after.map((v, i) => i).filter((i) => after[i] == g)
         // Where the arrangement would draw a box if nothing pushed it.
         const corner = before.map((g) => cornerOf(stored.filter((a, i) => before[i] == g)))
@@ -1688,7 +1691,7 @@ App [ appName = "Cognitive Tours · Overview", theme: SanFrancisco [ ],
         const fullX = Math.max(0.6, Math.sqrt(area * aspect) / w0), fullY = Math.max(0.6, Math.sqrt(area / aspect) / h0)
         const W: number[] = boxes.map((b) => b.width), H: number[] = boxes.map((b) => b.height)
         const at = boxes.map((b) => storedArea(b))
-        const group = groupsOf(at, (i, j) => isTight(at[i], at[j]))
+        const group = groupsOf(at, (i, j) => packable(boxes[i], boxes[j]) && isTight(at[i], at[j]))
         const corner = group.map((g) => cornerOf(at.filter((a, i) => group[i] == g)))
         // A candidate: the corners (a group's, for the boxes in it) reshaped by (sx, sy), boxes
         // and groups pushed apart to keep the buffer, and the zoom the result fits the frame at

@@ -388,3 +388,10 @@ Checked: `show-description.mjs` (the box holds every word, neighbours clear, no 
 - **The toolkit** is copied from the fork's `ed1442e0a`, already moved to 0.9.0.
 
 Checked: the same screens measured on the old engine and the new (diagram, card, form, Commit dialog), every viewer script, `routes.mjs`, and the Pages build with `accessibility.mjs` on a clean checkout of the pinned commit.
+
+## Two fixes to Show on box (Dec 29, `show-on-box-fixes`)
+
+- **The card's buttons wrap.** **Hide from box** ran past the edge of a narrow card. Jon: "label overrun". The check had looked at a wide window only; it now covers 1280 to 360.
+- **A box showing its description is in no packed group** (`packable()`). Grown, it could come within 18 of a neighbour by chance, and the two were then kept touching.
+
+Both were made in `images-beside-the-map`, dropped Dec 29 and kept in git stash.
